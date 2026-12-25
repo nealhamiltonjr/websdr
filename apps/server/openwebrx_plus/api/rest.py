@@ -25,7 +25,7 @@ import structlog
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from ..config import Settings
 from ..plugins.base import (
@@ -109,6 +109,15 @@ class CreateReceiverRequest(BaseModel):
     mode: str = "USB"
     source_type: str = "simulated"  # ADR-004: key into SourceRegistry
     source_kwargs: dict[str, Any] = {}  # passed through to Source factory
+    fft_size: int = Field(default=1024, ge=256, le=65536)  # power of two (validated)
+    fft_fps: int = Field(default=10, ge=1, le=60)
+
+    @field_validator("fft_size")
+    @classmethod
+    def _fft_size_pow2(cls, v: int) -> int:
+        if v & (v - 1):
+            raise ValueError(f"fft_size must be a power of two, got {v}")
+        return v
 
 
 class ReceiverInfo(BaseModel):
@@ -119,6 +128,9 @@ class ReceiverInfo(BaseModel):
     mode: str
     gain: float | None = None  # dB, None = auto/AGC (slice-4.7)
     dsp_mode: str = "classic"  # ADR-002: raw | classic (ai/cascade pending)
+    fft_size: int = 1024
+    fft_fps: int = 10
+    calibration: dict[str, Any] | None = None
     source: dict[str, Any]
 
 
@@ -127,6 +139,8 @@ class CreateReceiverResponse(BaseModel):
     center_freq: int
     sample_rate: int
     mode: str
+    fft_size: int = 1024
+    fft_fps: int = 10
 
 
 class AttachDecoderRequest(BaseModel):
@@ -404,6 +418,9 @@ def create_app(settings: Settings) -> FastAPI:
                 mode=s.mode,
                 gain=s.gain,
                 dsp_mode=s.dsp_mode,
+                fft_size=s.fft_size,
+                fft_fps=s.fft_fps,
+                calibration=s.calibration(),
                 source={
                     "type": s.source.info.type,
                     "label": s.source.info.label,
@@ -430,6 +447,8 @@ def create_app(settings: Settings) -> FastAPI:
                 mode=req.mode,
                 source_type=req.source_type,
                 source_kwargs=req.source_kwargs,
+                fft_size=req.fft_size,
+                fft_fps=req.fft_fps,
             )
         except VfoValidationError as exc:
             # Rate-incompatible VFO slice — a plain bad request, not a
@@ -456,6 +475,8 @@ def create_app(settings: Settings) -> FastAPI:
             center_freq=session.center_freq,
             sample_rate=session.sample_rate,
             mode=session.mode,
+            fft_size=session.fft_size,
+            fft_fps=session.fft_fps,
         )
 
     @app.delete("/api/receivers/{receiver_id}", status_code=204)

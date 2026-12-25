@@ -180,6 +180,55 @@ class ReceiverSession:
         # Stable hash of the receiver_id (32-bit, for wire format).
         h = hashlib.md5(self.receiver_id.encode("utf-8")).digest()
         self._receiver_id_hash = int.from_bytes(h[:4], "little")
+        if (
+            self.fft_size < 256
+            or self.fft_size > 65536
+            or (self.fft_size & (self.fft_size - 1)) != 0
+        ):
+            raise ValueError(
+                f"fft_size must be a power of two in [256, 65536], got {self.fft_size}"
+            )
+        if not (1 <= self.fft_fps <= 60):
+            raise ValueError(f"fft_fps must be in [1, 60], got {self.fft_fps}")
+
+    def _build_fft_chain(self) -> FftChain:
+        return FftChain(
+            fft_size=self.fft_size,
+            avg_number=1,
+            add_db=-10.0,
+            center_freq=self.center_freq,
+            sample_rate=self.sample_rate,
+            min_db=self.min_db,
+            max_db=self.max_db,
+        )
+
+    def calibration(self) -> dict[str, Any]:
+        """Effective level-calibration profile for this session's source."""
+        from ..config.calibration import get_calibration_service
+
+        return get_calibration_service().profile_for(self.source.info.type).to_dict()
+
+    async def set_fft_params(
+        self, fft_size: int | None = None, fft_fps: int | None = None
+    ) -> tuple[bool, str]:
+        """Live-change FFT size/fps. Size changes rebuild the FFT chain
+        under the chain lock (audio path untouched); seq/sample counters
+        keep running so clients see continuity, not a silent reset."""
+        if fft_size is not None and (
+            fft_size < 256 or fft_size > 65536 or (fft_size & (fft_size - 1)) != 0
+        ):
+            return False, f"fft_size must be a power of two in [256, 65536], got {fft_size}"
+        if fft_fps is not None and not (1 <= fft_fps <= 60):
+            return False, f"fft_fps must be in [1, 60], got {fft_fps}"
+        async with self._chain_lock:
+            if fft_fps is not None:
+                self.fft_fps = fft_fps
+            if fft_size is not None and fft_size != self.fft_size:
+                self.fft_size = fft_size
+                if self._fft_chain is not None:
+                    old, self._fft_chain = self._fft_chain, self._build_fft_chain()
+                    old.stop()
+        return True, "ok"
 
     async def start(self) -> None:
         if self._stream_task is not None:
@@ -208,15 +257,7 @@ class ReceiverSession:
             self.center_freq = fixed_center
 
         # Build the pycsdr DSP chains (replacing the slice-1 numpy stubs).
-        self._fft_chain = FftChain(
-            fft_size=self.fft_size,
-            avg_number=1,
-            add_db=-10.0,
-            center_freq=self.center_freq,
-            sample_rate=self.sample_rate,
-            min_db=self.min_db,
-            max_db=self.max_db,
-        )
+        self._fft_chain = self._build_fft_chain()
         self._audio_chain = self._build_audio_chain()
         # Slice-7: build the IQ preprocessor (notch + NB) from the
         # current dsp_params. Reused on set_dsp_params via reconfigure().

@@ -1543,6 +1543,21 @@ Stage Summary:
 - Live verification on 192.168.1.13:8073: FFT frames 2104 B (56+1024*2), audio seq gaps 0 over 4 s (126 frames), metadata-on-change intact.
 
 ---
+Task ID: 73
+Agent: Muse Spark (build mode)
+Task: FFT configurability + calibration profiles (Phase 2 precision core).
+
+Work Log:
+- Server: CreateReceiverRequest fft_size (pow2 256..65536, pydantic-validated) + fft_fps (1..60) -> registry.create -> ReceiverSession; set_fft_params() live-resizes under the chain lock (FFT chain rebuilt, audio untouched, seq/sample counters keep running); WS setFFTParams command with honest error replies; metadata echoes fftSize/fftFps/calibration (signature includes them).
+- Calibration: config/calibration.py CalibrationService (TOML at XDG config dir, defaults unmeasured/dBFS for known types, unknown types get uncalibrated defaults); GET /api/calibration + PUT /api/calibration/{source_type}; session.calibration() by source info type; ReceiverInfo carries fft_size/fft_fps/calibration.
+- Client: ReceiverMetadata fftSize/fftFps/calibration; DSPControls Spectrum section (size select + fps slider) via setFFTParams; SMeterViz subscribes metadata calibration — measured profiles show dBm (cal) and S-units from dBm, otherwise honest dBFS.
+- Catch while fresh: signals declared inside useSharedWorker weren't returned to MainRoute scope (tsc TS2304) — wired through the hook return + destructure.
+
+Stage Summary:
+- Server: 776 passed, 5 skipped (6 new FFT/calibration tests). Web: 285 passed + tsc + eslint (Docker). Ruff/mypy clean.
+- Live on 192.168.1.13:8073: spawn fft_size=4096 (201) -> WS setFFTParams 2048/15 -> WRFO frames 4152 B, metadata calibration reference=dBm after PUT; test receiver deleted, calibration reset to unmeasured.
+
+---
 Task ID: 72
 Agent: Muse Spark (build mode)
 Task: Receiver CPU benchmark harness (Phase 0 leftover).

@@ -70,6 +70,9 @@ function useSharedWorker() {
   const [activeDspParams, setActiveDspParams] = createSignal<
     import('../lib/api').DSPParams | undefined
   >(undefined);
+  // Active receiver's FFT parameters (slice-73), echoed in metadata.
+  const [activeFftSize, setActiveFftSize] = createSignal(1024);
+  const [activeFftFps, setActiveFftFps] = createSignal(10);
 
   onMount(() => {
     const worker = new SharedWorker(
@@ -160,6 +163,9 @@ function useSharedWorker() {
               mode: env.mode as ReceiverMetadata['mode'],
               gain: env.gain ?? null,
               dspMode: env.dspMode as DSPMode | undefined,
+              fftSize: (env as { fftSize?: number }).fftSize,
+              fftFps: (env as { fftFps?: number }).fftFps,
+              calibration: (env as { calibration?: ReceiverMetadata['calibration'] }).calibration,
               source: {
                 type: env.source.type as ReceiverMetadata['source']['type'],
                 label: env.source.label,
@@ -189,6 +195,12 @@ function useSharedWorker() {
             // Update the active receiver's dsp_params when its metadata lands.
             if (dspParamsRaw && env.receiverId === tuning().activeId) {
               setActiveDspParams(dspParamsRaw);
+            }
+            if (env.receiverId === tuning().activeId) {
+              const fftSizeRaw = (env as { fftSize?: number }).fftSize;
+              const fftFpsRaw = (env as { fftFps?: number }).fftFps;
+              if (fftSizeRaw) setActiveFftSize(fftSizeRaw);
+              if (fftFpsRaw) setActiveFftFps(fftFpsRaw);
             }
           } catch (e) {
             console.error('[main] failed to parse metadata', e);
@@ -323,6 +335,19 @@ function useSharedWorker() {
     setActiveDspParams((prev) => prev ? { ...prev, ...patch } as import('../lib/api').DSPParams : prev);
   };
 
+  // Slice-73: live FFT size/fps for the active receiver via SharedWorker.
+  const sendSetFFTParams = (patch: { fft_size?: number; fft_fps?: number }) => {
+    const rxId = tuning().activeId;
+    port?.postMessage({
+      type: 'control',
+      receiverId: rxId,
+      command: 'setFFTParams',
+      value: patch,
+    });
+    if (patch.fft_size) setActiveFftSize(patch.fft_size);
+    if (patch.fft_fps) setActiveFftFps(patch.fft_fps);
+  };
+
   // Slice-4.5: select the receiver the TuningBar edits (tab click).
   const selectReceiver = (id: string) => {
     setTuning((m) => setActive(m, id));
@@ -387,6 +412,9 @@ function useSharedWorker() {
     setDspControlsOpen,
     activeDspParams,
     sendSetDSPParams,
+    activeFftSize,
+    activeFftFps,
+    sendSetFFTParams,
   };
 }
 
@@ -413,6 +441,9 @@ export function MainRoute() {
     setDspControlsOpen,
     activeDspParams,
     sendSetDSPParams,
+    activeFftSize,
+    activeFftFps,
+    sendSetFFTParams,
   } = useSharedWorker();
 
   // Active receiver's tuning — what the TuningBar shows/edits.
@@ -597,6 +628,9 @@ export function MainRoute() {
           receiverId={tuning().activeId}
           dspParams={activeDspParams()}
           onPatch={sendSetDSPParams}
+          fftSize={activeFftSize()}
+          fftFps={activeFftFps()}
+          onFFTParams={sendSetFFTParams}
           onClose={() => setDspControlsOpen(false)}
         />
       </Show>

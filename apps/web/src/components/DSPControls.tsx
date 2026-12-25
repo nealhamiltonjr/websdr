@@ -38,6 +38,11 @@ export interface DSPControlsProps {
   dspParams: DSPParams | undefined;
   /** Callback: send a setDSPParams patch via the SharedWorker. */
   onPatch: (patch: Partial<DSPParams>) => void;
+  /** Active receiver FFT size/fps (slice-73), echoed in metadata. */
+  fftSize?: number;
+  fftFps?: number;
+  /** Callback: live FFT params via the SharedWorker (setFFTParams). */
+  onFFTParams?: (patch: { fft_size?: number; fft_fps?: number }) => void;
   /** Close the panel. */
   onClose: () => void;
 }
@@ -63,6 +68,8 @@ export function DSPControls(props: DSPControlsProps): JSX.Element {
   // fractional 0..1 placeholder; the new NoiseBlanker treats this as
   // dB, 6=gentle, 15=aggressive).
   const [nbThreshold, setNbThreshold] = createSignal(10);
+  const [fftSizeSel, setFftSizeSel] = createSignal(1024);
+  const [fftFpsSel, setFftFpsSel] = createSignal(10);
 
   // Sync from props when the metadata frame updates the params.
   createEffect(() => {
@@ -82,6 +89,12 @@ export function DSPControls(props: DSPControlsProps): JSX.Element {
     setNotchQ(p.notch_q ?? 30);
     setNbOn(p.noise_blanker_enabled === true);
     setNbThreshold(p.noise_blanker_threshold ?? 10);
+  });
+
+  // Sync FFT params from metadata echoes (slice-73).
+  createEffect(() => {
+    if (props.fftSize) setFftSizeSel(props.fftSize);
+    if (props.fftFps) setFftFpsSel(props.fftFps);
   });
 
   // Patch senders — each one sends just the changed field(s) so the
@@ -153,6 +166,40 @@ export function DSPControls(props: DSPControlsProps): JSX.Element {
             }
           >
             <div class="space-y-5">
+              {/* Spectrum (FFT) — slice-73 */}
+              <Section title="Spectrum" hint="FFT size trades resolution (bins = sample_rate/fft_size Hz per bin) against update rate/CPU. Applies live.">
+                <Field label={`FFT size: ${fftSizeSel()} bins`}>
+                  <select
+                    class="w-full rounded bg-base-800 px-2 py-1 text-sm text-base-100"
+                    value={fftSizeSel()}
+                    onChange={(e) => {
+                      const v = parseInt(e.currentTarget.value, 10);
+                      setFftSizeSel(v);
+                      props.onFFTParams?.({ fft_size: v });
+                    }}
+                  >
+                    {[256, 512, 1024, 2048, 4096, 8192, 16384].map((s) => (
+                      <option value={s}>{s}</option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label={`FFT fps: ${fftFpsSel()}`}>
+                  <input
+                    type="range"
+                    min={1}
+                    max={60}
+                    step={1}
+                    value={fftFpsSel()}
+                    class="w-full accent-cyan-450"
+                    onInput={(e) => {
+                      const v = parseInt(e.currentTarget.value, 10);
+                      setFftFpsSel(v);
+                      props.onFFTParams?.({ fft_fps: v });
+                    }}
+                  />
+                </Field>
+              </Section>
+
               {/* Bandpass width */}
               <Section title="Bandpass width" hint="Narrow the channel filter — useful for noisy SSB or crowded AM. Blank = mode default.">
                 <Field label={`Low cut (Hz): ${lowCutHz() ?? NONE_LABEL}`}>

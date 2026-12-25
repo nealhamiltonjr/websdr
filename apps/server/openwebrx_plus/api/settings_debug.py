@@ -28,6 +28,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
+from ..config.calibration import get_calibration_service
 from ..config.user_settings import (
     get_user_settings_service,
 )
@@ -100,6 +101,14 @@ class UserSettingsPatch(BaseModel):
     debug: DebugSettingsPatch | None = None
 
 
+class CalibrationUpdate(BaseModel):
+    """Body for PUT /api/calibration/{source_type}."""
+
+    offset_db: float = Field(ge=-200.0, le=200.0)
+    measured: bool = False
+    note: str = ""
+
+
 class ClientDebugEvent(BaseModel):
     """One browser-originated flight-recorder event."""
 
@@ -163,6 +172,30 @@ def register_settings_and_debug_routes(app: FastAPI) -> None:
         await service.reset()
         log.info("user settings reset to defaults")
         return service.snapshot()
+
+    # --- Calibration ----------------------------------------------------------
+
+    @app.get("/api/calibration")
+    async def get_calibration() -> dict[str, Any]:
+        """All level-calibration profiles (measured ones convert dBFS→dBm)."""
+        service = get_calibration_service()
+        return {
+            "profiles": [p.to_dict() for p in service.all_profiles()],
+            "path": str(service.path),
+        }
+
+    @app.put("/api/calibration/{source_type}")
+    async def update_calibration(source_type: str, body: CalibrationUpdate) -> dict[str, Any]:
+        """Create/update the calibration profile for a source type."""
+        service = get_calibration_service()
+        try:
+            profile = await service.update(
+                source_type, body.offset_db, body.measured, body.note
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        log.info("calibration updated", source_type=source_type, offset_db=body.offset_db)
+        return profile.to_dict()
 
     # --- Debug ----------------------------------------------------------------
 

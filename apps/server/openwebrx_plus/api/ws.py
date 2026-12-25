@@ -81,12 +81,17 @@ def register_websocket_routes(app: FastAPI) -> None:
 
                     gain_range, supports_agc = session.gain_capabilities()
                     dsp_params = session.dsp_params.to_dict()
+                    calibration = session.calibration()
                     sig = (
                         session.display_frequency,
                         session.mode,
                         session.gain,
                         session.dsp_mode,
                         tuple(sorted(dsp_params.items())),
+                        session.fft_size,
+                        session.fft_fps,
+                        calibration.get("offset_db"),
+                        calibration.get("measured"),
                     )
                     now = time.monotonic()
                     if sig != last_sig or now - last_meta_at >= 1.0:
@@ -106,6 +111,9 @@ def register_websocket_routes(app: FastAPI) -> None:
                                     # the current state (vs. just the optimistic
                                     # local value).
                                     "dspParams": dsp_params,
+                                "fftSize": session.fft_size,
+                                "fftFps": session.fft_fps,
+                                "calibration": calibration,
                                     "source": {
                                         "type": session.source.info.type,
                                         "label": session.source.info.label,
@@ -224,6 +232,34 @@ def register_websocket_routes(app: FastAPI) -> None:
                                         "receiverId": receiver_id,
                                         "message": reason,
                                     }
+                                )
+                            )
+                    elif cmd == "setFFTParams":
+                        patch_dict = data.get("value")
+                        if not isinstance(patch_dict, dict):
+                            await websocket.send_text(
+                                json.dumps(
+                                    {"type": "error", "command": "setFFTParams",
+                                     "receiverId": receiver_id,
+                                     "message": "value must be an object"}
+                                )
+                            )
+                            continue
+                        try:
+                            fft_size_v = patch_dict.get("fft_size")
+                            fft_fps_v = patch_dict.get("fft_fps")
+                            applied, reason = await session.set_fft_params(
+                                fft_size=int(fft_size_v) if fft_size_v is not None else None,
+                                fft_fps=int(fft_fps_v) if fft_fps_v is not None else None,
+                            )
+                        except (TypeError, ValueError) as exc:
+                            applied, reason = False, str(exc)
+                        if not applied:
+                            await websocket.send_text(
+                                json.dumps(
+                                    {"type": "error", "command": "setFFTParams",
+                                     "receiverId": receiver_id,
+                                     "message": reason}
                                 )
                             )
                     else:

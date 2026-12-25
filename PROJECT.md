@@ -177,6 +177,17 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   saturates all 4 cores with one receiver (throughput, not realtime
   cost). Pi/NUC numbers still needed on real hardware — no core rewrite
   decisions from sandbox numbers alone.
+- [x] FFT configurability + calibration profiles 2026-12-25 (slice-73):
+  per-receiver fft_size (256–65536 pow2) + fft_fps at create (REST +
+  registry) and live via WS `setFFTParams` (chain rebuild under lock,
+  seq/sample counters keep running); DSPControls Spectrum section.
+  Calibration: per-source-type profiles persisted to TOML
+  (`GET/PUT /api/calibration`), echoed in metadata/ReceiverInfo;
+  S-meter shows dBm only for measured profiles, honest dBFS otherwise.
+  Live-verified: spawn fft 4096 → setFFTParams 2048 → 4152-byte frames,
+  calibration metadata reference=dBm. Gates: server 776 passed, web
+  285 passed, ruff/mypy clean (Docker). Still ahead: Opus/jitter-buffer
+  adaptation, hub/slice generalization, plugin supervisor/SDK, auth.
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)

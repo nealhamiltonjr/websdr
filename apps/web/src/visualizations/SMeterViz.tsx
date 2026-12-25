@@ -28,46 +28,61 @@ const DEFAULTS: Required<SMeterConfig> = {
   followCursor: true,
 };
 
-/** S9 reference (dBFS) and dB-per-S-unit below S9 — IARU Region 1 convention. */
-const S9_DBFS = -73;
+/** S9 reference and dB-per-S-unit below S9 — IARU Region 1 convention
+ *  (-73 dBm into 50 Ω). Applied to calibrated dBm when a measured
+ *  calibration profile exists (slice-73); otherwise to raw dBFS bins
+ *  (legacy behavior, labelled dBFS so the approximation is visible). */
+const S9_REF = -73;
 const DB_PER_S_UNIT = 6;
 
-/** dBFS → S-unit (S0..S9 + dB above S9, capped at S9+40 for display). */
-function dbfsToSUnits(dbfs: number): number {
-  const sUnits = (dbfs - S9_DBFS) / DB_PER_S_UNIT + 9;
+/** Level (dBm calibrated, or dBFS uncalibrated) → S-units, capped S0..S9+40. */
+function levelToSUnits(level: number): number {
+  const sUnits = (level - S9_REF) / DB_PER_S_UNIT + 9;
   return Math.max(0, Math.min(15, sUnits));
 }
 
 function SMeterViz(props: VizProps): import('solid-js').JSX.Element {
   const [signal, setSignal] = createSignal<number>(0); // S-units, 0–9 + dB above
-  const [rms, setRms] = createSignal<number>(-100); // dBFS
+  const [rms, setRms] = createSignal<number>(-100); // dBm (calibrated) or dBFS
   const [source, setSource] = createSignal<'tuned' | 'cursor'>('tuned');
+  const [cal, setCal] = createSignal<{ offsetDb: number; measured: boolean } | null>(null);
 
   onMount(() => {
     const session = receiverRegistry.getOrCreate(props.receiverId);
+    const applyCal = (
+      m: { calibration?: { offsetDb: number; measured: boolean } } | null,
+    ) => {
+      if (m?.calibration) {
+        setCal({ offsetDb: m.calibration.offsetDb, measured: m.calibration.measured });
+      }
+    };
+    applyCal(session.getCurrentMetadata());
+    const unsubMeta = session.metadataStream.subscribe(applyCal);
     let lastCursor: number | null = null;
     let lastFrame: { axis: FreqAxis; bins: Float32Array } | null = null;
 
     const recompute = () => {
+      const c = cal();
+      const offset = c?.measured ? c.offsetDb : 0;
       // Linked readout: if a cursor is active AND it falls inside the
       // last FFT frame's axis span, read the bin value at that frequency.
       if (lastCursor !== null && lastFrame !== null) {
         const v = binPowerAtHz(lastFrame.axis, lastFrame.bins, lastCursor);
         if (v !== null) {
-          setRms(v);
-          setSignal(dbfsToSUnits(v));
+          setRms(v + offset);
+          setSignal(levelToSUnits(v + offset));
           setSource('cursor');
           return;
         }
       }
-      // Fallback: median dBFS across the whole span (the original behavior).
+      // Fallback: mean dBFS across the whole span (the original behavior).
       if (lastFrame !== null) {
         const bins = lastFrame.bins;
         let total = 0;
         for (let i = 0; i < bins.length; i++) total += bins[i];
         const medianDb = bins.length > 0 ? total / bins.length : -100;
-        setRms(medianDb);
-        setSignal(dbfsToSUnits(medianDb));
+        setRms(medianDb + offset);
+        setSignal(levelToSUnits(medianDb + offset));
       }
       setSource('tuned');
     };
@@ -89,6 +104,7 @@ function SMeterViz(props: VizProps): import('solid-js').JSX.Element {
     onCleanup(() => {
       unsubFft();
       unsubCursor();
+      unsubMeta();
     });
   });
 
@@ -113,7 +129,9 @@ function SMeterViz(props: VizProps): import('solid-js').JSX.Element {
       <div class="font-mono text-3xl font-bold text-amber-450">
         S{signal().toFixed(1)}
       </div>
-      <div class="font-mono text-xs text-base-400">{rms().toFixed(1)} dBFS</div>
+      <div class="font-mono text-xs text-base-400">
+        {rms().toFixed(1)} {cal()?.measured ? 'dBm (cal)' : 'dBFS'}
+      </div>
       {cfg.analog && (
         <div class="mt-2 h-2 w-full overflow-hidden rounded bg-base-800">
           <div

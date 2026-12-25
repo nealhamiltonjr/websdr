@@ -50,6 +50,17 @@ export interface ReceiverMetadata {
   gain?: number | null;
   /** Server-side DSP mode of the audio chain (ADR-002, slice-4.7). */
   dspMode?: DSPMode;
+  /** FFT size (bins) + broadcast fps for this receiver (slice-73). */
+  fftSize?: number;
+  fftFps?: number;
+  /** Level calibration for this receiver's source type (slice-73).
+   *  measured=true → bin dBFS + offsetDb estimates dBm; otherwise the
+   *  offset is 0 and values must be shown as (uncalibrated) dBFS. */
+  calibration?: {
+    offsetDb: number;
+    reference: 'dBm' | 'dBFS';
+    measured: boolean;
+  };
 }
 
 /** Four DSP+AI cascade modes. See ADR-002. */

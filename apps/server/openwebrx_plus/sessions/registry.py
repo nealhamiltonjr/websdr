@@ -53,6 +53,8 @@ def create(
     mode: str = "USB",
     source_type: str = "simulated",
     source_kwargs: dict[str, Any] | None = None,
+    fft_size: int = 1024,
+    fft_fps: int = 10,
 ) -> ReceiverSession:
     """Create a new ReceiverSession and register it.
 
@@ -93,6 +95,8 @@ def create(
         center_freq=center_freq,
         sample_rate=sample_rate,
         mode=mode,
+        fft_size=fft_size,
+        fft_fps=fft_fps,
     )
     _sessions[rid] = session
     return session
