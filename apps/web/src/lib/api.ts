@@ -141,6 +141,24 @@ export interface SpyClientSnapshot {
   sent_frames: number;
 }
 
+export interface LinkPeerInfo {
+  name: string;
+  hostname: string;
+  link_port: number;
+  spyserver_port: number;
+  sample_rate: number;
+  center_freq: number;
+  link_clients: number;
+  spyserver_clients: number;
+}
+
+export interface LinkDiscoverResponse {
+  reachable: boolean;
+  host: string;
+  port: number;
+  peer: LinkPeerInfo | null;
+}
+
 export interface ConnectionsResponse {
   receivers: ReceiverConnectionEntry[];
   link: {
@@ -355,6 +373,14 @@ export const api = {
   probeReceiver: (url: string) =>
     request<{ kind: string; title: string; final_url: string; error?: string }>(
       `/api/sources/probe?url=${encodeURIComponent(url)}`,
+    ),
+
+  /** UDP-probe an OWRX-Link peer (slice-111/112): summary or reachable=false. */
+  discoverLinkPeer: (host: string, port?: number) =>
+    request<LinkDiscoverResponse>(
+      `/api/link/discover?host=${encodeURIComponent(host)}${
+        port ? `&port=${port}` : ''
+      }`,
     ),
 
   spawnReceiver: (req: SpawnReceiverRequest) =>

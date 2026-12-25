@@ -2014,6 +2014,19 @@ Stage Summary:
 - Live: main GET /api/link/discover?host=peer → reachable=true with peer summary (link 5556, spyserver 5555); bogus host → reachable=false. E2E 19/19. M6 remaining: QR pairing UX only.
 
 ---
+Task ID: 112
+Agent: Muse Spark (build mode)
+Task: Discover button in the owrx_link source form (UI for slice-111).
+
+Work Log:
+- sourceForms.tsx: LinkDiscover sub-component rendered under the owrx_link fields — probes the typed Peer host via api.discoverLinkPeer, on success applies peer link_port/sample_rate through the form onChange (values flow into collectKwargs → source_kwargs) and shows hostname/ports/rate/clients; failure shows an honest amber line with the probed UDP port.
+- lib/api.ts: LinkPeerInfo/LinkDiscoverResponse types + discoverLinkPeer method.
+
+Stage Summary:
+- Web: 312 passed, tsc/eslint clean (Docker). Server unchanged (853).
+- Live redeploy: production bundle contains the Discover control; E2E 19/19. Component test skipped honestly (suite is node-env model tests only; rendering covered by tsc + live bundle).
+
+---
 Task ID: 103
 Agent: Muse Spark (build mode)
 Task: Duplicate-endpoint guard in Quick-connect (one connection per server per IP).

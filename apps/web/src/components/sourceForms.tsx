@@ -47,6 +47,64 @@ function FixtureSelect(props: { onPick: (path: string) => void }): JSX.Element {
   );
 }
 
+/** OWRX-Link discovery probe (slice-112): fills port/rate from the peer. */
+function LinkDiscover(props: {
+  host: string;
+  onApply: (key: string, value: string) => void;
+}): JSX.Element {
+  const [busy, setBusy] = createSignal(false);
+  const [result, setResult] = createSignal<string>('');
+  const [ok, setOk] = createSignal(false);
+  const run = async (): Promise<void> => {
+    const host = props.host.trim();
+    if (!host || busy()) return;
+    setBusy(true);
+    setResult('');
+    try {
+      const res = await api.discoverLinkPeer(host);
+      if (res.reachable && res.peer) {
+        const p = res.peer;
+        props.onApply('port', String(p.link_port));
+        if (p.sample_rate > 0) props.onApply('sample_rate', String(p.sample_rate));
+        setOk(true);
+        setResult(
+          `${p.hostname || p.name} · link :${p.link_port}` +
+            (p.spyserver_port ? ` · SpyServer :${p.spyserver_port}` : '') +
+            (p.sample_rate > 0 ? ` · capture ${formatHz(p.sample_rate)}` : '') +
+            ` · ${p.link_clients} link client(s) — port/rate filled below`,
+        );
+      } else {
+        setOk(false);
+        setResult(`No peer answered at ${host} (discovery UDP :${res.port})`);
+      }
+    } catch (e) {
+      setOk(false);
+      setResult(`Discovery failed: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div class="col-span-2 mt-1">
+      <button
+        type="button"
+        disabled={!props.host.trim() || busy()}
+        onClick={() => void run()}
+        class="rounded border border-cyan-700 bg-cyan-950 px-2 py-1 font-mono text-[11px] text-cyan-200 hover:bg-cyan-900 disabled:opacity-40"
+      >
+        {busy() ? 'Probing…' : 'Discover peer'}
+      </button>
+      <Show when={result()}>
+        <div
+          class={`mt-1 font-mono text-[10px] ${ok() ? 'text-emerald-300' : 'text-amber-300'}`}
+        >
+          {result()}
+        </div>
+      </Show>
+    </div>
+  );
+}
+
 export function SourceConfigForm(props: SourceConfigFormProps): JSX.Element {
   const spec = SOURCE_FORMS[props.sourceType];
   return (
@@ -116,6 +174,12 @@ export function SourceConfigForm(props: SourceConfigFormProps): JSX.Element {
             </>
           )}
         </For>
+        <Show when={props.sourceType === 'owrx_link'}>
+          <LinkDiscover
+            host={String(props.values.host ?? '')}
+            onApply={props.onChange}
+          />
+        </Show>
       </div>
     </Show>
   );
