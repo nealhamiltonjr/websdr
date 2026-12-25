@@ -701,6 +701,10 @@ export function MainRoute() {
         <AddReceiverModal
           onClose={closeModal}
           onSpawned={adoptSpawned}
+          onReuse={(id) => {
+            selectReceiver(id);
+            closeModal();
+          }}
           initialSection={modal().section}
         />
       </Show>

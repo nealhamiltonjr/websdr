@@ -1923,6 +1923,20 @@ Stage Summary:
 - Live on 192.168.1.13:8073: REST spawn kiwi g3sdr.com:8079 -> connection state=streaming (fft_frames=37, audio_frames=10 after 6 s), deleted cleanly; E2E 18/18. Product-source probes also streamed from sdr.autreradioautreculture.com:8073 and wrhnet.co.uk:8073 (mean|X| ~0.76 = live signals).
 
 ---
+Task ID: 103
+Agent: Muse Spark (build mode)
+Task: Duplicate-endpoint guard in Quick-connect (one connection per server per IP).
+
+Work Log:
+- User screenshot diagnosis: three errored receivers accumulated — rx-984f689dca57 + rx-f99cea70888d (openwebrx_remote to boomerthedog.com:8073, ConnectionClosedError, 0 frames — known ZynqSDR fork limitation) and rx-6c32ef7739c3 (kiwi autre: fft_frames=101 audio_frames=26, then "stream ended"). Kiwi servers enforce one SND connection per IP (badp=5 per official client: "No multiple connections from the same IP address"), so parallel spawns/native-page sessions displace each other with no UI feedback beyond the new status dot.
+- lib/api: remoteEndpointOf(parsed) canonical host:port (kiwi host:port kwargs; openwebrx URL host with default-port fill) + findDuplicateReceiver(list, parsed) matching source type + endpoint. Unit tests pin both.
+- AddReceiverModal QuickConnect: after probe+parse, listReceivers check; on duplicate, block spawn and show amber notice with "Open existing receiver" (props.onReuse -> main.tsx selectReceiver + close modal) or "Spawn anyway" override. Clears when URL edited.
+- main.tsx: onReuse wired to selectReceiver+closeModal.
+
+Stage Summary:
+- Web: 312 passed (+2), tsc/eslint clean (Docker). Server unchanged (834). Live redeployed (restart also cleared the stale errored sessions); E2E 18/18.
+
+---
 Task ID: 95
 Agent: Muse Spark (build mode)
 Task: Docs truth-up — STATUS "What's left" refresh + SDR passthrough decision closure.

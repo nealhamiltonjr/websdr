@@ -465,6 +465,38 @@ export function parseRemoteUrl(
   };
 }
 
+/** Canonical host:port for a parsed remote URL (slice-103 duplicate guard).
+ *  Kiwi/OpenWebRX servers allow one connection per IP (Kiwi badp=5), so
+ *  spawning a second receiver to the same endpoint kicks the first. */
+export function remoteEndpointOf(p: ParsedRemoteUrl): string {
+  if (p.sourceType === 'kiwi') {
+    return `${String(p.sourceKwargs.host ?? '').toLowerCase()}:${String(p.sourceKwargs.port ?? '')}`;
+  }
+  try {
+    const u = new URL(String(p.sourceKwargs.url ?? ''));
+    const port = u.port || (u.protocol === 'https:' ? '443' : '80');
+    return `${u.hostname.toLowerCase()}:${port}`;
+  } catch {
+    return '';
+  }
+}
+
+/** Find an existing receiver already connected to the same endpoint+type. */
+export function findDuplicateReceiver(
+  list: ReceiverInfo[],
+  p: ParsedRemoteUrl,
+): ReceiverInfo | null {
+  const target = remoteEndpointOf(p);
+  if (!target || target === ':') return null;
+  return (
+    list.find(
+      (r) =>
+        r.source?.type === p.sourceType &&
+        (r.source?.endpoint ?? '').toLowerCase() === target,
+    ) ?? null
+  );
+}
+
 // ---- Formatting helpers (shared by pickers/browser) ------------------------
 
 export function formatHz(hz: number): string {

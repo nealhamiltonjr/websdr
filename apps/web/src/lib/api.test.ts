@@ -6,7 +6,13 @@
 // @vitest-environment node
 
 import { describe, expect, it } from 'vitest';
-import { formatHz, parseRemoteUrl } from './api';
+import {
+  findDuplicateReceiver,
+  formatHz,
+  parseRemoteUrl,
+  remoteEndpointOf,
+  type ReceiverInfo,
+} from './api';
 
 describe('parseRemoteUrl — OpenWebRX deep links', () => {
   it('parses the canonical boomerthedog example end to end', () => {
@@ -74,6 +80,38 @@ describe('parseRemoteUrl — KiwiSDR', () => {
   it('accepts a bare kiwi hostname', () => {
     const p = parseRemoteUrl('rx.example.kiwisdr.com', 'kiwi');
     expect(p!.sourceKwargs).toEqual({ host: 'rx.example.kiwisdr.com', port: 8073 });
+  });
+});
+
+describe('duplicate receiver guard (slice-103)', () => {
+  const info = (id: string, type: string, endpoint: string): ReceiverInfo =>
+    ({
+      receiver_id: id,
+      center_freq: 0,
+      sample_rate: 0,
+      mode: 'USB',
+      source: { type, label: endpoint, sampleRate: 0, endpoint },
+    }) as ReceiverInfo;
+
+  it('canonicalizes endpoints for both kinds', () => {
+    expect(remoteEndpointOf(parseRemoteUrl('http://RX.Example.com:8073/', 'kiwi')!)).toBe(
+      'rx.example.com:8073',
+    );
+    expect(
+      remoteEndpointOf(parseRemoteUrl('http://sdr.example.com:8073/#freq=7100000')!),
+    ).toBe('sdr.example.com:8073');
+  });
+
+  it('finds an existing receiver for the same endpoint+type', () => {
+    const list = [
+      info('rx-1', 'kiwi', 'sdr.example.com:8073'),
+      info('rx-2', 'openwebrx_remote', 'other.example.com:8073'),
+    ];
+    const p = parseRemoteUrl('http://sdr.example.com:8073/', 'kiwi')!;
+    expect(findDuplicateReceiver(list, p)?.receiver_id).toBe('rx-1');
+    // Same endpoint, different protocol type -> not a duplicate.
+    const p2 = parseRemoteUrl('http://sdr.example.com:8073/')!;
+    expect(findDuplicateReceiver(list, p2)).toBeNull();
   });
 });
 

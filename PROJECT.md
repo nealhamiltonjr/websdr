@@ -402,6 +402,16 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Duplicate-endpoint guard 2026-12-25 (slice-103): user screenshot
+  showed three errored Kiwi receivers accumulated (two dead
+  boomerthedog forks + one autre that streamed 101 FFT frames then
+  got displaced — servers allow ONE connection per IP, badp=5).
+  Quick-connect now checks existing receivers by endpoint+type
+  before spawning and offers "Open existing receiver" instead of
+  cannibalising the live session (spawn-anyway override remains).
+  Pure helpers remoteEndpointOf/findDuplicateReceiver in lib/api
+  (+ tests). Note: container restart for this deploy cleared the
+  stale errored sessions from the live stack.
 - [x] Kiwi handshake fixed (official-client sequence) 2026-12-25
   (slice-102): researched jks-prv/kiwiclient (KiwiSDR author's Python
   client) — its SND setup differs from ours in load-bearing ways:

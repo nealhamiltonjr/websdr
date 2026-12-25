@@ -22,8 +22,10 @@ import {
 } from 'solid-js';
 import {
   api,
+  findDuplicateReceiver,
   parseRemoteUrl,
   formatHz,
+  type ParsedRemoteUrl,
   type SourceManifest,
 } from '../lib/api';
 import { SourceConfigForm } from './sourceForms';
@@ -42,6 +44,9 @@ export interface AddReceiverModalProps {
   onClose: () => void;
   /** Called after a successful spawn — caller subscribes + adds a tab. */
   onSpawned: (receiverId: string) => void;
+  /** Slice-103: activate an already-open receiver for the same endpoint
+   *  instead of spawning a duplicate (servers allow one conn per IP). */
+  onReuse?: (receiverId: string) => void;
   /** Section to open first (e.g. 'vfo' from a receiver tab's + VFO button). */
   initialSection?: Section;
 }
@@ -124,7 +129,7 @@ export function AddReceiverModal(props: AddReceiverModalProps): JSX.Element {
           </header>
           <div class="min-h-0 flex-1 overflow-auto p-4">
             <Show when={section() === 'quick'}>
-              <QuickConnect onSpawn={spawn} connecting={connecting()} />
+              <QuickConnect onSpawn={spawn} connecting={connecting()} onReuse={props.onReuse} />
             </Show>
             <Show when={section() === 'catalog'}>
               <Catalog onSpawn={spawn} connecting={connecting()} />
@@ -150,13 +155,27 @@ export function AddReceiverModal(props: AddReceiverModalProps): JSX.Element {
 function QuickConnect(props: {
   onSpawn: (req: Parameters<typeof api.spawnReceiver>[0]) => Promise<void>;
   connecting: boolean;
+  onReuse?: (receiverId: string) => void;
 }): JSX.Element {
   const [url, setUrl] = createSignal('');
   const [kind, setKind] = createSignal<'openwebrx_remote' | 'kiwi'>('openwebrx_remote');
   const [notice, setNotice] = createSignal('');
   const [probing, setProbing] = createSignal(false);
+  // Slice-103: existing receiver for the same endpoint (one conn per IP).
+  const [duplicate, setDuplicate] = createSignal<string | null>(null);
+  let pendingSpawn: ParsedRemoteUrl | null = null;
 
   const parsed = () => parseRemoteUrl(url(), kind());
+
+  const doSpawn = (p: ParsedRemoteUrl) => {
+    const req: Parameters<typeof api.spawnReceiver>[0] = {
+      source_type: p.sourceType,
+      source_kwargs: p.sourceKwargs,
+    };
+    if (p.freqHz !== null && p.freqHz > 0) req.center_freq = p.freqHz;
+    if (p.mod) req.mode = p.mod.toUpperCase();
+    void props.onSpawn(req);
+  };
 
   const connect = async () => {
     setNotice('');
@@ -182,16 +201,21 @@ function QuickConnect(props: {
     }
     const p = parseRemoteUrl(url(), effectiveKind);
     if (!p) return;
-    const req: Parameters<typeof api.spawnReceiver>[0] = {
-      source_type: p.sourceType,
-      source_kwargs: p.sourceKwargs,
-    };
-    // Pass the deep-link frequency/mode through as the requested tuning —
-    // openwebrx_remote honors the URL hash itself, but this also seeds the
-    // session's metadata so the UI shows the right numbers immediately.
-    if (p.freqHz !== null && p.freqHz > 0) req.center_freq = p.freqHz;
-    if (p.mod) req.mode = p.mod.toUpperCase();
-    void props.onSpawn(req);
+    // Slice-103: one connection per server per IP (Kiwi badp=5) — a
+    // second spawn to the same endpoint kicks the first session off.
+    // Warn and offer reuse instead of silently cannibalising it.
+    try {
+      const existing = await api.listReceivers();
+      const dup = findDuplicateReceiver(existing, p);
+      if (dup) {
+        pendingSpawn = p;
+        setDuplicate(dup.receiver_id);
+        return;
+      }
+    } catch {
+      /* duplicate check is advisory — spawn anyway */
+    }
+    doSpawn(p);
   };
 
   return (
@@ -227,7 +251,10 @@ function QuickConnect(props: {
             : 'http://rx.example.kiwisdr.com:8073/'
         }
         value={url()}
-        onInput={(e) => setUrl((e.target as HTMLInputElement).value)}
+        onInput={(e) => {
+          setUrl((e.target as HTMLInputElement).value);
+          setDuplicate(null);
+        }}
         onKeyDown={(e) => {
           if (e.key === 'Enter') void connect();
         }}
@@ -235,6 +262,33 @@ function QuickConnect(props: {
       />
       <Show when={notice()}>
         <p class="font-mono text-[11px] text-amber-450">{notice()}</p>
+      </Show>
+      <Show when={duplicate()}>
+        {(dupId) => (
+          <div class="rounded border border-amber-450/50 bg-amber-450/10 p-2 font-mono text-[11px] text-amber-450">
+            Already connected to this server ({dupId()}) — Kiwi/OpenWebRX servers only allow one
+            connection per IP, so a second spawn would kick the first receiver off.
+            <div class="mt-1 flex gap-2">
+              <button
+                type="button"
+                class="rounded bg-amber-450/20 px-2 py-0.5 font-semibold hover:bg-amber-450/30"
+                onClick={() => props.onReuse?.(dupId())}
+              >
+                Open existing receiver
+              </button>
+              <button
+                type="button"
+                class="rounded bg-base-800 px-2 py-0.5 text-base-200 hover:bg-base-700"
+                onClick={() => {
+                  setDuplicate(null);
+                  if (pendingSpawn) doSpawn(pendingSpawn);
+                }}
+              >
+                Spawn anyway
+              </button>
+            </div>
+          </div>
+        )}
       </Show>
       <Show when={parsed()} keyed>
         {(p) => (
