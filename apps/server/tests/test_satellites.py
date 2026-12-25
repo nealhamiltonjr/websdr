@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -158,3 +160,81 @@ def test_satellite_jobs_crud() -> None:
               "lat": 0.0, "lon": 0.0},
     )
     assert r.status_code == 404
+
+
+def test_scheduler_persistence_roundtrip(tmp_path: Path) -> None:
+    """Slice-96: jobs survive a scheduler restart via the JSON file."""
+    from openwebrx_plus.satellites import SatelliteJob, SatelliteScheduler
+
+    path = tmp_path / "satellite-jobs.json"
+    sched = SatelliteScheduler(persist_path=path)
+    job = SatelliteJob(
+        id="persist-1",
+        name="ISS (ZARYA)",
+        tle1=ISS_TLE1,
+        tle2=ISS_TLE2,
+        receiver_id="rx-default",
+        lat_deg=51.5,
+        lon_deg=-0.12,
+        downlink_hz=137_620_000.0,
+        pre_roll_s=45.0,
+    )
+    sched.add_job(job)
+    assert sched.save() is True
+    assert path.exists()
+
+    sched2 = SatelliteScheduler(persist_path=path)
+    assert sched2.load() == 1
+    loaded = sched2.get_job("persist-1")
+    assert loaded is not None
+    assert loaded.tle1 == ISS_TLE1 and loaded.tle2 == ISS_TLE2
+    assert loaded.receiver_id == "rx-default"
+    assert loaded.downlink_hz == 137_620_000.0
+    assert loaded.pre_roll_s == 45.0
+
+
+def test_scheduler_load_skips_corrupt_records(tmp_path: Path) -> None:
+    from openwebrx_plus.satellites import SatelliteJob, SatelliteScheduler
+
+    path = tmp_path / "satellite-jobs.json"
+    good = SatelliteJob(
+        id="good-1", name="ISS", tle1=ISS_TLE1, tle2=ISS_TLE2,
+        receiver_id="rx-default", lat_deg=0.0, lon_deg=0.0,
+    )
+    bad = {"id": "bad-1", "tle1": "garbage", "tle2": "garbage", "receiver_id": "rx-default"}
+    path.write_text(
+        json.dumps({"version": 1, "jobs": [good.to_record(), bad, {"nope": 1}]}),
+        encoding="utf-8",
+    )
+    sched = SatelliteScheduler(persist_path=path)
+    assert sched.load() == 1
+    assert sched.get_job("good-1") is not None
+    # Wholly unreadable file: load returns 0 without raising.
+    path.write_text("{ not json", encoding="utf-8")
+    assert SatelliteScheduler(persist_path=path).load() == 0
+
+
+def test_jobs_survive_app_restart(tmp_path: Path) -> None:
+    """REST create on one app instance is visible on a fresh instance
+    sharing the recordings dir (the slice-96 persistence contract)."""
+    settings = Settings(tier="dev", recordings_dir=tmp_path)
+    client1 = TestClient(create_app(settings))
+    r = client1.post(
+        "/api/satellites/jobs",
+        json={
+            "tle1": ISS_TLE1,
+            "tle2": ISS_TLE2,
+            "receiver_id": "rx-default",
+            "lat": 51.5,
+            "lon": -0.12,
+            "name": "ISS (ZARYA)",
+        },
+    )
+    assert r.status_code == 201, r.text
+    job_id = r.json()["id"]
+    assert (tmp_path / "satellite-jobs.json").exists()
+
+    client2 = TestClient(create_app(settings))
+    r = client2.get("/api/satellites/jobs")
+    assert r.status_code == 200
+    assert any(j["id"] == job_id for j in r.json()["jobs"])

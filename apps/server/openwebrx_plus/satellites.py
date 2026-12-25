@@ -16,10 +16,17 @@ samples: shift = -(range_rate / c) * downlink_hz.
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import structlog
+
+log = structlog.get_logger(__name__)
 
 C_LIGHT = 299_792_458.0
 EARTH_RADIUS_KM = 6371.0
@@ -285,6 +292,44 @@ class SatelliteJob:
             "last_error": self.last_error,
         }
 
+    def to_record(self) -> dict[str, Any]:
+        """Persistable record (includes TLEs; state/next_pass recompute)."""
+        return {
+            "id": self.id,
+            "name": self.name,
+            "tle1": self.tle1,
+            "tle2": self.tle2,
+            "receiver_id": self.receiver_id,
+            "lat_deg": self.lat_deg,
+            "lon_deg": self.lon_deg,
+            "alt_m": self.alt_m,
+            "downlink_hz": self.downlink_hz,
+            "min_elevation_deg": self.min_elevation_deg,
+            "pre_roll_s": self.pre_roll_s,
+            "post_roll_s": self.post_roll_s,
+            "enabled": self.enabled,
+        }
+
+    @classmethod
+    def from_record(cls, record: dict[str, Any]) -> SatelliteJob:
+        """Rebuild a job from a persisted record (ValueError if incomplete)."""
+        downlink = record.get("downlink_hz")
+        return cls(
+            id=str(record["id"]),
+            name=str(record.get("name") or ""),
+            tle1=str(record["tle1"]),
+            tle2=str(record["tle2"]),
+            receiver_id=str(record["receiver_id"]),
+            lat_deg=float(record.get("lat_deg", 0.0)),
+            lon_deg=float(record.get("lon_deg", 0.0)),
+            alt_m=float(record.get("alt_m", 0.0)),
+            downlink_hz=float(downlink) if downlink is not None else None,
+            min_elevation_deg=float(record.get("min_elevation_deg", 10.0)),
+            pre_roll_s=float(record.get("pre_roll_s", 30.0)),
+            post_roll_s=float(record.get("post_roll_s", 30.0)),
+            enabled=bool(record.get("enabled", True)),
+        )
+
 
 class SatelliteScheduler:
     """Drives recording jobs through their passes (async callbacks).
@@ -300,11 +345,58 @@ class SatelliteScheduler:
         on_start: Callable[[SatelliteJob], Awaitable[None]] | None = None,
         on_stop: Callable[[SatelliteJob], Awaitable[None]] | None = None,
         on_tune: Callable[[SatelliteJob, float], Awaitable[None]] | None = None,
+        persist_path: Path | None = None,
     ) -> None:
         self._jobs: dict[str, SatelliteJob] = {}
         self._on_start = on_start
         self._on_stop = on_stop
         self._on_tune = on_tune
+        self._persist_path = persist_path
+
+    # --- Persistence (slice-96): jobs survive restarts -------------------
+    # Records land in <recordings_dir>/satellite-jobs.json (the recordings
+    # volume in Docker). State/next_pass are recomputed after load; a
+    # recording interrupted by a restart does not resume (v1).
+
+    def save(self) -> bool:
+        """Atomically persist all jobs; False when no path configured/failed."""
+        if self._persist_path is None:
+            return False
+        payload = {"version": 1, "jobs": [j.to_record() for j in self._jobs.values()]}
+        tmp_path = self._persist_path.with_suffix(".json.tmp")
+        try:
+            self._persist_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            tmp_path.replace(self._persist_path)
+        except OSError as exc:
+            log.warning("satellite scheduler: save failed", path=str(self._persist_path), error=str(exc))
+            return False
+        return True
+
+    def load(self) -> int:
+        """Load persisted jobs, skipping corrupt records. Returns count loaded."""
+        if self._persist_path is None or not self._persist_path.exists():
+            return 0
+        try:
+            payload = json.loads(self._persist_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            log.warning("satellite scheduler: unreadable jobs file", error=str(exc))
+            return 0
+        records = payload.get("jobs") if isinstance(payload, dict) else None
+        if not isinstance(records, list):
+            return 0
+        loaded = 0
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            try:
+                self.add_job(SatelliteJob.from_record(record))
+                loaded += 1
+            except (ValueError, KeyError, TypeError) as exc:
+                log.warning("satellite scheduler: skipping bad persisted job", error=str(exc))
+        if loaded:
+            log.info("satellite scheduler: loaded persisted jobs", count=loaded)
+        return loaded
 
     def add_job(self, job: SatelliteJob) -> SatelliteJob:
         validate_tle_lines(job.tle1, job.tle2)

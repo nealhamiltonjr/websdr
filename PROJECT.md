@@ -402,6 +402,15 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Satellite job persistence 2026-12-25 (slice-96): scheduler jobs
+  now persist to `<recordings_dir>/satellite-jobs.json` (atomic
+  tmp+replace; saved on create/delete and start/stop transitions;
+  corrupt records skipped on load) and reload at startup — verified
+  across a real container restart. Also removed the now-dead
+  `AITeacherService.example_count`. Spectrum thread-off evaluated
+  and deferred with rationale in STATUS (line-strip upload is
+  negligible; crosshair needs the trace main-thread). Gates: server
+  828 passed, ruff/mypy clean (Docker).
 - [x] SDR passthrough decision 2026-12-25 (slice-95): base compose
   stays hardware-free by default (file fixture → simulated fallback,
   safe first-run everywhere); the appliance overlay (slice-88) is the

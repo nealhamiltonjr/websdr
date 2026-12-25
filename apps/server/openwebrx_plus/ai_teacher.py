@@ -93,14 +93,6 @@ class AITeacherService:
             return Path(override)
         return Path(self._settings.recordings_dir) / "ai-teacher-dataset.jsonl"
 
-    def example_count(self) -> int:
-        path = self.dataset_path()
-        try:
-            with path.open("rb") as fh:
-                return sum(1 for _ in fh)
-        except (OSError, ValueError):
-            return 0
-
     def status(self) -> dict[str, Any]:
         stats = dataset_stats(load_dataset_records(self.dataset_path()))
         return {

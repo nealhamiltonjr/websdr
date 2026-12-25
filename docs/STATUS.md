@@ -17,7 +17,7 @@ The platform is a working, hardware-free, end-to-end SDR receiver with **12 sour
 
 | Gate | Result |
 |---|---|
-| Server tests (`scripts/run-server-tests.sh`) | **825 passed, 1 skipped**, 86% coverage (~175 s, Docker `server-test` stage, 2026-12-25; incl. decoder-registry pin + FFT/calibration + Opus + hubs + plugin supervisor + audio-stage plugins + AI teacher/dataset + auth/passkeys/admin-UI + satellites/scheduler/UI + DeepFilterNet3 shipping + DSP defaults + debug-resize; skips dropped 5→1 because the DFN cdylib now builds into the test image) — was 412+ at slice-14; +316 from slices 15-53 (FT8 +46, SDRangel +24, secondary-FFT +14, dump1090 fork/auto-discovery +21, decoder-event federation +3, bootstrap-fix +0, SDRangel audio +10, RTTY +21, PSK31 +18, SSTV +17, Olivia +17, WSPR +18, AX.25 +18, JT65 +18, JT9 +15, FAX +14, ACARS +15, DAB +15, frontend type guards +6+17+6, etc.) |
+| Server tests (`scripts/run-server-tests.sh`) | **828 passed, 1 skipped**, 86% coverage (~175 s, Docker `server-test` stage, 2026-12-25; incl. decoder-registry pin + FFT/calibration + Opus + hubs + plugin supervisor + audio-stage plugins + AI teacher/dataset + auth/passkeys/admin-UI + satellites/scheduler+persistence/UI + DeepFilterNet3 shipping + DSP defaults + debug-resize; skips dropped 5→1 because the DFN cdylib now builds into the test image) — was 412+ at slice-14; +316 from slices 15-53 (FT8 +46, SDRangel +24, secondary-FFT +14, dump1090 fork/auto-discovery +21, decoder-event federation +3, bootstrap-fix +0, SDRangel audio +10, RTTY +21, PSK31 +18, SSTV +17, Olivia +17, WSPR +18, AX.25 +18, JT65 +18, JT9 +15, FAX +14, ACARS +15, DAB +15, frontend type guards +6+17+6, etc.) |
 | `mypy openwebrx_plus` (CI invocation via pyproject.toml) | **Success, no issues in 96 source files** (Docker `server-test` stage, 2026-12-25) (was 54 at slice-14; +36 from slices 15-53) |
 | `mypy --strict openwebrx_plus` (CLI override, NOT how CI invokes) | 2 errors in `sources/sdrplay.py` lines 193/207 — NOT a CI failure. See AI-HANDOFF.md §5.1 for the slice-23 + slice-23b resolution. |
 | `ruff check` | **clean** |
@@ -150,8 +150,11 @@ satellite UI + scheduled recording (slice-83/86), token-admin UI
 (slice-84), audio-stage plugins (slice-89), LLM teacher loop (slice-90/94),
 appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
 
-1. **Spectrum renderer thread-off** — the waterfall renders in a worker
-   (slice-11); the spectrum line plot still draws on the main thread.
+1. **Spectrum renderer thread-off** — evaluated slice-96: deferred.
+   The spectrum is a single WebGL line-strip upload (~8–32 KB/frame);
+   main-thread cost is negligible next to the waterfall's texture work,
+   and the crosshair dB readout needs the trace on the main thread
+   anyway. Revisit if panel counts grow large on low-end hosts.
 2. **Hardware bring-up** (needs devices on the host): RTL-SDR v3/v4 and
    Airspy HF+ Discovery via the appliance overlay (slice-88), SDRplay
    RSPduo driver (needs the SDRplay API library + hardware), live

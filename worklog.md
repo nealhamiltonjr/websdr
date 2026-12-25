@@ -1821,6 +1821,21 @@ Stage Summary:
 - Server: 825 passed, 1 skipped (+2), ruff/mypy clean. Web: 304 passed + eslint clean (Docker). Live: teacher status serves dataset stats shape ({examples:0,by_decoder:{},...} on the empty live dataset).
 
 ---
+Task ID: 96
+Agent: Muse Spark (build mode)
+Task: Satellite job persistence across restarts; spectrum thread-off evaluation.
+
+Work Log:
+- satellites.py: SatelliteJob.to_record/from_record (persistable shape incl. TLEs; state/next_pass recomputed after load), SatelliteScheduler(persist_path=...) with atomic save() (tmp+replace) and load() (corrupt records skipped with warnings, unreadable file -> 0).
+- rest.py: scheduler wired with recordings_dir/satellite-jobs.json (lives in the recordings volume), load() at startup, save() on create/delete and on start/stop transitions.
+- Removed dead AITeacherService.example_count (status uses dataset_stats now).
+- Spectrum thread-off evaluated and deferred (documented in STATUS): spectrum draw is one WebGL line-strip upload per frame; crosshair dB readout needs trace data main-thread regardless.
+- Live proof across a real restart: created job -> docker compose restart -> job listed with recomputed next pass -> deleted (204). Interrupted recordings do not resume after restart (v1, noted in code).
+
+Stage Summary:
+- Server: 828 passed, 1 skipped (+3 persistence tests), ruff/mypy clean (Docker). Web unchanged (304). Live stack redeployed + restart-verified.
+
+---
 Task ID: 95
 Agent: Muse Spark (build mode)
 Task: Docs truth-up — STATUS "What's left" refresh + SDR passthrough decision closure.

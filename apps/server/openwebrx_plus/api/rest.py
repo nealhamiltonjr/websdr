@@ -730,9 +730,11 @@ def create_app(settings: Settings) -> FastAPI:
         sess = get_session(job.receiver_id)
         if sess is not None and not iq_recorder.is_recording(job.receiver_id):
             iq_recorder.start(job.receiver_id, sess.center_freq, sess.sample_rate)
+        satellite_scheduler.save()
 
     async def _sat_on_stop(job: SatelliteJob) -> None:
         iq_recorder.stop(job.receiver_id)
+        satellite_scheduler.save()
 
     async def _sat_on_tune(job: SatelliteJob, freq_hz: float) -> None:
         sess = get_session(job.receiver_id)
@@ -740,8 +742,12 @@ def create_app(settings: Settings) -> FastAPI:
             await sess.set_frequency(int(round(freq_hz)))
 
     satellite_scheduler = SatelliteScheduler(
-        on_start=_sat_on_start, on_stop=_sat_on_stop, on_tune=_sat_on_tune
+        on_start=_sat_on_start,
+        on_stop=_sat_on_stop,
+        on_tune=_sat_on_tune,
+        persist_path=settings.recordings_dir / "satellite-jobs.json",
     )
+    satellite_scheduler.load()
     app.state.satellite_scheduler = satellite_scheduler
 
     @app.post("/api/satellites/jobs", status_code=201)
@@ -770,6 +776,7 @@ def create_app(settings: Settings) -> FastAPI:
             satellite_scheduler.add_job(job)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        satellite_scheduler.save()
         return job.to_dict()
 
     @app.get("/api/satellites/jobs")
@@ -793,6 +800,7 @@ def create_app(settings: Settings) -> FastAPI:
             raise HTTPException(status_code=404, detail=f"unknown job: {job_id}")
         if job.state == "recording":
             iq_recorder.stop(job.receiver_id)
+        satellite_scheduler.save()
 
     # Wire up WebSocket endpoints (see ws.py)
     from .ws import register_websocket_routes
