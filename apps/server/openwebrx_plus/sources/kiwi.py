@@ -24,10 +24,12 @@ ZynqSDR/Web-888 Kiwi-protocol server — banner, ``/VER`` JSON, ``MSG``
 negotiation; vanilla KiwiSDR servers speak the same flow):
 
   * ``GET /VER`` returns JSON with a ``ts`` connection stamp; the client
-    then opens ``ws://host:port/kiwi/<ts>/SND`` (millisecond fallback if
-    ``/VER`` is unavailable, as the browser client does).
-  * On the SND socket: ``WHO am_I=<user>``, then
-    ``SET auth t=kiwi p=<password-or-#>``. The server replies with binary
+    then opens ``ws://host:port/ws/kiwi/<ts>/SND`` (millisecond fallback
+    if ``/VER`` is unavailable, as the browser client does).
+  * On the SND socket: ``SERVER DE CLIENT openwebrx.js SND`` greeting
+    first (verified against the v1.902 browser client JS, slice-100),
+    then ``WHO am_I=<user>`` and ``SET auth t=kiwi p=<password-or-#>``.
+    The server replies with binary
     ``MSG k=v`` frames (``badp=0`` = auth OK) — ``t=`` is the connection
     *type*, not a timestamp (an early version of this client sent unix
     time there and every real server dropped it with ``badp=1``).
@@ -188,7 +190,10 @@ class KiwiSdrSource:
         )
 
         conn_ts = await self._fetch_conn_tstamp()
-        uri = f"{self._scheme}://{self.host}:{self.port}/kiwi/{conn_ts}/SND"
+        # Real KiwiSDR web clients connect at /ws/kiwi/<ts>/SND (verified
+        # against the v1.902 client JS, slice-100) — omitting /ws/ made
+        # real servers drop the socket right after our auth timeout.
+        uri = f"{self._scheme}://{self.host}:{self.port}/ws/kiwi/{conn_ts}/SND"
         try:
             connection: Any = await asyncio.wait_for(
                 websockets.connect(uri, open_timeout=self.connect_timeout),
@@ -209,6 +214,9 @@ class KiwiSdrSource:
 
         keepalive: asyncio.Task[None] | None = None
         try:
+            # The browser client greets first (snd_send on ws-open); Kiwi
+            # servers key stream setup off this line (slice-100).
+            await connection.send("SERVER DE CLIENT openwebrx.js SND")
             await connection.send(_WHO_FMT.format(user=self.user))
             from urllib.parse import quote
 

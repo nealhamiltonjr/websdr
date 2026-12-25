@@ -137,9 +137,10 @@ class TestKiwiSdrSource:
             await asyncio.sleep(0.25)  # let the recorder flush (flake-safe)
             assert any(m.startswith("WHO am_I=openwebrx_plus") for m in server.messages)
             # Real auth form: t= is the connection type, p=# = no password.
+            assert "SERVER DE CLIENT openwebrx.js SND" in server.messages
             assert "SET auth t=kiwi p=#" in server.messages
             # SND socket path carries the connection stamp.
-            assert server.paths and "/kiwi/" in server.paths[0] and server.paths[0].endswith("/SND")
+            assert server.paths and server.paths[0].startswith("/ws/kiwi/") and server.paths[0].endswith("/SND")
             mod_msgs = [m for m in server.messages if m.startswith("SET mod=")]
             assert mod_msgs, server.messages
             assert "freq=14207.000000" in mod_msgs[0]  # kHz, 6 decimals

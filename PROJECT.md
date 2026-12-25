@@ -402,6 +402,23 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Kiwi live diagnosis vs two user servers 2026-12-25 (slice-100):
+  protocol fixes from the real v1.902 client JS — connect path is
+  `/ws/kiwi/<ts>/SND` (we omitted `/ws/`) and the client must greet
+  with `SERVER DE CLIENT openwebrx.js SND` first; fake-server test
+  updated to pin both. Wire-level diagnosis against
+  sdr.autreradioautreculture.com:8073, g3sdr.com:8074/8079,
+  wrhnet.co.uk:8073 (+ a badp=1 control): auth succeeds (badp=0),
+  config dumps, then every v1.902 server closes SND ~160 ms after
+  `MSG audio_init` regardless of sequence variations tried (dbug/
+  browser/agc/ident/AR OK values/WF-first/EXT-first/USB mode/headers;
+  even with no SET mod at all). g3sdr:8074's own config says its
+  antenna is offline for maintenance (use :8079). Remaining cause is
+  most likely per-IP policy against this sandbox's shared egress
+  (140.82.141.167) — unverifiable further from here (no drivable
+  browser in this env); from a residential IP the now-faithful client
+  is expected to stream like the browser client. UI surfaces the
+  failure as connection=error (slice-99).
 - [x] Connection visibility + receiver probe 2026-12-25 (slice-99):
   user report — pasted a KiwiSDR URL into the OpenWebRX(+) tab; pane
   spawned silently dead (no frames, no sound) with no way to tell.

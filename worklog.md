@@ -1878,6 +1878,20 @@ Stage Summary:
 - Known remaining: KiwiSDR v2 servers (modern TS client) vs our v1-protocol client — needs protocol work/HAR capture (same family as boomerthedog limitation); vanilla Kiwi v1 + OpenWebRX servers stream fine (hasenberg verified).
 
 ---
+Task ID: 100
+Agent: Muse Spark (build mode)
+Task: Live Kiwi diagnosis against user-supplied servers; protocol fixes from real client JS.
+
+Work Log:
+- Fetched the servers' real web client (kiwisdr.min.js, gzip-served; decompressed) and extracted the SND-open sequence. Two genuine bugs in our client vs v1.902: (1) socket path must be /ws/kiwi/<ts>/SND (we omitted /ws/), (2) client must send "SERVER DE CLIENT openwebrx.js SND" before WHO/auth. Both fixed in sources/kiwi.py; fake-server test updated to pin greeting + /ws/ path (10 kiwi tests pass).
+- Wire-level probes (raw websockets scripts in Docker) against sdr.autreradioautreculture.com:8073, g3sdr.com:8074 + :8079, wrhnet.co.uk:8073, 82.71.90.132:8073 (badp=1 control, correctly refused): auth succeeds everywhere (badp=0), server dumps version/load_cfg/center_freq/audio_init, then closes SND (1005) ~160 ms after audio_init — invariant across: USB vs IQ mode, no-mod-at-all, dbug/browser/agc/ident_user/require_id sequences, AR OK (in=out=12000 and out=48000), EXT-first, WF-preview-first/closed, browser UA+Origin headers. Bare socket with no sends stays open (server silent until greeting+auth).
+- Server configs decoded from load_cfg: g3sdr:8074 reason_disabled says its main antenna is offline for maintenance (use :8079) — that drop is by design there. Autre require_id=True but ident_user didn't change outcome. Both user servers + wrhnet are firmware v1.902.
+- Assessment: most likely per-IP/channel policy against this sandbox's shared egress (140.82.141.167, client_public_ip in MSG) — e.g. camping/channel limits for datacenter IPs. A drivable-browser control test wasn't possible here (browser panel display-only in this env). From a residential IP (user's NUC deployment) the now-faithful client is expected to behave like the browser client; slice-99 status surface shows the failure honestly meanwhile.
+
+Stage Summary:
+- Server: kiwi tests 10 passed; full suite unchanged (833) except kiwi.py greeting/path (test-pinned). Live stack redeployed healthy. Remaining: verify Kiwi streaming from a non-datacenter IP (user's NUC/browser) — if it still drops there, next step is a HAR capture from the real web client.
+
+---
 Task ID: 95
 Agent: Muse Spark (build mode)
 Task: Docs truth-up — STATUS "What's left" refresh + SDR passthrough decision closure.
