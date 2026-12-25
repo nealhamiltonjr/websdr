@@ -1,0 +1,186 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  # ----- Frontend (pnpm) -----
+  web:
+    name: Frontend (apps/web)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      # pnpm version is sourced from package.json `packageManager` field.
+      # Passing `version:` here too causes action-setup@v4 to fail with
+      # "Multiple versions of pnpm specified". See slice-5.4 CI repair.
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          # pnpm-lock.yaml lives at the workspace root, not under apps/web.
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: ${{ github.workspace }}
+      - run: pnpm run typecheck
+      - run: pnpm run lint
+      - run: pnpm run test
+      - run: pnpm run build
+
+  # ----- Backend (uv + Python) -----
+  server:
+    name: Backend (apps/server)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+        with:
+          version: 'latest'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # pycsdr is declared in pyproject.toml as a direct git ref and its
+      # build_wheel invokes g++ which needs the libcsdr C++ headers
+      # (csdr/module.hpp). libcsdr isn't on apt and isn't preinstalled on
+      # the GitHub runner, so the previous CI failed with
+      # "fatal error: csdr/module.hpp: No such file or directory".
+      #
+      # Fix: build libcsdr from source and install to /usr/local, which
+      # is in g++'s default search path. Then `uv sync --frozen` can
+      # build pycsdr inside the venv normally — the csdr headers will be
+      # visible to the isolated build_wheel subprocess. Mirrors the local
+      # pattern in scripts/README-dsp-bootstrap.md (with the user-prefix
+      # replaced by the system prefix /usr/local so no env vars are needed).
+      - name: Build + install libcsdr to /usr/local
+        # Slice-12: cache the built libcsdr artifacts keyed on the csdr git
+        # HEAD sha. A `git clone --depth 1` of an unchanged ref returns the
+        # same SHA every time, so the cache key is stable across runs that
+        # happen between pushes to the upstream csdr repo (~60-90 s saved
+        # per backend CI run when the cache is warm).
+        env:
+          CSDR_CACHE_KEY: libcsdr-${{ runner.os }}-2026-08-28
+        run: |
+          set -euo pipefail
+          # Determine the upstream csdr HEAD so the cache key reflects the
+          # exact source we'd build.
+          CSDR_SHA=$(git ls-remote https://github.com/jketterl/csdr.git HEAD | awk '{print $1}')
+          echo "CSDR_SHA=$CSDR_SHA" >> "$GITHUB_ENV"
+          echo "CSDR_CACHE_KEY=libcsdr-${{ runner.os }}-$CSDR_SHA" >> "$GITHUB_ENV"
+      - name: Cache libcsdr artifacts
+        id: csdr-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/libcsdr.so*
+            /usr/local/lib/libcsdr.a
+            /usr/local/include/csdr/
+          key: ${{ env.CSDR_CACHE_KEY }}
+      - name: Build libcsdr (cache miss only)
+        if: steps.csdr-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libfftw3-dev libsamplerate0-dev cmake build-essential pkg-config
+          git clone --depth 1 https://github.com/jketterl/csdr.git /tmp/csdr-build
+          cd /tmp/csdr-build
+          # Patch: src/lib/CMakeLists.txt doesn't propagate SAMPLERATE /
+          # FFTW3 include + link dirs to targets. Add them before
+          # target_link_libraries(csdr ...) — see README-dsp-bootstrap.md.
+          # (When the deps come from apt they're already in /usr/include
+          # so this is belt-and-suspenders; harmless if redundant.)
+          sed -i '/target_link_libraries(csdr/i\
+            target_include_directories(csdr PUBLIC ${SAMPLERATE_INCLUDE_DIRS} ${FFTW3_INCLUDE_DIRS})\
+            target_link_directories(csdr PUBLIC ${SAMPLERATE_LIBRARY_DIRS} ${FFTW3_LIBRARY_DIRS})' \
+            src/lib/CMakeLists.txt
+          mkdir build && cd build
+          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local ..
+          make -j"$(nproc)"
+          sudo make install
+          sudo ldconfig
+          # Sanity: confirm the header is now visible from the default
+          # include path. pycsdr's setup.py will look for csdr/module.hpp.
+          test -f /usr/local/include/csdr/module.hpp || \
+            { echo "libcsdr headers not installed"; exit 1; }
+      - name: Restore libcsdr from cache (cache hit only)
+        if: steps.csdr-cache.outputs.cache-hit == 'true'
+        run: |
+          # The cache restores artifacts directly to /usr/local; ldconfig
+          # to pick up the .so symlinks.
+          sudo ldconfig
+          test -f /usr/local/include/csdr/module.hpp || \
+            { echo "libcsdr cache restore incomplete"; exit 1; }
+      - run: uv sync --frozen
+      # The *.cf32 IQ fixtures are gitignored (they are large binary
+      # blobs regenerable from scripts/generate_iq_fixtures.py with a
+      # deterministic seed). Bake them before pytest so tests that
+      # exercise the real pycsdr DSP chain against known IQ recordings
+      # (hf_20m_evening.cf32, adsb_1090.cf32, etc.) have their inputs.
+      - name: Bake IQ fixtures (deterministic, numpy-only)
+        run: uv run python ../../scripts/generate_iq_fixtures.py
+      - run: uv run ruff check .
+      - run: uv run mypy openwebrx_plus
+      - run: uv run pytest
+
+  # ----- Zig DSP -----
+  dsp-zig:
+    name: DSP (packages/dsp-zig)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/dsp-zig
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v1
+        with:
+          # build.zig uses `root_module` field on StaticLibraryOptions,
+          # which is Zig 0.14+ API. 0.13.0 fails with "no field named
+          # 'root_module'". 0.14.0 is the earliest release with this API
+          # and is the version currently downloadable from ziglang.org.
+          # (Note: 0.14.1 is listed in ziglang.org/download/index.json
+          # but returns HTTP 404 for the actual tar.xz file as of
+          # 2026-08-27 — appears to be a release-side glitch.)
+          version: '0.14.0'
+      - run: zig build
+      - run: zig build test
+
+  # ----- Rust AI -----
+  ai-rust:
+    name: AI (packages/ai-rust)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/ai-rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check
+      - run: cargo test
+
+  # ----- Shared types (TypeScript) -----
+  shared-types:
+    name: Shared Types (packages/shared-types)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/shared-types
+    steps:
+      - uses: actions/checkout@v4
+      # pnpm version is sourced from package.json `packageManager` field.
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pnpm install --frozen-lockfile
+        working-directory: ${{ github.workspace }}
+      - run: pnpm run typecheck

@@ -1,0 +1,105 @@
+# Project — WebSDR (OpenWebRX+ Modernized)
+
+Created 2026-12-25 in the projects sandbox: `/mnt/sandbox1/websdr-main/`
+
+## Provenance
+
+- Source archive: `incoming/websdr-main.take2.zip`
+- SHA-256: `87649cc8ac6e5df67ff0f10cf3044ea62b8612935bf05bba059b21211a6299f8`
+- Contents: 348 entries (300 files, ~3.1 MB uncompressed) under `websdr-main/`
+- Safety audit before extraction: no path-traversal entries, no symlinks.
+- The archive copy in `incoming/` is byte-identical to the uploaded original.
+
+## What this is
+
+A pre-alpha, browser-native amateur-radio SDR platform (modernized OpenWebRX+):
+
+- `apps/web` — TypeScript / SolidJS / Vite frontend (port 5173 in dev)
+- `apps/server` — Python backend orchestration (WebSocket protocol, port 8073)
+- `packages/` — Zig DSP wrappers, vendored C DSP (csdr/pycsdr), Rust AI (DeepFilterNet), RNNoise WASM, shared schemas
+- `ADR/` — architecture decision records; `docs/` — handoff/status
+
+See `README.md`, `ARCHITECTURE.md`, and `AGENTS.md` in this directory.
+Note the AGENTS.md rules (e.g. never `uv sync` in `apps/server` — it evicts
+the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
+
+## Ground rules
+
+- **Never run or install anything on the actual host.** Build/run inside
+  Docker (this repo ships a multi-stage `Dockerfile` and
+  `docker-compose.yml` exposing `8073:8073`, file source by default;
+  RTL-SDR USB passthrough is commented in the compose file).
+- If a clean environment is needed, use a fresh Linux container on Proxmox
+  instead of the host.
+- This directory lives in the projects sandbox (`/mnt/sandbox1`), alongside
+  the other sandbox projects. As of 2026-12-25, `docker compose build` and
+  `docker compose up` have been run **inside Docker only** (see Status
+  below; at the user's request the stack is currently left running at
+  `http://192.168.1.13:8073`). No VM was needed — this sandbox already
+  provides Docker — and nothing has been installed or executed on the host
+  (no host venvs, packages, or dev servers, and no `uv sync`/`uv run` in
+  `apps/server`).
+
+## Status
+
+- [x] ZIP received in `incoming/`, audited, extracted to project root
+- [x] Git repo initialized (no commits yet — initial import untracked)
+- [x] Docker build smoke test (`docker compose build`) — **PASS** 2026-12-25
+  (`websdr-main-openwebrx-plus:latest`, 542 MB after the runtime-deps fix
+  below; nothing executed on the host). Minimal `Dockerfile`-only fixes:
+  invalid optional Rust `COPY` → BuildKit bind-mount + `cp … || true`;
+  runtime pinned to `python:3.12-slim-bookworm` and builder switched to the
+  same image (bookworm has no `python3.12` apt packages; floating
+  `python:3.12-slim` is now trixie); runtime FFTW package
+  `libfftw3-3` → `libfftw3-double3`/`libfftw3-single3`; workspace
+  `package.json` files copied before `pnpm install` (else `vite: not found`);
+  libcsdr CMake `sed` patch split into two single-line inserts (Dockerfile
+  line continuations collapsed it to one line); `setuptools`/`wheel`
+  installed into the pycsdr venv for `--no-build-isolation`; declared
+  runtime deps installed explicitly (excluding prebuilt pycsdr) after the
+  `--no-deps -e .` server install; frontend copied to `/app/server/static/`
+  (where `rest.py` looks for it) and built with `vite build --base=/app/`
+  (where the server mounts it, so asset URLs resolve).
+  Key log lines: `✓ built in 5.30s` (frontend), `Linking CXX shared library
+  libcsdr.so`, `Successfully installed pycsdr-0.19.0.dev0`,
+  `Image websdr-main-openwebrx-plus Built`, exit 0.
+- [x] Runtime smoke test (`docker compose up -d`, file source, port 8073)
+  — **PASS** 2026-12-25, then `docker compose down`. No new VM needed:
+  this sandbox already has Docker 29.7.2 / Compose 5.7.0. Evidence:
+  `Application startup complete`, `Uvicorn running on http://0.0.0.0:8073`;
+  `GET /api/health` → 200 `{"status":"ok"}`, `GET /api/version` → 200,
+  `GET /` → 200 UI (`<title>OpenWebRX+</title>`) with JS/CSS/worker assets
+  under `/app/assets/` all 200; in-container import check
+  `import pycsdr, fastapi, numpy, websockets` OK. Honest caveats: startup
+  warns `default IQ fixture missing — falling back to simulated source`
+  (generate fixtures inside the container for a real file source),
+  `/favicon.svg` 404s (cosmetic), and browser JS execution was not tested
+  (HTTP-level checks only). Restart any time with `docker compose up -d`
+  (image and named volumes are kept).
+- [x] Host port settled and stack fired up at user request 2026-12-25:
+  checked listening ports first (in use: 22, 1025, 3000, 3100, 8025, 8080,
+  9000, plus loopback-only 39867 — 8073 free, no clash and nothing else
+  disturbed), then `docker compose up -d`. Verified specifically on the
+  LAN address: `GET http://192.168.1.13:8073/api/health` → 200,
+  `/api/version` → 200, `/` → 200 UI at `/app/`. Container left running
+  (`restart: unless-stopped`); stop with `docker compose down`.
+- [x] Black-screen fix 2026-12-25: user saw only a black page at
+  `http://192.168.1.13:8073/`. Cause: the frontend is served under `/app/`
+  but the Solid router had no `base`, so route `/` never matched location
+  `/app/` and rendered nothing. Fix: `Router base` from
+  `import.meta.env.BASE_URL` in `apps/web/src/main.tsx` (per Solid Router
+  docs), popout URL in `GroupActions.tsx` and the RNNoise probe path made
+  `BASE_URL`-relative, favicon link in `index.html` → `%BASE_URL%favicon.svg`
+  (still 404s — no `favicon.svg` is shipped in `apps/web/public/`).
+  Rebuilt + recreated the container; `/api/health`, `/`, JS/CSS under
+  `/app/assets/` all 200 and the bundle contains the `/app` base. Browser
+  re-test pending a hard reload by the user (the OpenChamber browser panel
+  is display-only here, `drivable: false`, so console errors cannot be
+  read by the agent). Next suspect if it still fails via the LAN IP:
+  `http://192.168.1.13:8073` is not a secure context, so `SharedWorker`
+  may be blocked there while `http://localhost:8073` (same machine) is
+  treated as trustworthy — compare the two and paste DevTools console
+  errors if both fail.
+- [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
+  commented out in compose; currently file source, falling back to
+  simulated while the default IQ fixture is missing)

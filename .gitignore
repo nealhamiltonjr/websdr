@@ -1,0 +1,85 @@
+# --- Node / pnpm ---
+node_modules/
+.pnpm-store/
+dist/
+build/
+*.tsbuildinfo
+*.log
+.DS_Store
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- Rust ---
+target/
+**/*.rs.bk
+
+# --- Zig ---
+zig-out/
+.zig-cache/
+
+# --- IDE ---
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# --- OS ---
+.DS_Store
+Thumbs.db
+
+# --- SDR runtime artifacts ---
+*.raw
+*.wav
+*.aac
+*.cf32
+*.cs16
+*.cu8
+recordings/
+capture/
+
+# --- Local config / secrets ---
+.env
+.env.local
+.env.*.local
+config/local.toml
+secrets.toml
+
+# --- Coverage / profiling ---
+.coverage
+coverage/
+htmlcov/
+.coverage.*
+*.prof
+*.pstat
+
+# --- Python packaging ---
+*.egg-info/
+*.egg-link/
+build/
+
+# --- Editor backup files ---
+*~
+TAGS
+
+# --- pycsdr restore artifacts (see scripts/README-dsp-bootstrap.md) ---
+pycsdr-build/
+csdr-build/
+env-artifacts/
+
+# --- Sandbox import artifacts (provenance zip; keep out of the repo) ---
+incoming/
+
+# --- Agent working artifacts (not part of the project) ---
+skills/
+tool-results/
+upload/
+download/
+

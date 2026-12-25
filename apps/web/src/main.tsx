@@ -1,0 +1,30 @@
+/* Entry point.
+   Routes:
+     /          → main workspace (Base Station UI — Dockview workspace, slice-4)
+     /popout/:vizType?receiverId=...&config=... → single-visualization popout window
+*/
+import { render } from 'solid-js/web';
+import { Router, Route } from '@solidjs/router';
+import 'dockview-core/dist/styles/dockview.css';
+import './styles/globals.css';
+
+import { MainRoute } from './routes/main';
+import { PopoutRoute } from './routes/popout';
+
+const root = document.getElementById('root');
+if (!root) throw new Error('#root not found');
+
+// Prod serves the built frontend under /app/ (rest.py StaticFiles mount,
+// Dockerfile builds with --base=/app/); dev serves at /. Without this,
+// route "/" never matches location "/app/" and the page is blank.
+const routerBase = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '') || undefined;
+
+render(
+  () => (
+    <Router base={routerBase}>
+      <Route path="/" component={MainRoute} />
+      <Route path="/popout/:vizType" component={PopoutRoute} />
+    </Router>
+  ),
+  root,
+);
