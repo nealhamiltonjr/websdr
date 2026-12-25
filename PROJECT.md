@@ -333,6 +333,13 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   tsc + eslint + vite build clean (Docker); live bundle carries the
   panel, passes/jobs APIs verified. Still ahead: Rust-core spike
   decision, appliance packaging, hardware bring-up.
+- [x] Rust-core decision 2026-12-25 (slice-87, ADR-008): no rewrite —
+  benchmark refreshed on current stack (file source marginal
+  ≈0.018 core/receiver @250 kSPS; 8 receivers = 0.15 core total,
+  206 MB RSS; 2.4 MSPS simulated ≈0.038 core marginal 2→4 incl.
+  generator cost). Python orchestration + C++ pycsdr hot paths are
+  not the bottleneck; Rust stays at measured-hot boundaries (AI
+  denoiser). Revisit triggers recorded in ADR-008.
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)

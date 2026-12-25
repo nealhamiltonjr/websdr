@@ -1709,6 +1709,18 @@ Stage Summary:
 - Live on 192.168.1.13:8073: new bundle contains panel strings; /api/satellites/passes + /jobs respond (empty horizon for the stale demo TLE in a 6 h window — UI notice covers it).
 
 ---
+Task ID: 87
+Agent: Muse Spark (build mode)
+Task: Rust-core spike decision — benchmark evidence + ADR-008.
+
+Work Log:
+- Re-ran scripts/benchmark_receivers.py (Docker server-test): file source @250 kSPS marginal ≈0.018 core/receiver (8 rx = 0.15 core, 206 MB RSS peak incl. default session); simulated @2.4 MSPS 4 rx = 1.17 cores (marginal 0.038 between 2->4; figure includes the Python IQ generator, flagged not hardware-representative). Linear extrapolation: ~0.17 core/receiver at 2.4 MSPS — NUC comfortable, Pi viable at HF rates.
+- ADR-008: stay on Python orchestration + pycsdr C++ hot paths; Rust only at measured-hot boundaries (AI denoiser precedent). Four revisit triggers recorded (marginal >0.5 core/rx; jitter budgets missed; single chain saturating a core; hard plugin isolation need).
+
+Stage Summary:
+- Docs-only slice (ADR-008 + PROJECT/worklog). No code changes; gates unchanged (server 810, web 301). Stack left running healthy.
+
+---
 Task ID: 82
 Agent: Muse Spark (build mode)
 Task: HTTPS + WebAuthn passkeys (auth completion).
