@@ -1890,6 +1890,7 @@ Work Log:
 
 Stage Summary:
 - Server: kiwi tests 10 passed; full suite unchanged (833) except kiwi.py greeting/path (test-pinned). Live stack redeployed healthy. Remaining: verify Kiwi streaming from a non-datacenter IP (user's NUC/browser) — if it still drops there, next step is a HAR capture from the real web client.
+- Addendum (user screenshot): native Kiwi web UI on g3sdr.com:8074 streams fine from the user's residential browser (waterfall/spectrum/audio after click-to-start) — confirming the drop is specific to this sandbox's shared egress IP, not our client or the server. Also :8074 itself is live from that IP despite the maintenance text in its config (that text refers to a specific antenna path). No IPv6 egress/AAAA path exists from the sandbox to bypass the NAT.
 
 ---
 Task ID: 95
