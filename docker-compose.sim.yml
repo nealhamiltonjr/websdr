@@ -1,0 +1,36 @@
+# OpenWebRX+ — local simulation overlay (slice-104).
+#
+# Container-to-container test fixtures so connection behavior can be
+# verified without touching public servers:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.sim.yml up -d
+#   # then spawn receivers against kiwi-sim:8073 / spy-sim:5555 from the app,
+#   # and check http://localhost:18074/__stats for connection counts.
+#
+# Services:
+#   kiwi-sim  — protocol-faithful fake KiwiSDR (scripts/fake_kiwi_server.py),
+#               stats HTTP on 18074 (host) / 8074 (container).
+#   spy-sim   — real OpenSpyServer 0.2.11 binary with --device sim
+#               (profile "spy"; requires ./sim-bin/openspyserver — see
+#               docs/streaming-core-audit.md "Simulation runbook").
+#               SSH/SpyServer port 5555 published on host 15555.
+
+services:
+  kiwi-sim:
+    image: websdr-main-openwebrx-plus:latest
+    working_dir: /sim
+    volumes:
+      - ./scripts/fake_kiwi_server.py:/sim/fake_kiwi_server.py:ro
+    command: ["python3", "/sim/fake_kiwi_server.py", "--port", "8073", "--stats-port", "8074"]
+    ports:
+      - "18073:8073"
+      - "18074:8074"
+
+  spy-sim:
+    profiles: ["spy"]
+    image: python:3.12-slim-bookworm
+    volumes:
+      - ./sim-bin:/oss:ro
+    command: ["/oss/openspyserver", "--device", "sim", "--port", "5555", "--log", "none"]
+    ports:
+      - "15555:5555"

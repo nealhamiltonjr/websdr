@@ -83,3 +83,6 @@ tool-results/
 upload/
 download/
 
+
+# Local simulation binaries (slice-104; not committed)
+sim-bin/

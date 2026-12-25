@@ -402,6 +402,21 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Streaming-core audit + OWRX-Link design + local sims
+  2026-12-25 (slice-104): comprehensive audit of capture/hub/session/
+  wire/frontend streaming (`docs/streaming-core-audit.md`, findings
+  F1–F9); researched SpyServer/OpenSpyServer (OpenShannon protocol +
+  sim device)/SDRconnect WS API and designed our own link protocol
+  (`docs/owrx-link-design.md`: multiplexed slices, epoch/State,
+  quality quantization, cache/resume, floor control, processing
+  placement). Major find: our SpyServer client used invented literals
+  (16-byte headers, wrong cmd numbering) and could not interop with
+  any real server — rewritten to the captured wire format and
+  verified against a real OpenSpyServer 0.2.11 simulator (768k +
+  decimated 192k streaming). Local sim harness: `docker-compose.sim.yml`
+  (fake KiwiSDR with connection stats + OpenSpyServer sim profile) —
+  container-to-container Kiwi test showed exactly 1 upstream
+  connection; no public servers needed for development.
 - [x] Duplicate-endpoint guard 2026-12-25 (slice-103): user screenshot
   showed three errored Kiwi receivers accumulated (two dead
   boomerthedog forks + one autre that streamed 101 FFT frames then

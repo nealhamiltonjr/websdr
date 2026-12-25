@@ -1,16 +1,13 @@
 """SpyServer remote-source tests — against a fake SpyServer TCP server.
 
 The fake server (real ``asyncio.start_server`` on an ephemeral port)
-codifies the protocol behavior our client expects — the same
-both-ends-tested strategy as the fake Kiwi websocket server and the fake
-rtl_tcp server (ADR-006 test rule: CI never talks to live receivers).
-On connect it runs the HELLO → SERVER_INFO handshake, interleaves the
-PING/SYNC chatter a real server emits, and once the client configures
-the stream it pumps float32 IQ frames behind the 20-byte message header.
-
-These tests double as the executable spec for the BRING-UP items in
-sources/spyserver.py: if a real SpyServer behaves like FakeSpyServer,
-the client works; if not, adjust the protocol constants in one place.
+speaks the REAL SpyServer wire protocol (slice-104 rewrite, verified
+live against OpenSpyServer 0.2.11's simulated device): 8-byte client
+command headers (Hello=0/GetSetting=1/SetSetting=2/Ping=3), 20-byte
+server message headers, DeviceInfo+ClientSync after Hello, IQ frames
+on stream 1 by negotiated format. Same both-ends-tested strategy as
+the fake Kiwi websocket server (ADR-006: CI never talks to live
+receivers).
 """
 
 from __future__ import annotations
@@ -32,25 +29,31 @@ from openwebrx_plus.sources import (
 
 # Wire constants mirrored from the client under test (kept local so a
 # constant change forces a conscious test update).
-HDR = "<IIQI"
-HDR_SIZE = struct.calcsize(HDR)
-CMD_HELLO = 1
-CMD_GET_INFO = 2
-CMD_SET_STREAMING_MODE = 3
-CMD_SET_IQ_FORMAT = 4
-CMD_SET_IQ_FREQUENCY = 5
-CMD_SET_IQ_DECIMATION = 6
-CMD_SET_IQ_GAIN = 7
-MSG_SERVER_HELLO = 0x100
-MSG_SERVER_INFO = 0x101
-MSG_SERVER_PING = 0x102
-MSG_SERVER_SYNC = 0x103
-MSG_SERVER_BYE = 0x107
-STREAM_IQ = 2
+CMD_HDR = "<II"  # client commands: cmd u32, body_size u32
+CMD_HDR_SIZE = struct.calcsize(CMD_HDR)
+MSG_HDR = "<IIIII"  # server messages: proto_id, packed_type, stream, seq, size
+MSG_HDR_SIZE = struct.calcsize(MSG_HDR)
+PROTOCOL_ID = (2 << 24) | 1922
+CMD_HELLO = 0
+CMD_GET_SETTING = 1
+CMD_SET_SETTING = 2
+CMD_PING = 3
+MSG_DEVICE_INFO = 0
+MSG_CLIENT_SYNC = 1
+MSG_PONG = 2
+STREAM_CONTROL = 0
+STREAM_IQ = 1
+SETTING_STREAMING_MODE = 0
+SETTING_STREAMING_ENABLED = 1
+SETTING_GAIN = 2
+SETTING_IQ_FORMAT = 100
+SETTING_IQ_FREQUENCY = 101
+SETTING_IQ_DECIMATION = 102
+SETTING_DEVICE_CENTER = 207
 
 
-def _msg(msg_type: int, stream_type: int, user_data: int, body: bytes) -> bytes:
-    return struct.pack(HDR, msg_type, stream_type, user_data, len(body)) + body
+def _msg(msg_id: int, stream_type: int, seq: int, body: bytes) -> bytes:
+    return struct.pack(MSG_HDR, PROTOCOL_ID, msg_id, stream_type, seq, len(body)) + body
 
 
 def _server_info_body(
@@ -59,19 +62,26 @@ def _server_info_body(
     max_rate: int = 768_000,
     max_bw: int = 768_000,
     stages: int = 6,
-    gain_stages: tuple[str, ...] = ("RF",),
+    gain_stages: int = 9,
+    max_gain_index: int = 8,
     min_freq: int = 9_000,
     max_freq: int = 31_000_000,
-    if_freq: int = 0,
+    resolution: int = 24,
+    min_iq_decimation: int = 0,
+    forced_format: int = 0,
 ) -> bytes:
-    body = struct.pack(
-        "<IQIIIIiii",
-        device_type, serial, max_rate, max_bw, stages, len(gain_stages),
-        min_freq, max_freq, if_freq,
+    return struct.pack(
+        "<12I",
+        device_type, serial, max_rate, max_bw, stages, gain_stages,
+        max_gain_index, min_freq, max_freq, resolution,
+        min_iq_decimation, forced_format,
     )
-    for name in gain_stages:
-        body += struct.pack("<H", len(name)) + name.encode()
-    return body
+
+
+def _client_sync_body(can_control: int = 1) -> bytes:
+    # can_control, gain, device_centre, iq_centre, fft_centre,
+    # min_iq, max_iq, min_fft, max_fft, flags
+    return struct.pack("<10I", can_control, 0, 0, 0, 0, 0, 0, 0, 0, 1)
 
 
 class FakeSpyServer:
@@ -80,15 +90,17 @@ class FakeSpyServer:
     def __init__(
         self,
         info_body: bytes | None = None,
-        refuse_reason: str | None = None,
+        refuse: bool = False,
         frame_samples: int = 512,
         i_val: float = 0.25,
         q_val: float = -0.5,
     ) -> None:
         self.commands: list[tuple[int, bytes]] = []
+        self.settings: dict[int, int] = {}
+        self.setting_log: list[tuple[int, int]] = []
         self.configured = asyncio.Event()
         self.info_body = info_body if info_body is not None else _server_info_body()
-        self.refuse_reason = refuse_reason
+        self.refuse = refuse
         self.frame_samples = frame_samples
         self.i_val = i_val
         self.q_val = q_val
@@ -126,49 +138,53 @@ class FakeSpyServer:
     ) -> None:
         pump: asyncio.Task[None] | None = None
         self._writers.append(writer)
+        seq = 0
+
+        def next_seq() -> int:
+            nonlocal seq
+            seq += 1
+            return seq
+
         try:
             while True:
                 try:
-                    header = await reader.readexactly(HDR_SIZE)
+                    header = await reader.readexactly(CMD_HDR_SIZE)
                 except asyncio.IncompleteReadError:
                     return  # client went away
-                msg_type, _stream, _user, body_size = struct.unpack(HDR, header)
+                cmd, body_size = struct.unpack(CMD_HDR, header)
                 body = (
                     await reader.readexactly(body_size) if body_size else b""
                 )
-                self.commands.append((msg_type, body))
+                self.commands.append((cmd, body))
 
-                if msg_type == CMD_HELLO:
-                    if self.refuse_reason is not None:
-                        await self._send(
-                            writer,
-                            _msg(
-                                MSG_SERVER_BYE, 0, 0,
-                                self.refuse_reason.encode(),
-                            ),
-                        )
-                        return
+                if cmd == CMD_HELLO:
+                    if self.refuse:
+                        return  # slam the door like a refusing server
                     await self._send(
-                        writer, _msg(MSG_SERVER_HELLO, 0, 0, struct.pack("<I", 2))
+                        writer, _msg(MSG_DEVICE_INFO, STREAM_CONTROL, next_seq(), self.info_body)
                     )
-                    # A chatty server keeps the link warm mid-handshake.
-                    await self._send(writer, _msg(MSG_SERVER_PING, 0, 0, b""))
-                elif msg_type == CMD_GET_INFO:
                     await self._send(
-                        writer, _msg(MSG_SERVER_INFO, 0, 0, self.info_body)
+                        writer,
+                        _msg(MSG_CLIENT_SYNC, STREAM_CONTROL, next_seq(), _client_sync_body()),
                     )
-                    await self._send(writer, _msg(MSG_SERVER_SYNC, 0, 7, b""))
-                elif msg_type == CMD_SET_IQ_FREQUENCY:
-                    # Real servers acknowledge reconfigures with SYNC.
+                elif cmd == CMD_GET_SETTING:
                     await self._send(
-                        writer, _msg(MSG_SERVER_SYNC, 0, 42, b"")
+                        writer,
+                        _msg(MSG_CLIENT_SYNC, STREAM_CONTROL, next_seq(), _client_sync_body()),
                     )
-                    if pump is None:
-                        pump = asyncio.create_task(self._pump(writer))
-                        self._pumps.append(pump)
-                        self.configured.set()
-                # Streaming-mode/format/decimation/gain commands are just
-                # recorded (the fake accepts everything).
+                elif cmd == CMD_SET_SETTING:
+                    if len(body) >= 8:
+                        setting, value = struct.unpack_from("<II", body)
+                        self.settings[setting] = value
+                        self.setting_log.append((setting, value))
+                        if setting == SETTING_STREAMING_ENABLED and value != 0 and pump is None:
+                            pump = asyncio.create_task(self._pump(writer))
+                            self._pumps.append(pump)
+                            self.configured.set()
+                elif cmd == CMD_PING:
+                    await self._send(
+                        writer, _msg(MSG_PONG, STREAM_CONTROL, next_seq(), body)
+                    )
         finally:
             self._writers.remove(writer)
             if pump is not None:
@@ -180,19 +196,23 @@ class FakeSpyServer:
                 await writer.wait_closed()
 
     async def _pump(self, writer: asyncio.StreamWriter) -> None:
-        samples = np.empty(self.frame_samples * 2, dtype=np.float32)
-        samples[0::2] = self.i_val
-        samples[1::2] = self.q_val
-        payload = samples.tobytes()
+        fmt = self.settings.get(SETTING_IQ_FORMAT, 4)
+        if fmt == 2:  # Int16
+            samples = np.empty(self.frame_samples * 2, dtype=np.int16)
+            samples[0::2] = int(round(self.i_val * 32767))
+            samples[1::2] = int(round(self.q_val * 32767))
+            payload = samples.tobytes()
+            msg_id = 101
+        else:  # Float32 (default in tests)
+            samples = np.empty(self.frame_samples * 2, dtype=np.float32)
+            samples[0::2] = self.i_val
+            samples[1::2] = self.q_val
+            payload = samples.tobytes()
+            msg_id = 103
         seq = 0
         try:
             while True:
-                # Data frames: stream_type carries the meaning; the
-                # message_type value on stream frames varies by server
-                # version (0 here) — the client must not depend on it.
-                await self._send(
-                    writer, _msg(0, STREAM_IQ, seq, payload)
-                )
+                await self._send(writer, _msg(msg_id, STREAM_IQ, seq, payload))
                 seq += 1
                 await asyncio.sleep(0.002)
         except (ConnectionError, OSError):
@@ -231,28 +251,24 @@ class TestSpyServerStream:
             assert src.device_info is not None
             assert src.device_info.device_name == "Airspy HF+ / Discovery"
             assert src.device_info.maximum_sample_rate == 768_000
-            assert src.device_info.gain_stages == ("RF",)
+            assert src.device_info.max_gain_index == 8
 
             await asyncio.sleep(0.25)  # recorder catch-up (flake-safe)
             hello = server.command_bodies(CMD_HELLO)
             assert hello, server.commands
             assert hello[0] == (
-                struct.pack("<II", 2, 1_600)
+                struct.pack("<I", (2 << 24) | 1922)
                 + b"openwebrx_plus (federation client)"
             )
-            assert server.command_bodies(CMD_GET_INFO) == [b""]
-            assert server.command_bodies(CMD_SET_STREAMING_MODE) == [
-                struct.pack("<I", 0x05)
-            ]  # COMMANDS | IQ
-            assert server.command_bodies(CMD_SET_IQ_FORMAT) == [
-                struct.pack("<I", 1)
-            ]  # float32
-            assert server.command_bodies(CMD_SET_IQ_DECIMATION) == [
-                struct.pack("<I", 0)
-            ]  # full rate: 768000 == 768000 >> 0
-            assert server.command_bodies(CMD_SET_IQ_FREQUENCY) == [
-                struct.pack("<q", 14_150_000)
-            ]
+            # Configure block (real-protocol settings): float32 IQ, full
+            # rate (decimation 0), subband + device center, IQ-only mode,
+            # streaming enabled last.
+            assert server.settings[SETTING_IQ_FORMAT] == 4
+            assert server.settings[SETTING_IQ_DECIMATION] == 0
+            assert server.settings[SETTING_IQ_FREQUENCY] == 14_150_000
+            assert server.settings[SETTING_DEVICE_CENTER] == 14_150_000
+            assert server.settings[SETTING_STREAMING_MODE] == 1
+            assert server.settings[SETTING_STREAMING_ENABLED] == 1
         finally:
             if gen is not None:
                 await gen.aclose()
@@ -279,9 +295,7 @@ class TestSpyServerStream:
             chunk = await asyncio.wait_for(gen.__anext__(), timeout=5.0)
             assert chunk.shape == (256,)
             await asyncio.sleep(0.25)
-            assert server.command_bodies(CMD_SET_IQ_DECIMATION) == [
-                struct.pack("<I", 4)
-            ]
+            assert server.settings[SETTING_IQ_DECIMATION] == 4
             assert src.device_info is not None
             assert src.device_info.device_name == "Airspy R2/Mini"
         finally:
@@ -319,9 +333,8 @@ class TestSpyServerStream:
             gen = src.spawn(center_freq=7_100_000, sample_rate=768_000, gain=10.0)
             await asyncio.wait_for(gen.__anext__(), timeout=5.0)
             await asyncio.sleep(0.25)
-            assert server.command_bodies(CMD_SET_IQ_GAIN) == [
-                struct.pack("<ii", 10, 1)
-            ]  # 10 dB, manual gain type
+            # dB request clamped to the device's max gain index (8).
+            assert server.settings[SETTING_GAIN] == 8
         finally:
             if gen is not None:
                 await gen.aclose()
@@ -340,15 +353,17 @@ class TestSpyServerStream:
             assert src.set_runtime_gain(9.0) is True  # latest wins
             await asyncio.wait_for(gen.__anext__(), timeout=5.0)
             await asyncio.sleep(0.25)
-            gains = server.command_bodies(CMD_SET_IQ_GAIN)
-            assert struct.pack("<ii", 9, 1) in gains
-            assert struct.pack("<ii", 6, 1) not in gains
+            gains = [v for s, v in server.setting_log if s == SETTING_GAIN]
+            # 9 dB clamped to max index 8; the superseded 6.0 never sent.
+            assert gains == [8]
+            assert (SETTING_GAIN, 6) not in server.setting_log
 
-            # None → auto gain type.
+            # None (auto) → leave device gain untouched on the wire.
             assert src.set_runtime_gain(None) is True
             await asyncio.wait_for(gen.__anext__(), timeout=5.0)
             await asyncio.sleep(0.25)
-            assert struct.pack("<ii", 0, 0) in server.command_bodies(CMD_SET_IQ_GAIN)
+            gains_after = [v for s, v in server.setting_log if s == SETTING_GAIN]
+            assert gains_after == gains
         finally:
             if gen is not None:
                 await gen.aclose()
@@ -372,11 +387,12 @@ class TestSpyServerStream:
             await asyncio.wait_for(gen.__anext__(), timeout=5.0)
             await asyncio.sleep(0.25)
 
-            freqs = server.command_bodies(CMD_SET_IQ_FREQUENCY)
-            # The initial connect also sends one — at least 2 now:
-            # (a) initial center=14_150_000, (b) runtime retune=7_100_000.
-            assert struct.pack("<q", 7_100_000) in freqs
-            assert struct.pack("<q", 14_200_000) not in freqs
+            # Runtime retune forwards both device-center and IQ-frequency
+            # settings at the latest frequency only.
+            assert (SETTING_DEVICE_CENTER, 7_100_000) in server.setting_log
+            assert (SETTING_IQ_FREQUENCY, 7_100_000) in server.setting_log
+            assert (SETTING_DEVICE_CENTER, 14_200_000) not in server.setting_log
+            assert (SETTING_IQ_FREQUENCY, 14_200_000) not in server.setting_log
         finally:
             if gen is not None:
                 await gen.aclose()
@@ -405,22 +421,21 @@ class TestSpyServerStream:
             await asyncio.wait_for(gen.__anext__(), timeout=5.0)
             await asyncio.sleep(0.25)
             # The runtime queue is drained at the top of the first loop
-            # iteration, so COMMAND_SET_IQ_FREQUENCY(21_070_000) lands
-            # alongside the initial configure block.
-            freqs = server.command_bodies(CMD_SET_IQ_FREQUENCY)
-            assert struct.pack("<q", 21_070_000) in freqs
+            # iteration, so the queued retune lands alongside the initial
+            # configure block.
+            assert (SETTING_DEVICE_CENTER, 21_070_000) in server.setting_log
         finally:
             if gen is not None:
                 await gen.aclose()
             await server.stop()
 
-    async def test_server_bye_refuses_session(self) -> None:
-        server = FakeSpyServer(refuse_reason="protocol version too old")
+    async def test_server_close_refuses_session(self) -> None:
+        server = FakeSpyServer(refuse=True)
         await server.start()
         try:
             src = SpyServerSource(host="127.0.0.1", port=server.port)
             gen = src.spawn(center_freq=14_150_000, sample_rate=768_000)
-            with pytest.raises(RuntimeError, match="refused.*protocol version too old"):
+            with pytest.raises(RuntimeError, match="DeviceInfo"):
                 await asyncio.wait_for(gen.__anext__(), timeout=5.0)
         finally:
             await server.stop()
@@ -471,32 +486,32 @@ class TestSpyServerConfigValidation:
 class TestSpyServerWire:
     def test_parse_server_info_full(self) -> None:
         body = _server_info_body(
-            device_type=2, serial=42, max_rate=768_000, max_bw=768_000,
-            stages=6, gain_stages=("RF", "IF"), min_freq=9_000,
-            max_freq=31_000_000, if_freq=0,
+            device_type=2, serial=42, max_rate=768_000, max_bw=660_480,
+            stages=6, gain_stages=9, max_gain_index=8, min_freq=9_000,
+            max_freq=31_000_000, resolution=24, forced_format=0,
         )
         info = parse_server_info(body)
         assert info.device_type == 2
         assert info.device_serial == 42
         assert info.maximum_sample_rate == 768_000
+        assert info.maximum_bandwidth == 660_480
         assert info.decimation_stage_count == 6
-        assert info.gain_stages == ("RF", "IF")
+        assert info.gain_stage_count == 9
+        assert info.max_gain_index == 8
         assert info.minimum_frequency == 9_000
         assert info.maximum_frequency == 31_000_000
-        assert info.if_frequency == 0
+        assert info.resolution == 24
+        assert info.forced_iq_format == 0
 
     def test_parse_server_info_truncated(self) -> None:
         with pytest.raises(ValueError, match="too short"):
             parse_server_info(b"\x02\x00\x00\x00\x2a")
 
-    def test_parse_server_info_bad_stage_names(self) -> None:
-        body = _server_info_body(gain_stages=("RF", "IF"))
-        # Corrupt the second name's length prefix to point past the end.
-        corrupt = bytearray(body)
-        corrupt[-3] = 0xFF  # second u16 length high byte
-        corrupt[-2] = 0xFF
-        with pytest.raises(ValueError, match="truncated"):
-            parse_server_info(bytes(corrupt))
+    def test_parse_server_info_tolerates_trailing_bytes(self) -> None:
+        # Real bodies are exactly 48 bytes; extra trailing bytes are ignored.
+        body = _server_info_body() + b"TRAILING"
+        info = parse_server_info(body)
+        assert info.maximum_sample_rate == 768_000
 
     def test_pick_decimation_exact(self) -> None:
         from openwebrx_plus.sources.spyserver import pick_decimation

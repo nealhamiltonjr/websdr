@@ -1937,6 +1937,21 @@ Stage Summary:
 - Web: 312 passed (+2), tsc/eslint clean (Docker). Server unchanged (834). Live redeployed (restart also cleared the stale errored sessions); E2E 18/18.
 
 ---
+Task ID: 104
+Agent: Muse Spark (build mode)
+Task: Streaming-core audit + OWRX-Link design + local simulation harness; SpyServer client rewritten to the real wire protocol.
+
+Work Log:
+- Audit (docs/streaming-core-audit.md): traced capture→hub→session→wire→frontend; verified hub single-pump/no-await-before-assign invariants; findings F1–F9 (F1 critical: SpyServer client non-interoperable; F2 display remotes bypass hub → duplicate upstream connections; F3 no reconnect/resume; F4 no hub timestamps/per-subscriber gaps; F5 no late-join cache; F6 stale layout tabs after restart; F7 no capability negotiation; F8 session-start race assessed non-issue; F9 link security needs).
+- Research (downloaded to /tmp/opencode/research): isaacgerg/OpenSpyServer — AGPL-3.0 clean-room SpyServer compat + OpenShannon protocol doc (PROTOCOL.md/SPYSERVER_WIRE.md), sim device, mux/floor/budget/quality modules; jks-prv/kiwiclient (already used slice-102); SDRplay SDRconnect WebSocket API spec page/PDF (JSON property/notify model). Design doc (docs/owrx-link-design.md): OWRX-Link v1 — one connection, Hello/caps, epoch State, multi-DDC slice subscriptions, 48B IqBlock header (index/time_ns/epoch/step/noise-floor/clipped/lost flags), floor:N quality quantization + Rice/transform codecs, Dropped gap signaling, 1 s Status telemetry, floor control, buffer/resume cache, token+TLS auth, mDNS/QR pairing, fallback ladder, processing-placement negotiation (source protective IQ vs client demod/AI), phased migration M1–M6.
+- SpyServer client rewritten to the real wire format (8-byte commands Hello=0/Get=1/Set=2/Ping=3 with setting IDs 0/1/2/100/101/102/207; 20-byte server messages; DeviceInfo 12×u32; ClientSync can_control; IQ formats u8/i16/i24/f32 by msg_id; ping keepalive). Fake test server rewritten to the same real protocol (settings dict/pump by negotiated format). 22 spyserver tests pass.
+- Simulation harness: scripts/fake_kiwi_server.py (standalone, /__stats connection counters) + docker-compose.sim.yml (kiwi-sim always; spy-sim profile using sim-bin/openspyserver, gitignored). Verified container-to-container: kiwi-sim saw exactly 1 connection with the official message sequence; REST spawns against kiwi-sim (569 FFT frames) and spy-sim (269 FFT frames) both streaming.
+
+Stage Summary:
+- Server: 834 passed, 1 skipped (full suite), ruff/mypy clean (105 files). Web unchanged (312).
+- Live stack redeployed healthy; sim containers stopped after verification. Next implementation step per design: M1 hub hardening (timestamps/cache) then M2 link v1 with fake-first tests.
+
+---
 Task ID: 95
 Agent: Muse Spark (build mode)
 Task: Docs truth-up — STATUS "What's left" refresh + SDR passthrough decision closure.
