@@ -38,6 +38,11 @@ import numpy as np
 
 TapPoint = Literal["rf_band", "audio_band"]
 
+#: Decoder plugin API version. Manifests carry it so the host can refuse
+#: or warn on incompatible plugins instead of failing obscurely at attach.
+#: Bump only on breaking contract changes (see docs/PLUGIN_SDK.md).
+PLUGIN_API_VERSION = 1
+
 
 @dataclass(frozen=True)
 class DecoderAttachContext:
@@ -81,6 +86,7 @@ class DecoderManifest:
         description: str,
         required_sample_rate: int | None = None,
         events: tuple[str, ...] = (),
+        api_version: int = PLUGIN_API_VERSION,
     ) -> None:
         self.name = name
         self.version = version
@@ -89,6 +95,7 @@ class DecoderManifest:
         self.description = description
         self.required_sample_rate = required_sample_rate
         self.events = events
+        self.api_version = api_version
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -99,6 +106,7 @@ class DecoderManifest:
             "description": self.description,
             "required_sample_rate": self.required_sample_rate,
             "events": list(self.events),
+            "api_version": self.api_version,
         }
 
 

@@ -209,6 +209,18 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   2 in the hubs listing. Gates: server 781 passed, ruff/mypy clean
   (Docker). Still ahead: plugin supervisor/SDK v1, QR+passkey auth,
   real AI model shipping, satellite slice, Rust-core spike.
+- [x] Plugin supervisor/SDK v1 2026-12-25 (slice-76): unified
+  `GET /api/plugins` catalog (decoder+source manifests with
+  `api_version`, supervisor status); in-process decoder supervision
+  (attach accounting, 50 ms slow-feed counting, crash counting) wired
+  into ReceiverSession feed loops — subprocess plugins keep their
+  existing restart-backoff supervision; decoder entry-point discovery
+  (`openwebrx_plus.plugins`, mirrors sources) with graceful skip of
+  broken plugins; `docs/PLUGIN_SDK.md` (manifest, lifecycle, fakes-
+  first testing, registry-pin rule). Live-verified catalog on
+  192.168.1.13:8073. Gates: server 785 passed, ruff/mypy clean.
+  Still ahead: QR+passkey auth (needs HTTPS), real AI model shipping,
+  satellite slice, Rust-core spike, appliance packaging.
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)

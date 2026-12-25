@@ -154,6 +154,22 @@ class AttachDecoderRequest(BaseModel):
     name: str
 
 
+def _source_manifest_dict(m: Any) -> dict[str, Any]:
+    """Serialize a SourceManifest for /api/sources and /api/plugins."""
+    return {
+        "source_type": m.source_type,
+        "label": m.label,
+        "sdk": m.sdk,
+        "hardware_required": m.hardware_required,
+        "default_sample_rate": m.default_sample_rate,
+        "sample_rate_range": list(m.sample_rate_range),
+        "gain_range": (list(m.gain_range) if m.gain_range is not None else None),
+        "supports_bias_tee": m.supports_bias_tee,
+        "supports_agc": m.supports_agc,
+        "description": m.description,
+    }
+
+
 def create_app(settings: Settings) -> FastAPI:
     """Create the FastAPI app, configured per settings."""
     app = FastAPI(
@@ -235,23 +251,7 @@ def create_app(settings: Settings) -> FastAPI:
         Returns the union of built-in + discovered manifests. The UI uses
         this to render the source picker when spawning a new receiver.
         """
-        return [
-            {
-                "source_type": m.source_type,
-                "label": m.label,
-                "sdk": m.sdk,
-                "hardware_required": m.hardware_required,
-                "default_sample_rate": m.default_sample_rate,
-                "sample_rate_range": list(m.sample_rate_range),
-                "gain_range": (
-                    list(m.gain_range) if m.gain_range is not None else None
-                ),
-                "supports_bias_tee": m.supports_bias_tee,
-                "supports_agc": m.supports_agc,
-                "description": m.description,
-            }
-            for m in SourceRegistry.all_manifests()
-        ]
+        return [_source_manifest_dict(m) for m in SourceRegistry.all_manifests()]
 
     @app.get("/api/hardware")
     async def list_hardware() -> list[dict[str, Any]]:
@@ -287,6 +287,25 @@ def create_app(settings: Settings) -> FastAPI:
         frames.
         """
         return [m.to_dict() for m in decoder_registry.manifests()]
+
+    @app.get("/api/plugins")
+    async def list_plugins() -> dict[str, Any]:
+        """Unified plugin catalog + supervisor status (slice-76, SDK v1).
+
+        Decoders and sources with their manifests, plus live supervisor
+        accounting for in-process decoders (attachments, feed counts,
+        slow feeds, crashes). Subprocess decoders report their own
+        restart/state counters via their per-session status().
+        """
+        from ..plugins.base import PLUGIN_API_VERSION
+        from ..plugins.supervisor import get_supervisor
+
+        return {
+            "plugin_api_version": PLUGIN_API_VERSION,
+            "decoders": [m.to_dict() for m in decoder_registry.manifests()],
+            "sources": [_source_manifest_dict(m) for m in SourceRegistry.all_manifests()],
+            "supervisor": get_supervisor().status(),
+        }
 
     @app.get("/api/receivers/{receiver_id}/decoders")
     async def list_receiver_decoders(receiver_id: str) -> list[dict[str, Any]]:

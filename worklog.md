@@ -1572,6 +1572,21 @@ Stage Summary:
 - Live on 192.168.1.13:8073: parent 2.4 MSPS + VFO tap 7.074 MHz/12 kSPS listed with subscriber_count=2; cleanup deletes 204.
 
 ---
+Task ID: 76
+Agent: Muse Spark (build mode)
+Task: Plugin supervisor + SDK v1 (Phase 3 core).
+
+Work Log:
+- plugins/supervisor.py: in-process decoder supervision — attach/detach accounting, per-feed timing (slow >50 ms counted), crash counting with last error, status() rollup. Wired into ReceiverSession attach/detach/_run_decoder. Subprocess plugins keep PluginRunner restart-backoff supervision and report via their own status().
+- DecoderRegistry.discover(): entry-point group openwebrx_plus.plugins (mirrors sources), broken/wrong-type plugins logged+skipped, idempotent; unregister() for tests/hot-unload. Called at plugins package import.
+- Manifest api_version (PLUGIN_API_VERSION=1) in to_dict; GET /api/plugins unified catalog (decoders + sources via shared _source_manifest_dict + supervisor status); /api/sources refactored onto the same helper.
+- docs/PLUGIN_SDK.md: manifest/lifecycle/supervision/entry-point/testing contract (fakes-first, registry pin rule).
+
+Stage Summary:
+- Server: 785 passed, 5 skipped (4 new supervisor/discovery/catalog/crash tests). Ruff/mypy clean (99 files, Docker). Web unchanged (288).
+- Live on 192.168.1.13:8073: GET /api/plugins returns plugin_api_version=1 with full decoder/source catalog + supervisor block.
+
+---
 Task ID: 73
 Agent: Muse Spark (build mode)
 Task: FFT configurability + calibration profiles (Phase 2 precision core).

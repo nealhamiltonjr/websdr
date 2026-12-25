@@ -50,6 +50,7 @@ from ..plugins.base import (
     DecoderPlugin,
 )
 from ..plugins.registry import decoder_registry
+from ..plugins.supervisor import get_supervisor
 from ..sources.base import (
     RemoteAudioFrame,
     RemoteDecoderEvent,
@@ -420,6 +421,7 @@ class ReceiverSession:
             name=f"decoder-{self.receiver_id}-{name}",
         )
         self._decoders[name] = _DecoderAttachment(plugin=plugin, task=task)
+        get_supervisor().note_attach(name, self.receiver_id)
         log.info(
             "decoder attached",
             receiver_id=self.receiver_id,
@@ -439,6 +441,7 @@ class ReceiverSession:
         # astop() awaits subprocess teardown (bounded, then SIGKILL);
         # in-process plugins default to the sync stop() hook.
         await attachment.plugin.astop()
+        get_supervisor().note_detach(name, self.receiver_id)
         log.info("decoder detached", receiver_id=self.receiver_id, decoder=name)
         return True
 
@@ -457,9 +460,13 @@ class ReceiverSession:
         """
         hub = self._hub
         assert hub is not None
+        supervisor = get_supervisor()
         try:
             async for chunk in hub.stream():
-                for event in plugin.feed_iq(chunk):
+                t0 = time.perf_counter()
+                events = plugin.feed_iq(chunk)
+                supervisor.note_feed(name, self.receiver_id, time.perf_counter() - t0)
+                for event in events:
                     payload = json.dumps(
                         {
                             "type": "decoder",
@@ -472,6 +479,7 @@ class ReceiverSession:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            supervisor.note_crash(name, self.receiver_id, exc)
             log.exception(
                 "decoder stream error",
                 receiver_id=self.receiver_id,

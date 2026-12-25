@@ -44,6 +44,9 @@ from .subprocess import (  # noqa: F401
 )
 from .wspr import WsprDecoderPlugin  # noqa: F401  (registers itself)
 
+# External decoder plugins via entry points (slice-76; failures logged, not fatal).
+decoder_registry.discover()
+
 __all__ = [
     "AcarsDecoderPlugin",
     "AdsbDecoderPlugin",
