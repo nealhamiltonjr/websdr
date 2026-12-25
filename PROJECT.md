@@ -402,6 +402,23 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] OWRX-Link v1 + connections observability 2026-12-25
+  (slice-106/107): our own server-to-server link protocol
+  implemented — binary framing (Hello/Info/State/Set/Iq/Dropped/
+  Status/Notice/Ping), 48-byte IQ block headers (index/time_ns/epoch/
+  step/noise-floor/clipped/lost), raw-int16 codec v1, floor control
+  (first client controls), per-client bounded queues with Dropped
+  gap signaling, 1 s Status telemetry, optional token auth.
+  `LinkServer` serves the default capture when `link.enabled`
+  (OPENWEBRX_LINK__ENABLED=1, port 5556); `owrx_link` source backend
+  consumes it as ordinary IQ (local chains unchanged). Verified
+  two-container loopback (peer instance → main spawn:
+  connection=streaming, 1281 FFT frames; peer /api/connections shows
+  the 1 client). Observability: GET /api/connections aggregates
+  per-receiver health + link clients; DebugPanel gained a
+  Connections strip; render-worker errors now forward to the flight
+  recorder. Gates: server 844, web 312, E2E 19/19. Next per design:
+  M3 multi-DDC slices, M4 quality/Rice codec, M5 SpyServer listener.
 - [x] Hub hardening M1 (slice-105): IqHub chunks now carry HubChunk
   envelopes {samples, index, time_ns, replay} — subscribers detect
   gaps by index discontinuity; late-join cache ring (default 2 s)

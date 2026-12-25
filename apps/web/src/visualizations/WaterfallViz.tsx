@@ -16,6 +16,7 @@ import { onCleanup, onMount, Show, createSignal } from 'solid-js';
 import { receiverRegistry } from '../sessions/ReceiverSession';
 import { userSettings } from '../lib/userSettingsStore';
 import { WaterfallRenderer } from '../lib/webgl2/WaterfallRenderer';
+import { reportClientEvent } from '../lib/debugBeacon';
 import type { VizOverlays } from '../lib/webgl2/overlay';
 import { attachCrosshair } from './crosshair';
 import type { FreqAxis } from './freqAxis';
@@ -74,6 +75,15 @@ function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
           { kind: 'init', canvas: offscreen, config: cfg },
           [offscreen],
         );
+        // Slice-107: worker crashes land in the flight recorder too
+        // (they don't reach window.onerror on their own).
+        worker.onerror = (ev) => {
+          reportClientEvent(
+            'error',
+            'worker.render',
+            ev.message || 'render worker error',
+          );
+        };
       } catch (e) {
         // Worker construction can fail in environments without ESM worker
         // support; fall back to main-thread WaterfallRenderer.

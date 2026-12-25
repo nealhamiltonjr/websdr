@@ -34,3 +34,17 @@ services:
     command: ["/oss/openspyserver", "--device", "sim", "--port", "5555", "--log", "none"]
     ports:
       - "15555:5555"
+
+  # Second instance of THIS app as the antenna-side peer core (slice-106):
+  # link server enabled, serving its file-fixture capture at 250 kS/s.
+  # The main instance spawns source_type=owrx_link host=peer port=5556.
+  peer:
+    profiles: ["peer"]
+    image: websdr-main-openwebrx-plus:latest
+    environment:
+      - OPENWEBRX_LINK__ENABLED=1
+      - OPENWEBRX_LINK__PORT=5556
+      - OPENWEBRX_DEFAULT_SOURCE_TYPE=file
+    ports:
+      - "18080:8073"
+      - "15556:5556"

@@ -25,9 +25,11 @@ import {
 } from 'solid-js';
 import {
   api,
+  type ConnectionsResponse,
   type LogEntry,
   type DebugLogStats,
 } from '../lib/api';
+import { connectionDotClass, connectionLabel } from '../lib/connectionStatus';
 import { formatLogTime } from '../lib/debugBeacon';
 
 export interface DebugPanelProps {
@@ -58,6 +60,8 @@ export function DebugPanel(props: DebugPanelProps): JSX.Element {
   const [error, setError] = createSignal<string | null>(null);
   const [autoRefresh, setAutoRefresh] = createSignal(true);
   const [loading, setLoading] = createSignal(false);
+  // Slice-107: connection health snapshot (refreshed with the logs poll).
+  const [connections, setConnections] = createSignal<ConnectionsResponse | null>(null);
   // Slice-101: fullscreen toggle + click-to-expand row detail.
   const [fullscreen, setFullscreen] = createSignal(false);
   const [expanded, setExpanded] = createSignal<number | null>(null);
@@ -91,6 +95,11 @@ export function DebugPanel(props: DebugPanelProps): JSX.Element {
       setError(err instanceof Error ? err.message : 'Refresh failed');
     } finally {
       setLoading(false);
+    }
+    try {
+      setConnections(await api.getConnections());
+    } catch {
+      /* connections strip is best-effort */
     }
   }
 
@@ -246,6 +255,59 @@ export function DebugPanel(props: DebugPanelProps): JSX.Element {
             )}
           </Show>
         </div>
+
+        {/* Connections health (slice-107) */}
+        <Show when={connections()}>
+          {(conns) => (
+            <div class="border-b border-slate-800 bg-slate-950/40 px-6 py-2 text-xs">
+              <div class="mb-1 font-semibold uppercase tracking-wide text-slate-400">
+                Connections
+              </div>
+              <div class="flex flex-col gap-1">
+                <For each={conns().receivers}>
+                  {(r) => (
+                    <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                      <span
+                        class={`inline-block h-2 w-2 shrink-0 rounded-full ${connectionDotClass(r.connection.state)}`}
+                        title={r.connection.error ?? r.connection.state}
+                      />
+                      <span class="text-slate-200">{r.receiver_id}</span>
+                      <span class="text-slate-400">
+                        {r.source_label}
+                        <Show when={r.endpoint}>{` · ${r.endpoint}`}</Show>
+                      </span>
+                      <span class="text-slate-300">{connectionLabel(r.connection.state)}</span>
+                      <span class="text-slate-500">
+                        fft {r.connection.fft_frames} · audio {r.connection.audio_frames}
+                      </span>
+                      <Show when={r.connection.error}>
+                        <span class="text-rose-400" title={r.connection.error ?? undefined}>
+                          {r.connection.error}
+                        </span>
+                      </Show>
+                    </div>
+                  )}
+                </For>
+                <Show when={conns().link.enabled}>
+                  <div class="mt-1 text-slate-400">
+                    Link server :{conns().link.port} — {conns().link.clients.length}{' '}
+                    client(s)
+                    <For each={conns().link.clients}>
+                      {(c) => (
+                        <span class="ml-2 text-slate-300">
+                          {c.name}
+                          {c.control ? ' (control)' : ''} · {c.streaming ? 'streaming' : 'idle'} ·
+                          sent {(c.sent_bytes / 1048576).toFixed(1)} MB · dropped{' '}
+                          {c.dropped_samples}
+                        </span>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+              </div>
+            </div>
+          )}
+        </Show>
 
         {/* View switch + filters */}
         <div class="flex flex-wrap items-center gap-2 border-b border-slate-800 px-6 py-2">

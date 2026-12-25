@@ -1937,6 +1937,23 @@ Stage Summary:
 - Server: 836 passed, 1 skipped (+2), ruff/mypy clean (Docker). Web unchanged (312). No live redeploy needed for correctness of tests; included in next deploy.
 
 ---
+Task ID: 106/107
+Agent: Muse Spark (build mode)
+Task: OWRX-Link v1 (protocol + server + client source) and connections observability.
+
+Work Log:
+- link/protocol.py: 8-byte frame header (OW magic/type/flags/len), text key=value codec, 48-byte IqBlock header (index u64, time_ns i64, epoch u32, slice u16, codec/flags u8, samples u32, step f32, noise_floor_db f32, clipped u32, lost_before u32, transform_log2 u8), Dropped layout, async read_frame with desync guards. Codec 0 = raw int16 this phase.
+- link/server.py: LinkServer over one IqHub — Hello negotiation (version window + optional token), Info/State push, floor control (first client controls; promotion on disconnect), per-client bounded outbound queue (buffer_seconds) with drop-oldest → Dropped notices + gap flag on next Iq, 1 s Status telemetry, Ping/Pong, full structlog lifecycle lines into the debug ring.
+- sources/owrx_link.py: OwrXLinkSource (Source protocol) — hello/info/state negotiation with actionable rate errors, Set streaming, IQ decode into the normal chunk contract, Dropped→warning log, Notice error→RuntimeError, ping loop; set_runtime_frequency honestly False in v1 (offset-demod fallback).
+- Wiring: config LinkSettings (enabled/host/port/token_env/buffer_seconds) + Settings.link; source registry manifest owrx_link (+ SourceType literal); create_app constructs LinkServer bound to rx-default hub (starter on demand) and runs it from the startup hook when enabled.
+- Observability (107): GET /api/connections (per-receiver status + link client snapshots via LinkServer.clients_snapshot); DebugPanel Connections strip (dot/label/identity/frames/error + link clients, refreshed with the logs poll); render-worker onerror → reportClientEvent('worker.render') so worker crashes land in the flight recorder; E2E +1 step (19 total).
+- Tests: protocol round-trips (text/IqBlock/Dropped), end-to-end hub→link→client streaming, auth refusal, rate mismatch, floor control (raw two-client probe), connections-endpoint shape. 844 server tests pass.
+
+Stage Summary:
+- Server: 844 passed, 1 skipped, ruff/mypy clean (109 files). Web: 312 passed, tsc/eslint clean.
+- Live two-container loopback: peer instance (link enabled, file capture) ↔ main spawn owrx_link → state=streaming (1281 FFT + 339 audio frames in 6 s), peer /api/connections shows exactly 1 streaming client, 0 drops. E2E 19/19. Sim containers (kiwi-sim/spy-sim/peer) left running for interactive testing; stop with docker compose -f docker-compose.yml -f docker-compose.sim.yml --profile spy --profile peer down.
+
+---
 Task ID: 103
 Agent: Muse Spark (build mode)
 Task: Duplicate-endpoint guard in Quick-connect (one connection per server per IP).

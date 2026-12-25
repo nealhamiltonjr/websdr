@@ -157,6 +157,14 @@ async def main() -> int:
               and r.json().get("kind") == "openwebrx",
               f"(kind={r.json().get('kind') if r.status_code == 200 else r.status_code})")
 
+        r = await http.get("/api/connections")
+        cbody = r.json() if r.status_code == 200 else {}
+        check("connections health endpoint", r.status_code == 200
+              and any(x.get("receiver_id") == "rx-e2e-parent"
+                      for x in cbody.get("receivers", []))
+              and "link" in cbody,
+              f"(receivers={len(cbody.get('receivers', []))})")
+
         r = await http.put("/api/settings", json={"display": {"theme": "light"}})
         r2 = await http.get("/api/settings")
         check("settings round-trip", r.status_code == 200

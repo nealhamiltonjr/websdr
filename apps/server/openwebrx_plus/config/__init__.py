@@ -61,6 +61,22 @@ class AISettings(BaseModel):
     teacher_dataset: str = ""
 
 
+class LinkSettings(BaseModel):
+    """OWRX-Link server settings (slice-106, docs/owrx-link-design.md).
+
+    When enabled, this instance serves its default capture to peer
+    OpenWebRX+ cores over the link protocol (the antenna-Pi role).
+    The pairing token is read from ``token_env`` at startup, never
+    stored in config.
+    """
+
+    enabled: bool = False
+    host: str = "0.0.0.0"
+    port: int = 5556
+    token_env: str = "OPENWEBRX_LINK_TOKEN"
+    buffer_seconds: float = 5.0
+
+
 class FederationSettings(BaseModel):
     enabled: bool = False
     directory_url: str = "https://directory.openwebrx-plus.org/v1"
@@ -133,6 +149,7 @@ class Settings(BaseSettings):
     # Sub-tiers
     dsp: DSPSettings = Field(default_factory=DSPSettings)
     ai: AISettings = Field(default_factory=AISettings)
+    link: LinkSettings = Field(default_factory=LinkSettings)
     federation: FederationSettings = Field(default_factory=FederationSettings)
     listing: ListingSettings = Field(default_factory=ListingSettings)
 

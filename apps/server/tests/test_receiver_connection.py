@@ -98,6 +98,23 @@ async def test_connection_status_lifecycle() -> None:
         await destroy_session("rx-conn-status")
 
 
+def test_connections_endpoint_shape() -> None:
+    """Slice-107: /api/connections aggregates receiver + link health."""
+    from fastapi.testclient import TestClient
+
+    from openwebrx_plus.api.rest import create_app
+    from openwebrx_plus.config import Settings
+
+    client = TestClient(create_app(Settings(tier="dev")))
+    body = client.get("/api/connections").json()
+    assert body["link"]["enabled"] is False
+    assert body["link"]["clients"] == []
+    mine = [r for r in body["receivers"] if r["receiver_id"] == "rx-default"]
+    assert mine, body
+    assert mine[0]["connection"]["state"] in ("idle", "streaming", "stale", "error")
+    assert mine[0]["source_label"]
+
+
 def test_receivers_endpoint_includes_connection() -> None:
     from fastapi.testclient import TestClient
 

@@ -78,6 +78,7 @@ from .directory import (
 from .file_source import FileSource
 from .kiwi import KiwiSdrSource
 from .openwebrx_remote import RemoteDisplaySource, RemoteTarget, parse_openwebrx_url
+from .owrx_link import OwrXLinkSource
 from .rtl_sdr import RtlSdrSource
 from .rtl_tcp import RtlTcpSource
 from .sdrangel import SDRangelSource
@@ -120,6 +121,7 @@ __all__ = [
     "SourceRegistry",
     "SourceType",
     "SpyServerDeviceInfo",
+    "OwrXLinkSource",
     "SpyServerSource",
     "parse_server_info",
     "VfoTapSource",

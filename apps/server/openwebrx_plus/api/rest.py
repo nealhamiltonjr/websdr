@@ -263,6 +263,9 @@ def create_app(settings: Settings) -> FastAPI:
         # Satellite scheduler background loop (slice-83; defined below in
         # create_app — resolved by closure at startup time).
         app.state.satellite_task = _asyncio.create_task(satellite_scheduler.run())
+        # OWRX-Link capture server (slice-106; same closure pattern).
+        if settings.link.enabled:
+            app.state.link_task = _asyncio.create_task(link_server.run())
 
     # CORS — allow the Vite dev server (port 5173) to call us.
     if settings.tier == "dev":
@@ -513,6 +516,31 @@ def create_app(settings: Settings) -> FastAPI:
             )
             for s in list_sessions()
         ]
+
+    @app.get("/api/connections")
+    async def list_connections() -> dict[str, Any]:
+        """Connection health snapshot (slice-107): every receiver's stream
+        state plus the link server's client table — the one-glance answer
+        to "what is connected, to what, and is it actually flowing?" """
+        receivers = [
+            {
+                "receiver_id": s.receiver_id,
+                "source_type": s.source.info.type,
+                "source_label": s.source.info.label,
+                "endpoint": s.source.info.endpoint,
+                "connection": s.connection_status(),
+            }
+            for s in list_sessions()
+        ]
+        link_state: dict[str, Any] = {
+            "enabled": settings.link.enabled,
+            "port": settings.link.port,
+            "clients": [],
+        }
+        link_server = getattr(app.state, "link_server", None)
+        if link_server is not None:
+            link_state["clients"] = link_server.clients_snapshot()
+        return {"receivers": receivers, "link": link_state}
 
     @app.get("/api/hubs")
     async def list_hubs() -> dict[str, Any]:
@@ -767,6 +795,27 @@ def create_app(settings: Settings) -> FastAPI:
     )
     satellite_scheduler.load()
     app.state.satellite_scheduler = satellite_scheduler
+
+    # OWRX-Link capture server (slice-106): serves the default capture to
+    # peer cores when enabled (antenna-Pi role). Started in _startup.
+    import os as _os
+
+    from ..link.server import LinkServer
+
+    async def _start_default_for_link() -> None:
+        default_sess = get_session("rx-default")
+        if default_sess is not None:
+            await default_sess.start()
+
+    link_server = LinkServer(
+        hub_getter=lambda: get_hub("rx-default"),
+        session_starter=_start_default_for_link,
+        host=settings.link.host,
+        port=settings.link.port,
+        token=_os.environ.get(settings.link.token_env) or None,
+        buffer_seconds=settings.link.buffer_seconds,
+    )
+    app.state.link_server = link_server
 
     @app.post("/api/satellites/jobs", status_code=201)
     async def create_satellite_job(req: SatelliteJobRequest) -> dict[str, Any]:

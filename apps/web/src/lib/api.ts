@@ -111,6 +111,32 @@ export interface ReceiverInfo {
   connection?: ConnectionStatusInfo | null;
 }
 
+/** One receiver entry in GET /api/connections (slice-107). */
+export interface ReceiverConnectionEntry {
+  receiver_id: string;
+  source_type: string;
+  source_label: string;
+  endpoint: string | null;
+  connection: ConnectionStatusInfo;
+}
+
+/** One link-server client in GET /api/connections (slice-107). */
+export interface LinkClientSnapshot {
+  name: string;
+  control: boolean;
+  streaming: boolean;
+  connected_s: number;
+  dropped_samples: number;
+  dropped_events: number;
+  sent_bytes: number;
+  queued_frames: number;
+}
+
+export interface ConnectionsResponse {
+  receivers: ReceiverConnectionEntry[];
+  link: { enabled: boolean; port: number; clients: LinkClientSnapshot[] };
+}
+
 /** Body for POST /api/receivers. Mirrors the server's CreateReceiverRequest. */
 export interface SpawnReceiverRequest {
   center_freq?: number;
@@ -306,6 +332,9 @@ export const api = {
     ),
 
   listReceivers: () => request<ReceiverInfo[]>('/api/receivers'),
+
+  /** Connection health snapshot: receivers + link clients (slice-107). */
+  getConnections: () => request<ConnectionsResponse>('/api/connections'),
 
   /** Classify a receiver homepage as kiwi | openwebrx | unknown (slice-99). */
   probeReceiver: (url: string) =>

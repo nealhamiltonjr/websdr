@@ -46,6 +46,7 @@ SourceType = Literal[
     "kiwi",
     "openwebrx_remote",
     "spyserver",
+    "owrx_link",
     "sdrangel",
     "soapy",
     "websdr",
@@ -450,7 +451,7 @@ _BUILTIN_SOURCES: list[_BuiltinManifest] = [
         gain_min=0.0,
         gain_max=48.0,
         bias_tee=False,
-        agc=False,  # gain_type semantics flagged for live bring-up
+        agc=False,  # AGC is device-side; gain is an index, not dB
         entrypoint="openwebrx_plus.sources.spyserver:SpyServerSource",
         description=(
             "Connect to any SpyServer receiver over the internet (ADR-006 "
@@ -462,10 +463,31 @@ _BUILTIN_SOURCES: list[_BuiltinManifest] = [
             '768000}. The rate must be exactly device_max/2**k (768000 '
             "matches an HF+ server at full rate; 2400000 for RTL-SDR "
             "servers) — the server's achievable rates are listed in the "
-            "error message otherwise. Runtime gain via COMMAND_SET_IQ_GAIN "
-            "(latest-wins). Protocol literals verified against the fake "
-            "server in tests/test_spyserver_driver.py; flagged for "
-            "first-live-connection check."
+            "error message otherwise. Wire format verified slice-104 "
+            "against a real OpenSpyServer 0.2.11 simulator."
+        ),
+    ),
+    _BuiltinManifest(
+        source_type="owrx_link",
+        label="OWRX-Link peer core (our own server-to-server)",
+        sdk="OWRX-Link v1 (docs/owrx-link-design.md)",
+        hardware_required=False,  # the capture lives on the peer
+        default_sample_rate=250_000,
+        sample_rate_min=8_000,
+        sample_rate_max=10_000_000,
+        gain_min=None,
+        gain_max=None,
+        bias_tee=False,
+        agc=False,  # capture-side chains stay on the peer/local sessions
+        entrypoint="openwebrx_plus.sources.owrx_link:OwrXLinkSource",
+        description=(
+            "Connect to another OpenWebRX+ instance running its link "
+            "server (the antenna-side Pi/NUC pattern): one TCP "
+            "connection streams decimated-or-full IQ from the peer's "
+            "capture into local DSP. source_kwargs: "
+            '{"host": "192.168.1.50", "port": 5556, "sample_rate": '
+            '250000, "token": "..."}. Rate must match the peer capture '
+            "rate advertised in Info (link v1 is single-slice)."
         ),
     ),
     _BuiltinManifest(
