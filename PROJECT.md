@@ -100,6 +100,23 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   may be blocked there while `http://localhost:8073` (same machine) is
   treated as trustworthy — compare the two and paste DevTools console
   errors if both fail.
+- [x] Phase 0 baseline + first build slice 2026-12-25 (plan:
+  `/root/.opencode/plan/websdr-application-plan.md`): baseline imported
+  and committed (`85755d7`, 301 files; `incoming/` gitignored). Added
+  Docker test stages (`docker build --target server-test` / `web-test` —
+  full gates now run container-only, host untouched). Measured:
+  server **768 passed, 5 skipped** (85% cov), web **278 passed** + tsc,
+  ruff/mypy/eslint clean. Fixes landed with tests: flight-recorder client
+  beacon (`POST /api/debug/client-events`, browser + SharedWorker;
+  `GET /api/debug/logs?logger=client`), **prod bug: `configure_logging`
+  was never called so the debug buffer captured 0 entries — now wired in
+  `__main__`** (live `total_captured` > 0), metadata-on-change in the WS
+  pump (live 4 s check: 30 FFT + 1212 audio frames, only 4 metadata msgs),
+  mypy `Any`-return fix, and compose `target: runtime` (new test stages
+  must not become the default compose build). Stack redeployed and left
+  running at `http://192.168.1.13:8073`. Next: decoder registration
+  wiring, fixture generation in the runtime default, remote-receiver
+  live/fake verification, benchmark harness.
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)

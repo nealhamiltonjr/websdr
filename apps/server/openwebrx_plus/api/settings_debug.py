@@ -9,6 +9,7 @@ Endpoints:
     GET  /api/debug/stats                 → counts by level + buffer stats
     POST /api/debug/clear                 → drop all entries
     GET  /api/debug/export                → download all entries as JSON
+    POST /api/debug/client-events         → batched browser events (flight recorder)
 
 The settings module persists to $XDG_CONFIG_HOME/openwebrx-plus/user-settings.toml
 (or ~/.config/openwebrx-plus/user-settings.toml). See config/user_settings.py.
@@ -25,7 +26,7 @@ from typing import Any
 import structlog
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..config.user_settings import (
     get_user_settings_service,
@@ -97,6 +98,21 @@ class UserSettingsPatch(BaseModel):
     sources: SourcesSettingsPatch | None = None
     decoders: DecoderSettingsPatch | None = None
     debug: DebugSettingsPatch | None = None
+
+
+class ClientDebugEvent(BaseModel):
+    """One browser-originated flight-recorder event."""
+
+    level: str = "info"
+    component: str = "web"
+    message: str
+    fields: dict[str, Any] | None = None
+
+
+class ClientDebugBatch(BaseModel):
+    """Batch posted by the browser debug beacon."""
+
+    events: list[ClientDebugEvent] = Field(default_factory=list, max_length=50)
 
 
 def register_settings_and_debug_routes(app: FastAPI) -> None:
@@ -224,6 +240,21 @@ def register_settings_and_debug_routes(app: FastAPI) -> None:
         await buf.clear()
         log.info("debug log buffer cleared")
         return {"status": "cleared"}
+
+    @app.post("/api/debug/client-events")
+    async def post_client_debug_events(batch: ClientDebugBatch) -> dict[str, int]:
+        """Accept a batch of browser events into the flight recorder.
+
+        The beacon (apps/web/src/lib/debugBeacon.ts) posts JS errors,
+        worker/WebGL failures and console errors so they are queryable via
+        GET /api/debug/logs?logger=client alongside server logs — no
+        screenshots needed to diagnose client-side failures. Events are
+        untrusted: sanitized/capped in DebugLogRingBuffer.add_client_event.
+        """
+        buf = get_debug_log_buffer()
+        for event in batch.events:
+            buf.add_client_event(event.level, event.component, event.message, event.fields)
+        return {"accepted": len(batch.events)}
 
     @app.get("/api/debug/export")
     async def export_debug_logs() -> PlainTextResponse:

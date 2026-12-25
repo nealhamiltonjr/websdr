@@ -202,8 +202,8 @@ class RustAIDenoiser:
         if not out_chunks:
             return np.zeros(0, dtype=np.int16)
         out = np.concatenate(out_chunks)
-        # Convert back to int16.
-        out_int16 = np.clip(out * 32768.0, -32768, 32767).astype(np.int16)
+        # Convert back to int16 (annotate: np.clip returns Any to mypy).
+        out_int16: np.ndarray = np.clip(out * 32768.0, -32768, 32767).astype(np.int16)
         return out_int16
 
     def drain(self) -> np.ndarray:

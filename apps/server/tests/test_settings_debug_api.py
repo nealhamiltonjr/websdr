@@ -240,10 +240,80 @@ def test_settings_persist_across_app_instances(tmp_path: Path, monkeypatch: pyte
     assert r.json()["display"]["theme"] == "light"
 
 
+def test_post_client_debug_events_accepted_and_queryable(client: TestClient) -> None:
+    r = client.post(
+        "/api/debug/client-events",
+        json={
+            "events": [
+                {
+                    "level": "error",
+                    "component": "window",
+                    "message": "boom from browser",
+                    "fields": {"lineno": 42},
+                },
+                {"level": "info", "component": "worker", "message": "hello from worker"},
+            ]
+        },
+    )
+    assert r.status_code == 200
+    assert r.json() == {"accepted": 2}
+
+    # Queryable via the normal logs endpoint, filtered to client events.
+    r = client.get("/api/debug/logs?logger=client")
+    body = r.json()
+    assert body["count"] == 2
+    assert body["entries"][0]["logger"] == "client.worker"
+    assert body["entries"][1]["logger"] == "client.window"
+    assert body["entries"][1]["fields"] == {"lineno": 42}
+
+    # Errors-only view includes the client error.
+    r = client.get("/api/debug/errors")
+    messages = [e["message"] for e in r.json()["entries"]]
+    assert "boom from browser" in messages
+
+
+def test_post_client_debug_events_sanitizes_untrusted_input(client: TestClient) -> None:
+    r = client.post(
+        "/api/debug/client-events",
+        json={
+            "events": [
+                {
+                    "level": "bogus-level",
+                    "component": "my comp!",
+                    "message": "x" * 5000,
+                    "fields": {"big": "y" * 5000, "nested": {"a": 1}, "n": 3},
+                }
+            ]
+        },
+    )
+    assert r.status_code == 200
+    entries = client.get("/api/debug/logs?logger=client").json()["entries"]
+    assert len(entries) == 1
+    entry = entries[0]
+    assert entry["level"] == "info"  # unknown level normalized
+    assert entry["logger"] == "client.my_comp_"  # component sanitized
+    assert len(entry["message"]) == 2000  # truncated
+    assert len(entry["fields"]["big"]) == 500
+    assert entry["fields"]["n"] == 3
+    assert isinstance(entry["fields"]["nested"], str)  # non-scalar stringified
+
+
+def test_post_client_debug_events_empty_batch(client: TestClient) -> None:
+    r = client.post("/api/debug/client-events", json={"events": []})
+    assert r.status_code == 200
+    assert r.json() == {"accepted": 0}
+    assert client.get("/api/debug/logs?logger=client").json()["count"] == 0
+
+
 def test_async_exception_capture_via_endpoint(client: TestClient) -> None:
     """A structlog error event should be retrievable via the debug endpoint."""
     import structlog
 
+    # Arrange the precondition explicitly instead of depending on another
+    # test file having configured structlog capture first (order fragility).
+    from openwebrx_plus.observability.logging import configure_logging
+
+    configure_logging("INFO", debug_capture=True)
     log = structlog.get_logger("test.endpoint")
     log.error("synthetic-test-error", extra="x")
     r = client.get("/api/debug/errors")

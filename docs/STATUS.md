@@ -1,6 +1,6 @@
 # OpenWebRX+ — Status & Roadmap
 
-**Updated:** 2026-08-29, post slice-65 (QoS + deployment + mobile + QSL + recording + propagation — roadmap complete)
+**Updated:** 2026-12-25 — baseline import committed (`85755d7`); flight-recorder client beacon + metadata-on-change slice landed with Docker-measured gates (see Verified health). Layered snapshots below are historical — trust the 2026-12-25 rows and live API checks over older counts.
 **Supersedes:** `docs/slice-01-plan.md` as the living status doc (kept for history).
 **Companion:** `ADR/` for decision records; `docs/AI-HANDOFF.md` for the authoritative handoff (this file's snapshots are slice-14-detailed; slices 15-35 are summarized in the §"Delivery history addendum" below and fully documented in `docs/AI-HANDOFF.md` §4 and `worklog.md`).
 
@@ -17,11 +17,11 @@ The platform is a working, hardware-free, end-to-end SDR receiver with **12 sour
 
 | Gate | Result |
 |---|---|
-| Server tests (`scripts/run-server-tests.sh`) | **728 passed, 1 skipped**, 86% coverage (~85 s) — was 412+ at slice-14; +316 from slices 15-53 (FT8 +46, SDRangel +24, secondary-FFT +14, dump1090 fork/auto-discovery +21, decoder-event federation +3, bootstrap-fix +0, SDRangel audio +10, RTTY +21, PSK31 +18, SSTV +17, Olivia +17, WSPR +18, AX.25 +18, JT65 +18, JT9 +15, FAX +14, ACARS +15, DAB +15, frontend type guards +6+17+6, etc.) |
-| `mypy openwebrx_plus` (CI invocation via pyproject.toml) | **Success, no issues in 90 source files** (was 54 at slice-14; +36 from slices 15-53) |
+| Server tests (`scripts/run-server-tests.sh`) | **768 passed, 5 skipped**, 85% coverage (~166 s, Docker `server-test` stage, 2026-12-25) — was 412+ at slice-14; +316 from slices 15-53 (FT8 +46, SDRangel +24, secondary-FFT +14, dump1090 fork/auto-discovery +21, decoder-event federation +3, bootstrap-fix +0, SDRangel audio +10, RTTY +21, PSK31 +18, SSTV +17, Olivia +17, WSPR +18, AX.25 +18, JT65 +18, JT9 +15, FAX +14, ACARS +15, DAB +15, frontend type guards +6+17+6, etc.) |
+| `mypy openwebrx_plus` (CI invocation via pyproject.toml) | **Success, no issues in 96 source files** (Docker `server-test` stage, 2026-12-25) (was 54 at slice-14; +36 from slices 15-53) |
 | `mypy --strict openwebrx_plus` (CLI override, NOT how CI invokes) | 2 errors in `sources/sdrplay.py` lines 193/207 — NOT a CI failure. See AI-HANDOFF.md §5.1 for the slice-23 + slice-23b resolution. |
 | `ruff check` | **clean** |
-| Web `vitest` (vitest 3.x since slice-12) | **255/255 pass** across 18 test files (~4 s) — was 142 at slice-14; +113 from slices 15-53 (decoder type guards +23, TextStream model +15, ImageViz model +20, PacketList model +19, etc.) |
+| Web `vitest` (vitest 3.x since slice-12) | **278/278 pass** across 20 test files (~3 s, Docker `web-test` stage, 2026-12-25) — was 142 at slice-14; +113 from slices 15-53 (decoder type guards +23, TextStream model +15, ImageViz model +20, PacketList model +19, etc.) |
 | Web `tsc --noEmit` | **clean** |
 | Web `eslint` (typescript-eslint unified since slice-12) | **clean** |
 | `vite build` | clean — maplibre-gl splits to its own 990 kB chunk via dynamic import; render-worker splits to its own 10.6 kB chunk |

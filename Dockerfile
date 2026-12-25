@@ -50,7 +50,7 @@ COPY packages/shared-types/ packages/shared-types/
 RUN pnpm --filter openwebrx-plus-web exec vite build --base=/app/
 
 # --- Stage 3: Runtime image ---
-FROM python:3.12-slim-bookworm
+FROM python:3.12-slim-bookworm AS runtime
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libfftw3-double3 libfftw3-single3 libsamplerate0 libgomp1 \
@@ -101,3 +101,25 @@ ENV OPENWEBRX_PORT=8073
 ENV OPENWEBRX_TIER=prod
 
 CMD ["python", "-m", "openwebrx_plus"]
+
+# --- Stage 4: server tests (docker build --target server-test) ---
+# Reuses the runtime image (pycsdr venv + deps + server sources/tests) and
+# adds only the test runner. Fixtures are baked in-image (the .cf32 files
+# are gitignored). Run: docker build --target server-test -t websdr-server-test . && docker run --rm websdr-server-test
+FROM runtime AS server-test
+RUN /opt/venv/bin/pip install pytest pytest-asyncio pytest-cov anyio ruff mypy
+# Tests expect the dev tier defaults (runtime stage pins prod via ENV).
+ENV OPENWEBRX_TIER=dev
+# Tests import repo-root scripts via parents[3]/scripts == /scripts here.
+COPY scripts/generate_iq_fixtures.py /scripts/generate_iq_fixtures.py
+COPY scripts/sbs1_to_ndjson.py /scripts/sbs1_to_ndjson.py
+RUN python3 /scripts/generate_iq_fixtures.py --out /app/server/fixtures/iq
+WORKDIR /app/server
+CMD ["python", "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider"]
+
+# --- Stage 5: web tests (docker build --target web-test) ---
+# Reuses the frontend-builder stage (node_modules installed, sources copied).
+# Run: docker build --target web-test -t websdr-web-test . && docker run --rm websdr-web-test
+FROM frontend-builder AS web-test
+WORKDIR /build
+CMD ["sh", "-c", "cd /build/apps/web && pnpm exec vitest run && pnpm exec tsc --noEmit"]

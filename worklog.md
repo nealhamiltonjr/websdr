@@ -1492,3 +1492,22 @@ Stage Summary:
 - Server test count: 740 → 769 (+29 new tests).
 - The entire long-term roadmap is now complete: propagation intelligence ✅, QSL logging ✅, mobile layout ✅, deployment story ✅, QoS ✅, opt-in IQ recording ✅. Only Zig/Wasm plugin runtimes remain deferred (requires emcc; in-process Python covers all 18 protocols).
 - All quality gates green on every slice. All commits pushed to origin/main. Working tree clean.
+
+---
+Task ID: 67 (new plan Phase 0/1)
+Agent: Muse Spark (build mode)
+Task: Baseline freeze + Docker quality gates + flight-recorder client beacon + metadata-on-change. First slice of the evolutionary plan (see PROJECT.md status).
+
+Work Log:
+- Baseline: repo had zero commits; committed the imported tree (301 files) as 85755d7 after gitignoring the incoming/ provenance zip.
+- Docker-only gates: added `server-test`/`web-test` Dockerfile stages reusing runtime/frontend-builder caches (fixtures baked in-image; TIER=dev for tests; repo scripts staged at /scripts where tests import them). Measured: server 768 passed/5 skipped (85%), web 278 passed + tsc, ruff/mypy/eslint clean — all in Docker, host untouched.
+- Audit catch (fixed same slice): production never called configure_logging(), so /api/debug/* captured 0 entries. Wired in __main__ before first log; made the order-fragile capture test arrange its own precondition.
+- Flight recorder v1: POST /api/debug/client-events with sanitization in DebugLogRingBuffer.add_client_event; browser beacon (lib/debugBeacon.ts: error/unhandledrejection/console capture, batched keepalive flush) wired in main.tsx; SharedWorker beacons WS/JSON/magic/control-drop failures. Live-verified: simulated browser event queryable via ?logger=client.
+- Metadata-on-change in the WS pump: state JSON only on signature change + 1 Hz heartbeat (was after every binary frame). Live 4 s WS check: 30 FFT + 1212 audio frames, 4 metadata messages.
+- Deployment guardrail: compose build target pinned to `runtime` after test stages initially hijacked the default (last-stage) build.
+- mypy: fixed pre-existing Any-return in ai_denoise_rust.py (annotated clip result).
+
+Stage Summary:
+- Server tests: 768 passed, 5 skipped (incl. 3 new beacon tests; 4 pre-existing Docker-environment failures fixed via TIER=dev + /scripts staging).
+- Web tests: 275 + 3 debugBeacon tests = 278 passed.
+- Stack rebuilt, recreated, and left running at http://192.168.1.13:8073 (health 200, debug capture > 0). No remote configured for this repo yet — commit is local.

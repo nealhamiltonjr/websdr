@@ -110,6 +110,45 @@ class DebugLogRingBuffer:
             self._errors.append(entry)
         self._counts[entry.level] = self._counts.get(entry.level, 0) + 1
 
+    def add_client_event(
+        self,
+        level: str,
+        component: str,
+        message: str,
+        fields: Mapping[str, Any] | None = None,
+    ) -> LogEntry:
+        """Add a browser-originated event (flight-recorder client beacon).
+
+        Untrusted input: level/component are normalized, the message is
+        truncated, and fields are capped (count, string length) with
+        non-scalar values stringified-truncated. Stored with a
+        ``client.<component>`` logger so ``GET /api/debug/logs?logger=client``
+        isolates browser events from server logs.
+        """
+        level_norm = level.lower()
+        if level_norm == "warn":
+            level_norm = "warning"
+        if level_norm not in _LEVEL_RANK:
+            level_norm = "info"
+        comp = "".join(c if (c.isalnum() or c in "_.-") else "_" for c in component)[:64]
+        clean_fields: dict[str, Any] = {}
+        for key, value in list((fields or {}).items())[:20]:
+            if isinstance(value, str):
+                clean_fields[str(key)[:64]] = value[:500]
+            elif isinstance(value, (int, float, bool)) or value is None:
+                clean_fields[str(key)[:64]] = value
+            else:
+                clean_fields[str(key)[:64]] = str(value)[:500]
+        entry = LogEntry(
+            timestamp=datetime.now(UTC).isoformat(),
+            level=level_norm,  # type: ignore[arg-type]
+            logger=f"client.{comp or 'web'}",
+            message=str(message)[:2000],
+            fields=clean_fields,
+        )
+        self.add(entry)
+        return entry
+
     async def get_entries(
         self,
         level: str | None = None,

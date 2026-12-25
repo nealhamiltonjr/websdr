@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from typing import Any
 
 import structlog
@@ -59,50 +60,64 @@ def register_websocket_routes(app: FastAPI) -> None:
         q = session.subscribe()
 
         async def pump_to_client() -> None:
+            # Metadata-on-change: the state JSON used to be serialized and
+            # sent after EVERY binary frame (incl. every audio frame) —
+            # wasted bandwidth/CPU and extra jitter. Now it is sent on
+            # first frame, whenever the control-state signature changes
+            # (tune/mode/gain/DSP edits), and as a 1 Hz heartbeat (late
+            # joiners/popouts still sync on their first frame).
+            last_sig: tuple[Any, ...] | None = None
+            last_meta_at = 0.0
             try:
                 while True:
                     frame_bytes: bytes | str = await q.get()
                     # Binary frames are FFT (WRFO) / audio (AUDI) — the
-                    # SharedWorker routes them by magic. Strings are JSON:
-                    # metadata (every frame) or decoder events (ADR-003).
+                    # SharedWorker routes them by magic. Strings are JSON
+                    # decoder events (ADR-003) — always forwarded promptly.
                     if isinstance(frame_bytes, str):
                         await websocket.send_text(frame_bytes)
                         continue
                     await websocket.send_bytes(frame_bytes)
 
-                    # Send JSON metadata alongside (every frame, so popouts
-                    # that join late can sync quickly). display_frequency
-                    # follows remote-VFO tuning for federation sessions.
-                    # gain/dspMode echo the session's control state
-                    # (slice-4.7); gainRange/supportsAgc advertise the
-                    # source's capabilities so the UI can shape the knob.
                     gain_range, supports_agc = session.gain_capabilities()
-                    await websocket.send_text(
-                        json.dumps(
-                            {
-                                "type": "metadata",
-                                "receiverId": receiver_id,
-                                "frequency": session.display_frequency,
-                                "mode": session.mode,
-                                "gain": session.gain,
-                                "dspMode": session.dsp_mode,
-                                # Slice-5.2: fine-grained DSP params echoed
-                                # so the frontend DSPControls panel can show
-                                # the current state (vs. just the optimistic
-                                # local value).
-                                "dspParams": session.dsp_params.to_dict(),
-                                "source": {
-                                    "type": session.source.info.type,
-                                    "label": session.source.info.label,
-                                    "sampleRate": session.source.info.sample_rate,
-                                    "gainRange": (
-                                        list(gain_range) if gain_range is not None else None
-                                    ),
-                                    "supportsAgc": supports_agc,
-                                },
-                            }
-                        )
+                    dsp_params = session.dsp_params.to_dict()
+                    sig = (
+                        session.display_frequency,
+                        session.mode,
+                        session.gain,
+                        session.dsp_mode,
+                        tuple(sorted(dsp_params.items())),
                     )
+                    now = time.monotonic()
+                    if sig != last_sig or now - last_meta_at >= 1.0:
+                        last_sig = sig
+                        last_meta_at = now
+                        await websocket.send_text(
+                            json.dumps(
+                                {
+                                    "type": "metadata",
+                                    "receiverId": receiver_id,
+                                    "frequency": session.display_frequency,
+                                    "mode": session.mode,
+                                    "gain": session.gain,
+                                    "dspMode": session.dsp_mode,
+                                    # Slice-5.2: fine-grained DSP params echoed
+                                    # so the frontend DSPControls panel can show
+                                    # the current state (vs. just the optimistic
+                                    # local value).
+                                    "dspParams": dsp_params,
+                                    "source": {
+                                        "type": session.source.info.type,
+                                        "label": session.source.info.label,
+                                        "sampleRate": session.source.info.sample_rate,
+                                        "gainRange": (
+                                            list(gain_range) if gain_range is not None else None
+                                        ),
+                                        "supportsAgc": supports_agc,
+                                    },
+                                }
+                            )
+                        )
             except WebSocketDisconnect:
                 pass
             except Exception as exc:

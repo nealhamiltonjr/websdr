@@ -57,6 +57,21 @@ const workerScope = self as unknown as SharedWorkerScope;
 const subscriptions = new Map<string, Set<MessagePort>>();
 const sockets = new Map<string, WebSocket>();
 
+/** Best-effort flight-recorder beacon from worker scope (main-thread
+ *  beacon in lib/debugBeacon.ts cannot see worker errors). */
+function beacon(level: string, message: string, fields?: Record<string, unknown>): void {
+  try {
+    void fetch('/api/debug/client-events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ events: [{ level, component: 'shared-worker', message, fields }] }),
+      keepalive: true,
+    }).catch(() => undefined);
+  } catch {
+    // ignore — beacon must never break the worker
+  }
+}
+
 workerScope.onconnect = (e: MessageEvent) => {
   const port: MessagePort = e.ports[0];
   port.onmessage = (ev: MessageEvent) => {
@@ -120,6 +135,7 @@ function openSocket(receiverId: string): void {
   };
   ws.onerror = (ev) => {
     console.error(`[SharedWorker] WS error for ${receiverId}:`, ev);
+    beacon('error', `WS error for ${receiverId}`, { readyState: ws.readyState });
   };
   ws.onmessage = (ev) => {
     if (typeof ev.data === 'string') {
@@ -134,6 +150,7 @@ function openSocket(receiverId: string): void {
         }
       } catch (e) {
         console.error('[SharedWorker] bad JSON from server', e);
+        beacon('error', 'bad JSON from server', { error: String(e) });
       }
     } else {
       // Binary frame — peek at the first 4 bytes to determine type.
@@ -151,6 +168,10 @@ function openSocket(receiverId: string): void {
         console.warn(
           `[SharedWorker] unknown binary magic: 0x${magic.toString(16)} (${buf.byteLength} bytes)`,
         );
+        beacon('warning', `unknown binary magic 0x${magic.toString(16)}`, {
+          receiverId,
+          bytes: buf.byteLength,
+        });
       }
     }
   };
@@ -170,6 +191,10 @@ function sendControl(receiverId: string, msg: ClientMessage): void {
   const ws = sockets.get(receiverId);
   if (!ws || ws.readyState !== WebSocket.OPEN) {
     console.warn(`[SharedWorker] cannot send control to ${receiverId}: not open`);
+    beacon('warning', `control dropped (socket not open) for ${receiverId}`, {
+      receiverId,
+      command: msg.command ?? '',
+    });
     return;
   }
   ws.send(JSON.stringify({ type: 'control', command: msg.command, value: msg.value }));

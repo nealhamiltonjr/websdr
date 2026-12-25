@@ -14,12 +14,17 @@ import structlog
 
 from .api.rest import create_app
 from .config.settings import Settings
+from .observability.logging import configure_logging
 
 log = structlog.get_logger(__name__)
 
 
 def main() -> None:
     settings = Settings()
+    # Wire the structlog capture processor BEFORE the first log call —
+    # without this the flight recorder (/api/debug/*) stays empty in prod
+    # (capture was only ever wired by a unit test calling this directly).
+    configure_logging(str(settings.log_level).upper(), debug_capture=True)
     log.info("openwebrx-plus starting", version="0.1.0", settings=settings.model_dump())
     app = create_app(settings)
     # Defer uvicorn import to keep startup fast in test environments
