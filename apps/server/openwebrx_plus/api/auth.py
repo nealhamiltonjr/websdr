@@ -1,0 +1,218 @@
+"""HTTP auth middleware + enrollment routes (slice-77, LAN HTTP v1).
+
+Enforcement model:
+  * Auth disabled (zero tokens configured): everything open — the
+    trusted-LAN first-run/bootstrap state.
+  * Auth enabled: every /api/* request except the public allowlist
+    needs a valid token (Authorization: Bearer, ``owrx_token`` cookie,
+    or ``?token=`` for non-browser clients). Reads need listener,
+    mutations operator, token/invite management admin.
+  * Public: /api/health, /api/auth/status, /api/auth/login,
+    /api/auth/enroll.
+
+WebSocket /ws/{id} is checked in ws.py (cookie or ?token=, close 4401)
+since HTTP middleware doesn't cover the handshake upgrade the same way
+for our purposes. Passkeys/WebAuthn arrive with HTTPS (secure-context
+requirement) — the invite→enroll UX and roles carry over unchanged.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import structlog
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import Response
+
+from ..config.auth import ROLE_RANK, TokenRecord, get_auth_service
+
+log = structlog.get_logger(__name__)
+
+COOKIE_NAME = "owrx_token"
+PUBLIC_PATHS = {
+    "/api/health",
+    "/api/auth/status",
+    "/api/auth/login",
+    "/api/auth/enroll",
+}
+
+
+def extract_token(request: Request) -> str | None:
+    auth_header = request.headers.get("authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        return auth_header[7:].strip() or None
+    cookie = request.cookies.get(COOKIE_NAME)
+    if cookie:
+        return cookie
+    return request.query_params.get("token")
+
+
+def required_role(method: str, path: str) -> str:
+    if path.startswith("/api/auth/tokens") or path.startswith("/api/auth/invites"):
+        return "admin"
+    if path == "/api/auth/logout":
+        return "listener"
+    if method.upper() in ("GET", "HEAD", "OPTIONS"):
+        return "listener"
+    return "operator"
+
+
+class AuthMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next: Any) -> Response:
+        path = request.url.path
+        if not path.startswith("/api/") or path in PUBLIC_PATHS:
+            response: Response = await call_next(request)
+            return response
+        service = get_auth_service()
+        if not service.auth_enabled():
+            request.state.identity = None
+            response2: Response = await call_next(request)
+            return response2
+        identity = service.verify(extract_token(request))
+        if identity is None:
+            return JSONResponse(
+                {"detail": "authentication required (Bearer token or owrx_token cookie)"},
+                status_code=401,
+            )
+        needed = required_role(request.method, path)
+        if ROLE_RANK.get(identity.role, 0) < ROLE_RANK[needed]:
+            return JSONResponse(
+                {"detail": f"role '{identity.role}' cannot {request.method} {path} (needs {needed})"},
+                status_code=403,
+            )
+        request.state.identity = identity
+        response3: Response = await call_next(request)
+        return response3
+
+
+def _set_cookie(response: Response, request: Request, plaintext: str) -> None:
+    response.set_cookie(
+        COOKIE_NAME,
+        plaintext,
+        httponly=True,
+        samesite="lax",
+        secure=request.url.scheme == "https",
+        path="/",
+        max_age=30 * 24 * 3600,
+    )
+
+
+class TokenCreate(BaseModel):
+    label: str = ""
+    role: str = "listener"
+
+
+class InviteCreate(BaseModel):
+    label: str = ""
+    role: str = "listener"
+    ttl_hours: int = Field(default=72, ge=1, le=720)
+
+
+class LoginBody(BaseModel):
+    token: str
+
+
+class EnrollBody(BaseModel):
+    code: str
+    label: str = ""
+
+
+def register_auth_routes(app: FastAPI) -> None:
+    service = get_auth_service
+
+    @app.get("/api/auth/status")
+    async def auth_status() -> dict[str, Any]:
+        return {"enabled": service().auth_enabled()}
+
+    @app.get("/api/me")
+    async def me(request: Request) -> dict[str, Any]:
+        svc = service()
+        if not svc.auth_enabled():
+            return {"enabled": False, "id": None, "label": "local (auth disabled)", "role": "admin"}
+        identity: TokenRecord | None = getattr(request.state, "identity", None)
+        if identity is None:
+            identity = svc.verify(extract_token(request))
+        if identity is None:
+            raise HTTPException(status_code=401, detail="authentication required")
+        return {
+            "enabled": True,
+            "id": identity.id,
+            "label": identity.label,
+            "role": identity.role,
+        }
+
+    @app.post("/api/auth/tokens")
+    async def create_token(body: TokenCreate, request: Request) -> JSONResponse:
+        """Mint a token. Bootstrap: allowed unauthenticated while no
+        tokens exist; afterwards the middleware requires admin."""
+        try:
+            record, plaintext = service().create_token(body.label, body.role)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        log.info("auth token created", token_id=record.id, role=record.role)
+        return JSONResponse(
+            content={"token": plaintext, **record.to_public_dict()}, status_code=201
+        )
+
+    @app.get("/api/auth/tokens")
+    async def list_tokens() -> dict[str, Any]:
+        svc = service()
+        return {"tokens": [t.to_public_dict() for t in svc.list_tokens()]}
+
+    @app.delete("/api/auth/tokens/{token_id}")
+    async def revoke_token(token_id: str) -> dict[str, Any]:
+        if not service().revoke(token_id):
+            raise HTTPException(status_code=404, detail=f"unknown token: {token_id}")
+        return {"revoked": token_id}
+
+    @app.post("/api/auth/invites")
+    async def create_invite(body: InviteCreate, request: Request) -> dict[str, Any]:
+        """Mint a one-time enrollment code (+ app URL carrying it for QR)."""
+        try:
+            record, code = service().create_invite(body.label, body.role, body.ttl_hours)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        base = str(request.base_url).rstrip("/")
+        return {
+            "code": code,
+            "expires_at": record.expires_at,
+            "role": record.role,
+            "enroll_url": f"{base}/app/?invite={code}",
+        }
+
+    @app.post("/api/auth/enroll")
+    async def enroll(body: EnrollBody, request: Request) -> JSONResponse:
+        """Redeem a one-time invite code for a token (+ session cookie)."""
+        try:
+            record, plaintext = service().redeem_invite(body.code, body.label)
+        except ValueError as exc:
+            raise HTTPException(status_code=401, detail=str(exc)) from exc
+        log.info("auth invite redeemed", token_id=record.id, role=record.role)
+        response = JSONResponse(
+            content={"token": plaintext, "id": record.id, "label": record.label, "role": record.role}
+        )
+        _set_cookie(response, request, plaintext)
+        return response
+
+    @app.post("/api/auth/login")
+    async def login(body: LoginBody, request: Request) -> JSONResponse:
+        identity = service().verify(body.token)
+        if identity is None:
+            raise HTTPException(status_code=401, detail="invalid token")
+        response = JSONResponse(
+            content={"id": identity.id, "label": identity.label, "role": identity.role}
+        )
+        _set_cookie(response, request, body.token)
+        return response
+
+    @app.post("/api/auth/logout")
+    async def logout() -> JSONResponse:
+        response = JSONResponse(content={"ok": True})
+        response.delete_cookie(COOKIE_NAME, path="/")
+        return response
+
+
+__all__ = ["AuthMiddleware", "register_auth_routes"]

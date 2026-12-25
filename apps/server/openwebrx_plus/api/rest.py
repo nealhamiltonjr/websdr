@@ -45,6 +45,7 @@ from ..sessions.registry import VfoValidationError
 from ..sources import SourceRegistry
 from ..sources.directory import DirectoryUnavailable, directory_service
 from ..sources.wideband import get_hub
+from .auth import AuthMiddleware, register_auth_routes
 from .settings_debug import register_settings_and_debug_routes
 
 log = structlog.get_logger(__name__)
@@ -187,6 +188,11 @@ def create_app(settings: Settings) -> FastAPI:
 
     # Wire the in-app Settings + Debugger endpoints (slice-5.1).
     register_settings_and_debug_routes(app)
+
+    # Auth (slice-77): routes + middleware. Enforcement activates only
+    # once a token exists (bootstrap-open on a trusted LAN until then).
+    register_auth_routes(app)
+    app.add_middleware(AuthMiddleware)
 
     @app.on_event("startup")
     async def _startup() -> None:

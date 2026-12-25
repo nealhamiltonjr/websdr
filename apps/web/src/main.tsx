@@ -8,6 +8,7 @@ import { Router, Route } from '@solidjs/router';
 import 'dockview-core/dist/styles/dockview.css';
 import './styles/globals.css';
 
+import { LoginGate } from './components/LoginGate';
 import { MainRoute } from './routes/main';
 import { PopoutRoute } from './routes/popout';
 import { installDebugBeacon } from './lib/debugBeacon';
@@ -35,10 +36,12 @@ const routerBase = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '') || unde
 
 render(
   () => (
-    <Router base={routerBase}>
-      <Route path="/" component={MainRoute} />
-      <Route path="/popout/:vizType" component={PopoutRoute} />
-    </Router>
+    <LoginGate>
+      <Router base={routerBase}>
+        <Route path="/" component={MainRoute} />
+        <Route path="/popout/:vizType" component={PopoutRoute} />
+      </Router>
+    </LoginGate>
   ),
   root,
 );

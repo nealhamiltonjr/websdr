@@ -221,6 +221,16 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   192.168.1.13:8073. Gates: server 785 passed, ruff/mypy clean.
   Still ahead: QR+passkey auth (needs HTTPS), real AI model shipping,
   satellite slice, Rust-core spike, appliance packaging.
+- [x] Auth v1 (LAN HTTP) 2026-12-25 (slice-77): invite/token enrollment
+  + roles (listener/operator/admin). Tokens hashed at rest (TOML),
+  one-time expiring invites (QR-ready `enroll_url` with `?invite=`),
+  cookie login, middleware enforcement (reads=listener, mutations=
+  operator, token/invite admin), WS handshake check (4401). Disabled
+  until first token exists (trusted-LAN bootstrap); passkeys deferred
+  until HTTPS (secure-context requirement) — invite/role model carries
+  over. Browser LoginGate handles token login + invite enrollment.
+  Gates: server 792 passed, web 288 passed, ruff/mypy clean (Docker).
+  Live: stack boots open (auth disabled, no tokens yet in the volume).
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)

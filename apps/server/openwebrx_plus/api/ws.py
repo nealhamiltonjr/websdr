@@ -34,6 +34,28 @@ log = structlog.get_logger(__name__)
 def register_websocket_routes(app: FastAPI) -> None:
     @app.websocket("/ws/{receiver_id}")
     async def ws_endpoint(websocket: WebSocket, receiver_id: str) -> None:
+        # Auth (slice-77): when tokens exist, require a valid one via the
+        # owrx_token cookie (browser/SharedWorker) or ?token= (scripts).
+        from ..config.auth import get_auth_service
+        from .auth import COOKIE_NAME
+
+        _svc = get_auth_service()
+        if _svc.auth_enabled():
+            _tok = websocket.cookies.get(COOKIE_NAME) or websocket.query_params.get("token")
+            if _svc.verify(_tok) is None:
+                await websocket.accept()
+                await websocket.send_text(
+                    json.dumps(
+                        {
+                            "type": "error",
+                            "receiverId": receiver_id,
+                            "message": "authentication required",
+                            "code": "UNAUTHORIZED",
+                        }
+                    )
+                )
+                await websocket.close(code=4401)
+                return
         # Look up the session in the registry. If it doesn't exist, close
         # the connection with a 4401 policy code so the client can handle it.
         init_default_modules()

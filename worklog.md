@@ -1587,6 +1587,21 @@ Stage Summary:
 - Live on 192.168.1.13:8073: GET /api/plugins returns plugin_api_version=1 with full decoder/source catalog + supervisor block.
 
 ---
+Task ID: 77
+Agent: Muse Spark (build mode)
+Task: Auth v1 — invite/token enrollment + roles on LAN HTTP (passkeys deferred to HTTPS).
+
+Work Log:
+- config/auth.py: AuthService (SHA-256-hashed tokens at rest in TOML, roles listener<operator<admin, one-time expiring invites, revoke, last-used tracking). Bootstrap: zero tokens = auth disabled (open LAN); first token turns enforcement on.
+- api/auth.py: AuthMiddleware (Bearer/cookie/?token=, role by method+path, public allowlist health/status/login/enroll), routes: status, me, token create/list/revoke, invites (returns QR-ready enroll_url), enroll (redeem -> token + HttpOnly cookie), login/logout. WS handshake check (4401) in ws.py.
+- Client: LoginGate (status/me check, token + invite-enroll forms, ?invite= prefill from QR links) wrapping the router in main.tsx; disabled-mode renders app immediately.
+- Catches while fresh: tomli_w cannot serialize None (optional fields stripped on save); mypy annotations for middleware returns + record unions.
+
+Stage Summary:
+- Server: 792 passed, 5 skipped (7 new auth tests). Web: 288 passed + tsc + eslint clean. Ruff/mypy clean (101 files, Docker).
+- Live on 192.168.1.13:8073: stack boots with auth disabled (no tokens in volume yet), /api/auth/status={enabled:false}, /api/me returns local-admin. To enable: create a token via the API (UI token-admin deferred).
+
+---
 Task ID: 73
 Agent: Muse Spark (build mode)
 Task: FFT configurability + calibration profiles (Phase 2 precision core).
