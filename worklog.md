@@ -1541,3 +1541,19 @@ Work Log:
 Stage Summary:
 - Server: 770 passed, 5 skipped. Web: 278 passed + tsc. Ruff/mypy clean (Docker).
 - Live verification on 192.168.1.13:8073: FFT frames 2104 B (56+1024*2), audio seq gaps 0 over 4 s (126 frames), metadata-on-change intact.
+
+---
+Task ID: 71
+Agent: Muse Spark (build mode)
+Task: Settings plumbing honesty — theme + spectrum averaging/peak-hold actually applied (Phase 2).
+
+Work Log:
+- Audit finding: display settings were persisted by the Settings panel but never consumed — theme had no application code at all, spectrum averaging/peak-hold were hardcoded defaults in SpectrumViz.
+- lib/theme.ts: resolveTheme(setting, prefersDark) pure + applyThemeSetting sets <html data-theme>, follows OS in system mode. globals.css: light token overrides under [data-theme='light'] (+ color-scheme both).
+- lib/userSettingsStore.ts: single Solid signal loaded once at boot (main.tsx applies theme), republished by SettingsPanel on PUT/reset (theme applied live). SettingsPanel slate-* classes re-tokenized to base-* so the modal follows the theme.
+- lib/averaging.ts: TraceAverager (none / linear mean-of-4 / exponential EMA with spectrum_decay_alpha retention). SpectrumViz merges store display settings under per-panel config, live-applies via createEffect, SpectrumRenderer.setConfig added. Tests: theme resolver (2), averager (5).
+- Live verification: PUT theme=light + averaging=exponential persists (GET round-trip), bundle carries prefers-color-scheme logic, reset returns dark.
+
+Stage Summary:
+- Web tests: 278 + 7 new = 285 passed (22 files), tsc + eslint clean (Docker web-test).
+- Server unchanged: 770 passed (slice-70 image). Stack redeployed and left running; settings reset to dark defaults after the live check.

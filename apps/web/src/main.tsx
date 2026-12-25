@@ -11,11 +11,19 @@ import './styles/globals.css';
 import { MainRoute } from './routes/main';
 import { PopoutRoute } from './routes/popout';
 import { installDebugBeacon } from './lib/debugBeacon';
+import { applyThemeSetting } from './lib/theme';
+import { loadUserSettings } from './lib/userSettingsStore';
 
 // Flight recorder: forward browser errors to the server debug buffer
 // (GET /api/debug/logs?logger=client) so failures are diagnosable
 // server-side instead of presenting as a silent black screen.
 installDebugBeacon();
+
+// Apply the persisted theme at boot (slice-71; previously the theme
+// setting was stored but never applied anywhere).
+void loadUserSettings().then((s) => {
+  if (s) applyThemeSetting(s.display.theme);
+});
 
 const root = document.getElementById('root');
 if (!root) throw new Error('#root not found');

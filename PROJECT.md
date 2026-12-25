@@ -156,6 +156,18 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   ahead in Phase 2: Opus, adaptive jitter buffer, congestion profiles,
   calibration/precision settings plumbing (theme/averaging currently
   persisted but unapplied).
+- [x] Settings plumbing honesty 2026-12-25 (slice-71): persisted display
+  settings now take effect — theme (dark/light/system) applied at boot
+  and live via `data-theme` token overrides (light palette in
+  globals.css; SettingsPanel re-tokenized slate→base so it follows),
+  spectrum averaging (none/linear-4/EMA) and peak-hold/decay wired
+  through a shared user-settings store into SpectrumViz (per-panel
+  config still overrides). New pure modules + tests: lib/theme.ts,
+  lib/averaging.ts, lib/userSettingsStore.ts. Live check: PUT theme=
+  light + averaging=exponential persists and resets cleanly; bundle
+  carries the theme logic. Gates: web 285 passed + tsc + eslint (Docker).
+  Still dead/unplumbed by design for later slices: freq_display_unit,
+  show_passband_overlay, waterfall_colormap (per-viz config exists).
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)

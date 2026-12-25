@@ -78,6 +78,15 @@ export class SpectrumRenderer {
     console.info('[SpectrumRenderer] initialized', { cfg });
   }
 
+  /** Live-apply config changes (persisted display settings, slice-71). */
+  setConfig(patch: Partial<SpectrumRendererConfig>): void {
+    const peakWas = this.cfg.peakHold;
+    this.cfg = { ...this.cfg, ...patch };
+    if (patch.peakHold !== undefined && patch.peakHold !== peakWas) {
+      this.peakBuffer = null;
+    }
+  }
+
   /** Current frequency axis (null before the first frame). */
   getAxis(): FreqAxis | null {
     return this.axis;

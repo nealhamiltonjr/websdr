@@ -25,6 +25,8 @@ import {
   type JSX,
 } from 'solid-js';
 import { api, type UserSettings } from '../lib/api';
+import { applyThemeSetting } from '../lib/theme';
+import { publishUserSettings } from '../lib/userSettingsStore';
 
 export interface SettingsPanelProps {
   onClose: () => void;
@@ -94,7 +96,11 @@ export function SettingsPanel(props: SettingsPanelProps): JSX.Element {
         const patch = {
           [section]: { [field]: value },
         } as Partial<UserSettings>;
-        await api.updateUserSettings(patch);
+        const updated = await api.updateUserSettings(patch);
+        publishUserSettings(updated);
+        if (section === 'display' && field === 'theme') {
+          applyThemeSetting(updated.display.theme);
+        }
         setSaving(false);
         setSavedAt(Date.now());
       } catch (err) {
@@ -112,6 +118,8 @@ export function SettingsPanel(props: SettingsPanelProps): JSX.Element {
       setError(null);
       const fresh = await api.resetUserSettings();
       mutate(fresh);
+      publishUserSettings(fresh);
+      applyThemeSetting(fresh.display.theme);
       setSavedAt(Date.now());
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Reset failed');
@@ -122,13 +130,13 @@ export function SettingsPanel(props: SettingsPanelProps): JSX.Element {
 
   return (
     <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm">
-      <div class="w-full max-w-3xl rounded-lg border border-slate-700 bg-slate-900 shadow-2xl">
+      <div class="w-full max-w-3xl rounded-lg border border-base-700 bg-base-850 shadow-2xl">
         {/* Header */}
-        <div class="flex items-center justify-between border-b border-slate-700 px-6 py-4">
-          <h2 class="text-lg font-semibold text-slate-100">Settings</h2>
+        <div class="flex items-center justify-between border-b border-base-700 px-6 py-4">
+          <h2 class="text-lg font-semibold text-base-100">Settings</h2>
           <div class="flex items-center gap-3">
             <Show when={saving()}>
-              <span class="text-xs text-slate-400">Saving…</span>
+              <span class="text-xs text-base-300">Saving…</span>
             </Show>
             <Show when={savedAt() && !saving()}>
               <span class="text-xs text-emerald-400">Saved</span>
@@ -141,14 +149,14 @@ export function SettingsPanel(props: SettingsPanelProps): JSX.Element {
             <button
               type="button"
               onClick={handleReset}
-              class="rounded border border-slate-600 px-3 py-1 text-xs text-slate-300 hover:bg-slate-700"
+              class="rounded border border-base-600 px-3 py-1 text-xs text-base-200 hover:bg-base-700"
             >
               Reset to defaults
             </button>
             <button
               type="button"
               onClick={props.onClose}
-              class="rounded px-2 py-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+              class="rounded px-2 py-1 text-base-300 hover:bg-base-800 hover:text-base-100"
               aria-label="Close settings"
             >
               ✕
@@ -159,7 +167,7 @@ export function SettingsPanel(props: SettingsPanelProps): JSX.Element {
         {/* Body: section tabs + form */}
         <div class="flex min-h-[420px]">
           {/* Sidebar */}
-          <nav class="w-40 shrink-0 border-r border-slate-800 bg-slate-950/40 px-2 py-4">
+          <nav class="w-40 shrink-0 border-r border-base-800 bg-base-950/40 px-2 py-4">
             <ul class="flex flex-col gap-1">
               <For each={Object.keys(SECTION_LABELS) as Section[]}>
                 {(section) => (
@@ -169,8 +177,8 @@ export function SettingsPanel(props: SettingsPanelProps): JSX.Element {
                       onClick={() => setActiveSection(section)}
                       class={`w-full rounded px-3 py-2 text-left text-sm transition-colors ${
                         activeSection() === section
-                          ? 'bg-slate-800 text-slate-100'
-                          : 'text-slate-300 hover:bg-slate-800'
+                          ? 'bg-base-800 text-base-100'
+                          : 'text-base-200 hover:bg-base-800'
                       }`}
                     >
                       {SECTION_LABELS[section]}
@@ -185,7 +193,7 @@ export function SettingsPanel(props: SettingsPanelProps): JSX.Element {
           <div class="flex-1 overflow-y-auto px-6 py-4">
             <Show
               when={s()}
-              fallback={<div class="text-slate-400">Loading settings…</div>}
+              fallback={<div class="text-base-300">Loading settings…</div>}
             >
               {(current) => (
                 <>
@@ -260,7 +268,7 @@ function DisplaySection(
 ): JSX.Element {
   return (
     <div class="space-y-4">
-      <h3 class="text-sm font-semibold uppercase tracking-wide text-slate-400">
+      <h3 class="text-sm font-semibold uppercase tracking-wide text-base-300">
         Display
       </h3>
       <Field label="Theme">
@@ -321,7 +329,7 @@ function AudioSection(
 ): JSX.Element {
   return (
     <div class="space-y-4">
-      <h3 class="text-sm font-semibold uppercase tracking-wide text-slate-400">
+      <h3 class="text-sm font-semibold uppercase tracking-wide text-base-300">
         Audio
       </h3>
       <Field label={`Master volume (${Math.round(props.audio.master_volume * 100)}%)`}>
@@ -364,10 +372,10 @@ function DSPSection(
 ): JSX.Element {
   return (
     <div class="space-y-4">
-      <h3 class="text-sm font-semibold uppercase tracking-wide text-slate-400">
+      <h3 class="text-sm font-semibold uppercase tracking-wide text-base-300">
         DSP defaults
       </h3>
-      <p class="text-xs text-slate-500">
+      <p class="text-xs text-base-400">
         Defaults applied to new receivers. Per-receiver overrides land in
         slice-5.2.
       </p>
@@ -454,10 +462,10 @@ function SourcesSection(
 ): JSX.Element {
   return (
     <div class="space-y-4">
-      <h3 class="text-sm font-semibold uppercase tracking-wide text-slate-400">
+      <h3 class="text-sm font-semibold uppercase tracking-wide text-base-300">
         Sources
       </h3>
-      <p class="text-xs text-slate-500">
+      <p class="text-xs text-base-400">
         Defaults applied at server startup. Changing these only affects new
         ReceiverSessions spawned after the change.
       </p>
@@ -497,10 +505,10 @@ function DecodersSection(
 ): JSX.Element {
   return (
     <div class="space-y-4">
-      <h3 class="text-sm font-semibold uppercase tracking-wide text-slate-400">
+      <h3 class="text-sm font-semibold uppercase tracking-wide text-base-300">
         Decoders
       </h3>
-      <p class="text-xs text-slate-500">
+      <p class="text-xs text-base-400">
         Auto-attach a decoder plugin when a new receiver spawns at the named
         band. Saves a click on the Aircraft panel.
       </p>
@@ -533,10 +541,10 @@ function DebugSection(
 ): JSX.Element {
   return (
     <div class="space-y-4">
-      <h3 class="text-sm font-semibold uppercase tracking-wide text-slate-400">
+      <h3 class="text-sm font-semibold uppercase tracking-wide text-base-300">
         Debug
       </h3>
-      <p class="text-xs text-slate-500">
+      <p class="text-xs text-base-400">
         The in-app Debugger panel captures structured log events into a
         ring buffer for live inspection. Disable capture here if it
         becomes noisy.
@@ -586,7 +594,7 @@ function DebugSection(
 function Field(props: { label: string; children: JSX.Element }): JSX.Element {
   return (
     <label class="block">
-      <span class="block text-xs text-slate-400">{props.label}</span>
+      <span class="block text-xs text-base-300">{props.label}</span>
       <div class="mt-1">{props.children}</div>
     </label>
   );
@@ -597,7 +605,7 @@ function Select<T extends string>(
 ): JSX.Element {
   return (
     <select
-      class="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-sm text-slate-100"
+      class="rounded border border-base-700 bg-base-800 px-2 py-1 text-sm text-base-100"
       value={props.value}
       onChange={(e) => props.onChange(e.currentTarget.value as T)}
     >
@@ -618,7 +626,7 @@ function Toggle(
       aria-checked={props.checked}
       onClick={() => props.onChange(!props.checked)}
       class={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-        props.checked ? 'bg-emerald-500' : 'bg-slate-700'
+        props.checked ? 'bg-emerald-500' : 'bg-base-700'
       }`}
     >
       <span
@@ -642,7 +650,7 @@ function NumberInput(
   return (
     <input
       type="number"
-      class="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-sm text-slate-100"
+      class="rounded border border-base-700 bg-base-800 px-2 py-1 text-sm text-base-100"
       value={props.value}
       min={props.min}
       max={props.max}
@@ -687,7 +695,7 @@ function TextInput(
   return (
     <input
       type="text"
-      class="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-sm text-slate-100"
+      class="rounded border border-base-700 bg-base-800 px-2 py-1 text-sm text-base-100"
       value={props.value}
       placeholder={props.placeholder}
       onInput={(e) => props.onChange(e.currentTarget.value)}

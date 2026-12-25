@@ -29,6 +29,30 @@
   --font-mono: 'JetBrains Mono', 'SF Mono', monospace;
 }
 
+:root {
+  color-scheme: dark;
+}
+
+/* Light theme (slice-71): token values flip; components reference the
+   --color-base-* tokens (and Dockview vars map onto them), so no
+   component changes are needed. Applied via data-theme on <html>. */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --color-base-950: #e9edf1;
+  --color-base-900: #f7f9fb;
+  --color-base-850: #ffffff;
+  --color-base-800: #edf1f6;
+  --color-base-700: #d3dae2;
+  --color-base-600: #aeb9c6;
+  --color-base-100: #171c23;
+  --color-base-200: #2a323d;
+  --color-base-300: #48525f;
+  --color-base-400: #6b7684;
+  --color-amber-450: #d97706;
+  --color-cyan-450: #0891b2;
+  --color-rose-450: #e11d48;
+}
+
 html, body, #root {
   height: 100%;
   margin: 0;

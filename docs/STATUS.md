@@ -21,7 +21,7 @@ The platform is a working, hardware-free, end-to-end SDR receiver with **12 sour
 | `mypy openwebrx_plus` (CI invocation via pyproject.toml) | **Success, no issues in 96 source files** (Docker `server-test` stage, 2026-12-25) (was 54 at slice-14; +36 from slices 15-53) |
 | `mypy --strict openwebrx_plus` (CLI override, NOT how CI invokes) | 2 errors in `sources/sdrplay.py` lines 193/207 — NOT a CI failure. See AI-HANDOFF.md §5.1 for the slice-23 + slice-23b resolution. |
 | `ruff check` | **clean** |
-| Web `vitest` (vitest 3.x since slice-12) | **278/278 pass** across 20 test files (~3 s, Docker `web-test` stage, 2026-12-25) — was 142 at slice-14; +113 from slices 15-53 (decoder type guards +23, TextStream model +15, ImageViz model +20, PacketList model +19, etc.) |
+| Web `vitest` (vitest 3.x since slice-12) | **285/285 pass** across 22 test files (~3 s, Docker `web-test` stage, 2026-12-25) — was 142 at slice-14; +113 from slices 15-53 (decoder type guards +23, TextStream model +15, ImageViz model +20, PacketList model +19, etc.) |
 | Web `tsc --noEmit` | **clean** |
 | Web `eslint` (typescript-eslint unified since slice-12) | **clean** |
 | `vite build` | clean — maplibre-gl splits to its own 990 kB chunk via dynamic import; render-worker splits to its own 10.6 kB chunk |

@@ -6,7 +6,9 @@
  *  chip adds a dB readout at the cursor; click tunes.
  */
 
-import { onCleanup, onMount } from 'solid-js';
+import { createEffect, onCleanup, onMount } from 'solid-js';
+import { TraceAverager, type AveragingMode } from '../lib/averaging';
+import { userSettings } from '../lib/userSettingsStore';
 import { receiverRegistry } from '../sessions/ReceiverSession';
 import { SpectrumRenderer } from '../lib/webgl2/SpectrumRenderer';
 import { attachCrosshair } from './crosshair';
@@ -20,6 +22,8 @@ export interface SpectrumConfig {
   peakHold?: boolean;
   /** Decay rate of peak-hold trace (0-1, lower = faster decay). */
   peakDecay?: number;
+  /** Per-panel trace averaging override (default: persisted setting). */
+  averaging?: AveragingMode;
 }
 
 const DEFAULTS: Required<SpectrumConfig> = {
@@ -28,6 +32,7 @@ const DEFAULTS: Required<SpectrumConfig> = {
   colorMap: 'turbo',
   peakHold: true,
   peakDecay: 0.95,
+  averaging: 'none',
 };
 
 let nextVizId = 1;
@@ -39,11 +44,34 @@ function SpectrumViz(props: VizProps): import('solid-js').JSX.Element {
 
   onMount(() => {
     if (!canvasRef) return;
-    const cfg = { ...DEFAULTS, ...((props.config ?? {}) as SpectrumConfig) };
+    const panelCfg = (props.config ?? {}) as SpectrumConfig;
+    const disp = userSettings()?.display;
+    const cfg = {
+      ...DEFAULTS,
+      ...(disp
+        ? { peakHold: disp.spectrum_show_peak_hold, peakDecay: disp.spectrum_decay_alpha }
+        : {}),
+      ...panelCfg,
+    };
     renderer = new SpectrumRenderer(canvasRef, cfg);
+    const averager = new TraceAverager(
+      panelCfg.averaging ?? disp?.spectrum_averaging ?? 'none',
+      cfg.peakDecay,
+    );
+    // Live-apply persisted display settings (slice-71).
+    createEffect(() => {
+      const d = userSettings()?.display;
+      if (!d) return;
+      averager.setParams(panelCfg.averaging ?? d.spectrum_averaging, d.spectrum_decay_alpha);
+      renderer?.setConfig({
+        peakHold: panelCfg.peakHold ?? d.spectrum_show_peak_hold,
+        peakDecay: panelCfg.peakDecay ?? d.spectrum_decay_alpha,
+      });
+    });
     const session = receiverRegistry.getOrCreate(props.receiverId);
     const unsub = session.fftStream.subscribe((frame) => {
-      renderer?.update(frame);
+      const bins = averager.push(frame.bins);
+      renderer?.update(bins === frame.bins ? frame : { ...frame, bins });
     });
     const detachCrosshair = chipRef
       ? attachCrosshair({
