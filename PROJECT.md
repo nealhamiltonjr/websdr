@@ -340,6 +340,14 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   generator cost). Python orchestration + C++ pycsdr hot paths are
   not the bottleneck; Rust stays at measured-hot boundaries (AI
   denoiser). Revisit triggers recorded in ADR-008.
+- [x] Appliance packaging 2026-12-25 (slice-88): `docker-compose.appliance.yml`
+  overlay (USB passthrough, rtl_sdr default, mem/CPU caps, log
+  rotation), udev rules (RTL-SDR/Airspy/SDRplay), systemd auto-start
+  unit, and `docs/APPLIANCE.md` (Pi/NUC build+run, multi-arch buildx,
+  first-token/auth + HTTPS notes, update/backup/hardware guidance,
+  ADR-008 resource numbers). Base compose `version:` line removed
+  (obsolete-key warnings). Validated with `docker compose config`
+  (base + overlay) and a live redeploy.
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)

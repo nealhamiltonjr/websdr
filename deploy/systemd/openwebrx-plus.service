@@ -1,0 +1,26 @@
+# OpenWebRX+ appliance auto-start (slice-88).
+#
+# Install:
+#   sudo cp deploy/systemd/openwebrx-plus.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now openwebrx-plus
+#
+# Adjust WorkingDirectory to your checkout path first.
+
+[Unit]
+Description=OpenWebRX+ SDR receiver (docker compose appliance)
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/openwebrx-plus
+ExecStart=/usr/bin/docker compose -f docker-compose.yml -f docker-compose.appliance.yml up -d
+ExecStop=/usr/bin/docker compose -f docker-compose.yml -f docker-compose.appliance.yml down
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

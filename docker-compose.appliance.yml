@@ -1,0 +1,36 @@
+# OpenWebRX+ — appliance overlay (slice-88).
+#
+# Layer on top of the base compose file for a dedicated receiver box
+# (Raspberry Pi 4/5, NUC, small x86/ARM host with SDRs attached):
+#
+#   docker compose -f docker-compose.yml -f docker-compose.appliance.yml up -d --build
+#
+# See docs/APPLIANCE.md for the full deployment guide (udev rules,
+# systemd auto-start, first-admin-token, HTTPS/passkeys, updates).
+
+services:
+  openwebrx-plus:
+    # Real-hardware default: RTL-SDR unless overridden, e.g.
+    #   OPENWEBRX_DEFAULT_SOURCE_TYPE=airspy docker compose ... up -d
+    environment:
+      - OPENWEBRX_DEFAULT_SOURCE_TYPE=${OPENWEBRX_DEFAULT_SOURCE_TYPE:-rtl_sdr}
+      # Optional: promote the DeepFilterNet3 denoiser over the numpy
+      # one (measured trade-off, slice-85). Default off.
+      # - OPENWEBRX_DSP__ENABLE_DEEPFILTERNET=1
+    # USB passthrough for locally attached SDRs (udev rules in
+    # deploy/udev/ give the container access without --privileged).
+    devices:
+      - /dev/bus/usb:/dev/bus/usb
+    # Keep a small receiver box from being OOM-killed by a runaway
+    # process; tune to your hardware (Pi 4 with 4 GB: mem 2g is fine).
+    mem_limit: ${OWRX_MEM_LIMIT:-2g}
+    cpus: ${OWRX_CPUS:-2.0}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # Persistent state already lives in the base file's named volumes
+    # (recordings, config). Optionally bind an operator config.toml:
+    # volumes:
+    #   - ./config.toml:/app/server/config.toml:ro

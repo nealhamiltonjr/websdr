@@ -1,7 +1,6 @@
 # OpenWebRX+ — docker-compose.yml (slice-64)
 # Run the full stack with one command: docker compose up
-
-version: "3.9"
+# Dedicated-box deployments: add -f docker-compose.appliance.yml (slice-88).
 
 services:
   openwebrx-plus:

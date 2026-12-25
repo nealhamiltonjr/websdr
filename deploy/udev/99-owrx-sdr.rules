@@ -1,0 +1,15 @@
+# OpenWebRX+ SDR device permissions (slice-88).
+#
+# Install:  sudo cp deploy/udev/99-owrx-sdr.rules /etc/udev/rules.d/
+#           sudo udevadm control --reload-rules
+#           sudo udevadm trigger        (or replug the device)
+# Verify your device's VID:PID with `lsusb` and adjust if needed.
+#
+# RTL-SDR (Blog v3/v4 and clones typically 0bda:2832; some Blog v4
+# units enumerate as 0bda:2838 — both listed):
+SUBSYSTEM=="usb", ATTR{idVendor}=="0bda", ATTR{idProduct}=="2832", MODE="0660", GROUP="plugdev"
+SUBSYSTEM=="usb", ATTR{idVendor}=="0bda", ATTR{idProduct}=="2838", MODE="0660", GROUP="plugdev"
+# Airspy R2 / Mini / HF+ family:
+SUBSYSTEM=="usb", ATTR{idVendor}=="1d50", ATTR{idProduct}=="60a1", MODE="0660", GROUP="plugdev"
+# SDRplay RSP family (supported driver planned):
+SUBSYSTEM=="usb", ATTR{idVendor}=="1ab1", ATTR{idProduct}=="0030", MODE="0660", GROUP="plugdev"

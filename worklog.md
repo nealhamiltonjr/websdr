@@ -1721,6 +1721,20 @@ Stage Summary:
 - Docs-only slice (ADR-008 + PROJECT/worklog). No code changes; gates unchanged (server 810, web 301). Stack left running healthy.
 
 ---
+Task ID: 88
+Agent: Muse Spark (build mode)
+Task: Appliance packaging for Pi/NUC dedicated receiver boxes.
+
+Work Log:
+- docker-compose.appliance.yml overlay: /dev/bus/usb passthrough, OPENWEBRX_DEFAULT_SOURCE_TYPE default rtl_sdr (overridable), mem_limit/cpus caps via OWRX_MEM_LIMIT/OWRX_CPUS, json-file log rotation (10m x3); base volumes (recordings/config) inherited.
+- deploy/udev/99-owrx-sdr.rules (RTL-SDR 0bda:2832/2838, Airspy 1d50:60a1, SDRplay 1ab1:0030; plugdev 0660) + deploy/systemd/openwebrx-plus.service (oneshot compose up/down, docker+network ordering).
+- docs/APPLIANCE.md: resource expectations (ADR-008 numbers + Pi caveat), install/build (incl. buildx multi-arch), boot auto-start, config env table (incl. DFN promotion var), first-admin-token + HTTPS/passkey notes, update flow, hardware troubleshooting (powered hub, lsusb/udev checks).
+- Base docker-compose.yml: removed obsolete version: key (was warning on every compose run).
+
+Stage Summary:
+- Validated: docker compose config clean for base and base+overlay (devices/caps/env merge verified); live stack redeployed healthy (health ok, DFN lib available). No app code changes; gates unchanged (server 810, web 301).
+
+---
 Task ID: 82
 Agent: Muse Spark (build mode)
 Task: HTTPS + WebAuthn passkeys (auth completion).
