@@ -1781,6 +1781,19 @@ Stage Summary:
 - Server: 823 passed, 1 skipped (unchanged count), ruff/mypy clean. Live stack redeployed; E2E 17/17. No web changes this slice.
 
 ---
+Task ID: 92
+Agent: Muse Spark (build mode)
+Task: Live HTTPS verification of slice-82 TLS + passkey transport.
+
+Work Log:
+- Generated a self-signed cert (SAN localhost/127.0.0.1/192.168.1.13) inside a throwaway container; ran the runtime image on scratch port 18443 with OPENWEBRX_TLS_CERT_FILE/KEY_FILE.
+- Verified: uvicorn logs "serving HTTPS (TLS configured)" and binds https://0.0.0.0:8073; /api/health and /app/ return 200 over TLS; POST /api/auth/passkey/authenticate/options over HTTPS returns real challenge + rpId=127.0.0.1; plain HTTP against the TLS port is refused (empty reply).
+- No code changes needed — slice-82 wiring (Settings env -> __main__ uvicorn ssl params) works end-to-end live. Scratch container removed; main stack untouched on 8073.
+
+Stage Summary:
+- Docs-only slice. Remaining passkey gap: the authenticator ceremony needs a real device + trusted cert/DNS name; transport and endpoint logic are verified (fake tests slice-82 + live TLS slice-92).
+
+---
 Task ID: 82
 Agent: Muse Spark (build mode)
 Task: HTTPS + WebAuthn passkeys (auth completion).

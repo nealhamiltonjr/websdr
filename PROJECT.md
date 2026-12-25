@@ -379,6 +379,13 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   `is_dit` parameter in CW — removed (coeff is now a single float);
   two test files updated to the leaner helper signature. Re-audit
   clean. Gates: server 823 passed, ruff/mypy clean (Docker).
+- [x] HTTPS live verification 2026-12-25 (slice-92): runtime image run
+  with a self-signed cert via OPENWEBRX_TLS_CERT_FILE/KEY_FILE on a
+  scratch port — uvicorn serves HTTPS, /api/health + /app/ 200 over
+  TLS, passkey authenticate/options returns real rpId+challenge over
+  HTTPS, plain HTTP on the TLS port is refused. The remaining
+  passkey gap is only the authenticator ceremony itself (needs a
+  platform/security-key device against a trusted cert + DNS name).
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)
