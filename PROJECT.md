@@ -201,6 +201,14 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   Live-verified: 249 Opus packets/5 s at ~94 B avg, 0 failures.
   Gates: server 779 passed, web 288 passed, ruff/mypy clean (Docker).
   Still ahead: hub/slice generalization, plugin supervisor/SDK, auth.
+- [x] Hubs/slices API + tap quota 2026-12-25 (slice-75): `GET /api/hubs`
+  lists captures with subscriber/dropped counters and their VFO taps;
+  per-hub tap admission quota (6, aligned under the hub subscriber
+  budget of 8) enforced at spawn with a clear 400. Live-verified:
+  parent at 2.4 MSPS + tap at 7.074 MHz/12 kSPS shows subscriber_count
+  2 in the hubs listing. Gates: server 781 passed, ruff/mypy clean
+  (Docker). Still ahead: plugin supervisor/SDK v1, QR+passkey auth,
+  real AI model shipping, satellite slice, Rust-core spike.
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)

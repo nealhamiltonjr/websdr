@@ -44,6 +44,7 @@ from ..sessions import (
 from ..sessions.registry import VfoValidationError
 from ..sources import SourceRegistry
 from ..sources.directory import DirectoryUnavailable, directory_service
+from ..sources.wideband import get_hub
 from .settings_debug import register_settings_and_debug_routes
 
 log = structlog.get_logger(__name__)
@@ -429,6 +430,43 @@ def create_app(settings: Settings) -> FastAPI:
             )
             for s in list_sessions()
         ]
+
+    @app.get("/api/hubs")
+    async def list_hubs() -> dict[str, Any]:
+        """Wideband captures (hubs) and their VFO taps (slice-75).
+
+        One entry per streaming parent session that owns a hub: the
+        capture parameters, subscriber/drop counters, and the tap
+        (slice) receivers currently spawned from it.
+        """
+        sessions = list_sessions()
+        hubs: list[dict[str, Any]] = []
+        for s in sessions:
+            hub = get_hub(s.receiver_id)
+            if hub is None:
+                continue
+            taps = [
+                {
+                    "receiver_id": t.receiver_id,
+                    "center_freq": t.center_freq,
+                    "sample_rate": t.sample_rate,
+                    "mode": t.mode,
+                }
+                for t in sessions
+                if getattr(t.source, "parent_receiver_id", None) == s.receiver_id
+            ]
+            hubs.append(
+                {
+                    "receiver_id": s.receiver_id,
+                    "center_freq": hub.center_freq,
+                    "sample_rate": hub.sample_rate,
+                    "subscriber_count": hub.subscriber_count,
+                    "max_subscribers": hub.max_subscribers,
+                    "dropped_chunks": hub.dropped_chunks,
+                    "taps": taps,
+                }
+            )
+        return {"hubs": hubs}
 
     @app.post("/api/receivers", response_model=CreateReceiverResponse, status_code=201)
     async def spawn_receiver(req: CreateReceiverRequest) -> CreateReceiverResponse:

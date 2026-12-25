@@ -1,0 +1,120 @@
+"""Hubs/slices API + VFO tap admission quota (slice-75).
+
+Covers GET /api/hubs (capture + taps listing) and the per-hub tap quota
+enforced at spawn time (400 with a clear message, instead of a hub
+subscriber-budget RuntimeError surfacing at stream time).
+"""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from openwebrx_plus.api.rest import create_app
+from openwebrx_plus.config import Settings
+from openwebrx_plus.sessions import create_session, destroy_session
+from openwebrx_plus.sessions.registry import MAX_VFO_TAPS_PER_HUB, VfoValidationError
+
+
+@pytest.fixture
+def client() -> TestClient:
+    return TestClient(create_app(Settings(tier="dev")))
+
+
+def test_hubs_lists_parent_and_taps(client: TestClient) -> None:
+    # Keep the portal loop alive across requests (background stream tasks
+    # get cancelled between calls without a context manager).
+    client.__enter__()
+    r = client.post(
+        "/api/receivers",
+        json={
+            "receiver_id": "rx-hub-parent",
+            "source_type": "simulated",
+            "source_kwargs": {"signal_set": "ham_band", "realtime": True, "sample_rate": 240_000},
+            "center_freq": 7_100_000,
+            "sample_rate": 240_000,
+            "mode": "USB",
+        },
+    )
+    assert r.status_code == 201, r.text
+    try:
+        r = client.post(
+            "/api/receivers",
+            json={
+                "receiver_id": "rx-hub-child",
+                "source_type": "vfo",
+                "source_kwargs": {"parent_receiver_id": "rx-hub-parent"},
+                "center_freq": 7_074_000,
+                "sample_rate": 12_000,
+                "mode": "USB",
+            },
+        )
+        assert r.status_code == 201, r.text
+
+        # Hub subscriptions happen on the server's async stream tasks —
+        # poll briefly until the tap's subscription lands.
+        import time
+
+        parent = None
+        for _ in range(50):
+            r = client.get("/api/hubs")
+            assert r.status_code == 200
+            hubs = {h["receiver_id"]: h for h in r.json()["hubs"]}
+            if "rx-hub-parent" in hubs and hubs["rx-hub-parent"]["subscriber_count"] >= 1:
+                parent = hubs["rx-hub-parent"]
+                break
+            time.sleep(0.1)
+        assert parent is not None, "parent hub never gained subscribers"
+        assert parent["center_freq"] == 7_100_000
+        assert parent["sample_rate"] == 240_000
+        assert parent["subscriber_count"] >= 1
+        assert [t["receiver_id"] for t in parent["taps"]] == ["rx-hub-child"]
+        assert parent["taps"][0]["center_freq"] == 7_074_000
+    finally:
+        try:
+            client.delete("/api/receivers/rx-hub-child")
+            client.delete("/api/receivers/rx-hub-parent")
+        finally:
+            client.__exit__(None, None, None)
+
+
+async def test_vfo_tap_quota_enforced_at_create(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "openwebrx_plus.sessions.registry.MAX_VFO_TAPS_PER_HUB", 2
+    )
+    parent = create_session(
+        receiver_id="rx-quota-parent",
+        center_freq=7_100_000,
+        sample_rate=240_000,
+        mode="USB",
+        source_type="simulated",
+        source_kwargs={"sample_rate": 240_000, "realtime": True},
+    )
+    await parent.start()
+    children = []
+    try:
+        for i in range(2):
+            children.append(
+                create_session(
+                    receiver_id=f"rx-quota-child-{i}",
+                    center_freq=7_074_000,
+                    sample_rate=12_000,
+                    mode="USB",
+                    source_type="vfo",
+                    source_kwargs={"parent_receiver_id": "rx-quota-parent"},
+                )
+            )
+        with pytest.raises(VfoValidationError, match="VFO taps"):
+            create_session(
+                receiver_id="rx-quota-child-2",
+                center_freq=7_074_000,
+                sample_rate=12_000,
+                mode="USB",
+                source_type="vfo",
+                source_kwargs={"parent_receiver_id": "rx-quota-parent"},
+            )
+        assert MAX_VFO_TAPS_PER_HUB == 6  # shipped default quota
+    finally:
+        for child in children:
+            await destroy_session(child.receiver_id)
+        await destroy_session(parent.receiver_id)

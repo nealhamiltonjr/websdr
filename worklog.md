@@ -1558,6 +1558,20 @@ Stage Summary:
 - Live on 192.168.1.13:8073: setAudioCodec opus -> 249 packets/5 s at ~94 B avg (vs 356 B PCM/160 samples), 0 encode failures; test receiver deleted.
 
 ---
+Task ID: 75
+Agent: Muse Spark (build mode)
+Task: Hubs/slices API + VFO tap admission quota (Phase 4 step 1).
+
+Work Log:
+- GET /api/hubs: per streaming parent session — capture center/rate, subscriber_count, max_subscribers, dropped_chunks, and tap slices (receiver_id/center/rate/mode).
+- MAX_VFO_TAPS_PER_HUB=6 enforced in registry._validate_vfo_kwargs (400 at spawn with clear message, instead of hub-budget RuntimeError at stream time).
+- Test catches while fresh: TestClient without a context manager cancels background stream tasks between requests (subscriber_count stayed 0) — test now runs inside `with client:` via __enter__/__exit__; in-process registry path verified unaffected.
+
+Stage Summary:
+- Server: 781 passed, 5 skipped (2 new hubs/quota tests). Ruff/mypy clean (Docker).
+- Live on 192.168.1.13:8073: parent 2.4 MSPS + VFO tap 7.074 MHz/12 kSPS listed with subscriber_count=2; cleanup deletes 204.
+
+---
 Task ID: 73
 Agent: Muse Spark (build mode)
 Task: FFT configurability + calibration profiles (Phase 2 precision core).

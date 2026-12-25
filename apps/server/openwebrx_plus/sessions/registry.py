@@ -21,6 +21,12 @@ from .receiver_session import ReceiverSession, create_default_session
 # Module-level state. Don't access directly — use the functions below.
 _sessions: dict[str, ReceiverSession] = {}
 
+# Admission quota: max VFO taps per hub (slice-75). The hub itself allows
+# DEFAULT_MAX_SUBSCRIBERS=8 subscriptions (parent + taps); 6 taps leaves
+# headroom and gives a clear 400 at spawn time instead of a stream-time
+# RuntimeError when the hub budget fills.
+MAX_VFO_TAPS_PER_HUB = 6
+
 
 def init_default_sessions(settings: Settings) -> None:
     """Pre-create the default receiver session.
@@ -145,6 +151,16 @@ def _validate_vfo_kwargs(
         raise LookupError(
             f"parent receiver {parent_id!r} is not streaming — start it "
             "before spawning VFO children"
+        )
+    tap_count = sum(
+        1
+        for s in _sessions.values()
+        if getattr(s.source, "parent_receiver_id", None) == str(parent_id)
+    )
+    if tap_count >= MAX_VFO_TAPS_PER_HUB:
+        raise VfoValidationError(
+            f"parent receiver {parent_id!r} already has {tap_count} VFO taps "
+            f"(max {MAX_VFO_TAPS_PER_HUB} per hub) — close a tap first"
         )
 
     # Mirror VfoChain's constraints (sources/wideband.py): the slice must fit
