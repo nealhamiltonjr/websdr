@@ -21,10 +21,11 @@
  *  main-thread WaterfallRenderer when it's missing — the API is identical.
  *
  *  Message protocol (postMessage):
- *    - init:    { kind: 'init', canvas, config } — transfer canvas, build renderer
- *    - fft:     { kind: 'fft', bins: Float32Array, centerFreq, sampleRate } — push frame
- *    - resize:  { kind: 'resize', width, height } — update canvas size
- *    - dispose: { kind: 'dispose' } — cleanup
+ *    - init:     { kind: 'init', canvas, config } — transfer canvas, build renderer
+ *    - fft:      { kind: 'fft', bins: Float32Array, centerFreq, sampleRate } — push frame
+ *    - overlays: { kind: 'overlays', overlays } — crosshair/tuned/passband (slice-98)
+ *    - resize:   { kind: 'resize', width, height } — update canvas size
+ *    - dispose:  { kind: 'dispose' } — cleanup
  *
  *  The FFT bins are transferred (zero-copy) so the worker doesn't need to
  *  copy megabytes per second of FFT data.
@@ -32,6 +33,7 @@
 
 /// <reference lib="webworker" />
 
+import type { VizOverlays } from '../lib/webgl2/overlay';
 import { WaterfallRenderer } from '../lib/webgl2/WaterfallRenderer';
 import type { WaterfallRendererConfig } from '../lib/webgl2/WaterfallRenderer';
 import type { FFTFrame } from '../sessions/ReceiverSession';
@@ -43,6 +45,7 @@ import type { FFTFrame } from '../sessions/ReceiverSession';
 export type RenderWorkerMessage =
   | { kind: 'init'; canvas: OffscreenCanvas; config: WaterfallRendererConfig }
   | { kind: 'fft'; bins: Float32Array; centerFreq: number; sampleRate: number }
+  | { kind: 'overlays'; overlays: VizOverlays }
   | { kind: 'resize'; width: number; height: number }
   | { kind: 'dispose' };
 
@@ -100,6 +103,10 @@ class RenderHost {
     }
   }
 
+  setOverlays(overlays: VizOverlays): void {
+    this.renderer?.setOverlays(overlays);
+  }
+
   resize(width: number, height: number): void {
     if (!this.renderer) return;
     // Force the renderer's backing store to the requested size.
@@ -142,6 +149,9 @@ self.onmessage = (ev: MessageEvent<RenderWorkerMessage>) => {
       break;
     case 'fft':
       host.pushFrame(msg.bins, msg.centerFreq, msg.sampleRate);
+      break;
+    case 'overlays':
+      host.setOverlays(msg.overlays);
       break;
     case 'resize':
       host.resize(msg.width, msg.height);

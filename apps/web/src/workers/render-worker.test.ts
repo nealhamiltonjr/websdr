@@ -48,8 +48,18 @@ describe('RenderWorkerMessage protocol (slice-11)', () => {
     expect(msg.kind).toBe('dispose');
   });
 
-  it('the four message kinds cover the full protocol', () => {
-    const kinds: RenderWorkerMessage['kind'][] = ['init', 'fft', 'resize', 'dispose'];
-    expect(new Set(kinds).size).toBe(4);
+  it('overlays carries crosshair/tuned/passband state (slice-98)', () => {
+    const msg: RenderWorkerMessage = {
+      kind: 'overlays',
+      overlays: { cursorHz: 14_200_000, tunedHz: 14_205_000, passbandHz: [14_203_600, 14_206_400] },
+    };
+    expect(msg.kind).toBe('overlays');
+    expect(msg.overlays.tunedHz).toBe(14_205_000);
+    expect(msg.overlays.passbandHz?.[0]).toBe(14_203_600);
+  });
+
+  it('the five message kinds cover the full protocol', () => {
+    const kinds: RenderWorkerMessage['kind'][] = ['init', 'fft', 'overlays', 'resize', 'dispose'];
+    expect(new Set(kinds).size).toBe(5);
   });
 });

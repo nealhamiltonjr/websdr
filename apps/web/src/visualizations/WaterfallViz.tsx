@@ -16,7 +16,9 @@ import { onCleanup, onMount, Show, createSignal } from 'solid-js';
 import { receiverRegistry } from '../sessions/ReceiverSession';
 import { userSettings } from '../lib/userSettingsStore';
 import { WaterfallRenderer } from '../lib/webgl2/WaterfallRenderer';
+import type { VizOverlays } from '../lib/webgl2/overlay';
 import { attachCrosshair } from './crosshair';
+import type { FreqAxis } from './freqAxis';
 import { registerViz, type VizProps } from './registry';
 
 export interface WaterfallConfig {
@@ -84,7 +86,11 @@ function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
       setUsingWorker(true);
       // Worker path: forward FFT frames as transferable Float32Arrays.
       const session = receiverRegistry.getOrCreate(props.receiverId);
+      // Latest axis for the crosshair lookup (mirrors what the worker-side
+      // WaterfallRenderer derives from the same frames).
+      let lastAxis: FreqAxis | null = null;
       const unsub = session.fftStream.subscribe((frame) => {
+        lastAxis = { centerHz: frame.centerFreq, sampleRateHz: frame.sampleRate };
         // Copy the bins into a transferable buffer — the source Float32Array
         // is owned by the session and may be reused after we return.
         const bins = frame.bins.slice(0);
@@ -104,16 +110,20 @@ function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
         worker?.terminate();
         worker = undefined;
       });
-      // Crosshair sync doesn't go through the worker (it's a tiny DOM
-      // overlay). Attach it on the canvas — the chip moves locally.
+      // Crosshair sync stays main-thread (mouse → Hz math + chip), but
+      // overlay drawing is forwarded into the worker. The stub must
+      // implement the full CrosshairRenderer surface: getAxis from the
+      // latest frame, setOverlays via postMessage (slice-98 — a bare
+      // {getAxis} stub crashed attachCrosshair at mount).
       const detachCrosshair = chipRef
         ? attachCrosshair({
             canvas: canvasRef,
             chip: chipRef,
-            // The renderer lives in the worker; pass a partial stub that
-            // satisfies the crosshair's `getAxis()` lookup pattern.
-            // Real axis lookup happens via the session's metadata stream.
-            renderer: { getAxis: () => null } as unknown as WaterfallRenderer,
+            renderer: {
+              getAxis: () => lastAxis,
+              setOverlays: (ov: VizOverlays) =>
+                worker?.postMessage({ kind: 'overlays', overlays: ov }),
+            } as unknown as WaterfallRenderer,
             session,
             vizId: `waterfall-${nextVizId++}`,
             showPassband: () => userSettings()?.display.show_passband_overlay ?? true,

@@ -402,6 +402,16 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Worker-waterfall crosshair crash fix 2026-12-25 (slice-98):
+  user-reported "n.setOverlays is not a function" on Quick-connect
+  spawn — WaterfallViz's worker-mode stub renderer lacked
+  setOverlays and attachCrosshair called it at mount. Fix: overlays
+  forwarded to the render worker (`overlays` message), main-thread
+  axis tracked from FFT frames (mouse/click restored in worker
+  mode), CrosshairRenderer.setOverlays made optional + guarded.
+  Regression tests (crosshair attach with stub renderer, worker
+  protocol). Verified live: exact user URL
+  (sdr.autreradioautreculture.com:8073) spawns 201 server-side.
 - [x] Handoff docs truth-up 2026-12-25 (slice-97): AI-HANDOFF +
   STATUS claims refreshed to current reality (DFN3 shipped opt-in
   slice-85, RNNoise WASM shipped slice-78, 18 decoders, 13 viz,

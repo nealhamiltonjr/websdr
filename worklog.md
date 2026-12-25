@@ -1848,6 +1848,20 @@ Stage Summary:
 - Docs-only slice; no code changes, gates unchanged (server 828, web 304).
 
 ---
+Task ID: 98
+Agent: Muse Spark (build mode)
+Task: Fix user-reported crash "n.setOverlays is not a function" on Quick-connect spawn.
+
+Work Log:
+- Root cause: WaterfallViz worker path passed attachCrosshair a stub renderer `{getAxis: () => null}` (cast to WaterfallRenderer, no setOverlays). attachCrosshair's initial apply() calls renderer.setOverlays unconditionally during onMount — every worker-mode waterfall (Chrome/OffscreenCanvas) threw at spawn; the modal surfaced the minified TypeError. Mouse/click also silently dead in worker mode (getAxis null).
+- Fix: render-worker gains {kind:'overlays'} -> RenderHost.setOverlays -> renderer.setOverlays; WaterfallViz worker stub now tracks lastAxis from FFT frames and forwards overlays via postMessage; CrosshairRenderer.setOverlays optional + guarded call (defense in depth).
+- Regression tests: crosshair.test.ts (attach with setOverlays-less stub does not throw, centre-hover publishes cursor; overlay forwarding when present), render-worker.test.ts overlays protocol case (5 kinds).
+- Live verification: redeployed; POST /api/receivers openwebrx_remote to the user's exact URL (sdr.autreradioautreculture.com:8073) -> 201, listed, deleted 204; E2E 17/17.
+
+Stage Summary:
+- Web: 307 passed (+3), tsc/eslint clean (Docker web-test). Server unchanged (828) — server-side spawn to the reported URL verified working; the bug was frontend-only.
+
+---
 Task ID: 95
 Agent: Muse Spark (build mode)
 Task: Docs truth-up — STATUS "What's left" refresh + SDR passthrough decision closure.

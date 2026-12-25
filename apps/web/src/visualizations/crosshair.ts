@@ -19,10 +19,13 @@ import { requestTune } from '../sessions/tuneBus';
 import type { VizOverlays } from '../lib/webgl2/overlay';
 import { freqAtFraction, passbandAround, type FreqAxis } from './freqAxis';
 
-/** Minimal renderer surface the crosshair needs. */
+/** Minimal renderer surface the crosshair needs. setOverlays is
+ *  optional: stub renderers (e.g. before the worker forwards overlays)
+ *  must never crash attach — a missing method degrades to no overlay
+ *  drawing instead of a mount-time TypeError (slice-98). */
 export interface CrosshairRenderer {
   getAxis(): FreqAxis | null;
-  setOverlays(ov: VizOverlays): void;
+  setOverlays?(ov: VizOverlays): void;
 }
 
 export interface CrosshairOptions {
@@ -62,7 +65,7 @@ export function attachCrosshair(opts: CrosshairOptions): () => void {
     const cursorHz = localHz ?? remoteCursorHz;
     const showPb =
       typeof opts.showPassband === 'function' ? opts.showPassband() : opts.showPassband !== false;
-    renderer.setOverlays({
+    renderer.setOverlays?.({
       cursorHz,
       tunedHz: meta ? meta.frequency : null,
       passbandHz: meta && showPb ? passbandAround(meta.mode, meta.frequency) : null,
