@@ -1543,6 +1543,20 @@ Stage Summary:
 - Live verification on 192.168.1.13:8073: FFT frames 2104 B (56+1024*2), audio seq gaps 0 over 4 s (126 frames), metadata-on-change intact.
 
 ---
+Task ID: 72
+Agent: Muse Spark (build mode)
+Task: Receiver CPU benchmark harness (Phase 0 leftover).
+
+Work Log:
+- scripts/benchmark_receivers.py: spawns N realtime-paced receivers in-process (file fixture default, simulated optional), measures process CPU (all threads) + peak RSS over the window; marginal cost per added receiver printed.
+- Methodology catches while fresh: unpaced sources saturate all cores with 1 receiver (throughput, not cost); simulated 2.4 MSPS is Python-generator-bound (~1.2 cores ceiling) — file-fixture realtime is the meaningful default.
+- Measured on this 4-core sandbox host (file, 250 kSPS, 5 s windows): 1 rx = 0.026 core, marginal ≈0.018 core/rx (4 rx total 0.08 core), RSS 76→122 MB for 1→4 (incl. default session).
+
+Stage Summary:
+- Benchmark committed with documented numbers + caveats (Pi/NUC hardware numbers still required before any core-rewrite decision).
+- Ruff clean on the script (in Docker). No app code changed this slice.
+
+---
 Task ID: 71
 Agent: Muse Spark (build mode)
 Task: Settings plumbing honesty — theme + spectrum averaging/peak-hold actually applied (Phase 2).

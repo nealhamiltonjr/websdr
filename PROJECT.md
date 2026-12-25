@@ -168,6 +168,15 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   carries the theme logic. Gates: web 285 passed + tsc + eslint (Docker).
   Still dead/unplumbed by design for later slices: freq_display_unit,
   show_passband_overlay, waterfall_colormap (per-viz config exists).
+- [x] Benchmark harness 2026-12-25 (slice-72): `scripts/benchmark_receivers.py`
+  (run inside Docker; realtime-paced sources). On this 4-core sandbox
+  host with the file fixture at 250 kSPS: ~0.02 core/receiver marginal
+  (~0.08 core total for 4), RSS 76→122 MB for 1→4 receivers (incl.
+  default session). Simulated 2.4 MSPS is generator-bound (~1.2 cores
+  ceiling, Python synth) — not a chain-cost measure. Unpaced replay
+  saturates all 4 cores with one receiver (throughput, not realtime
+  cost). Pi/NUC numbers still needed on real hardware — no core rewrite
+  decisions from sandbox numbers alone.
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)
