@@ -42,6 +42,25 @@ class DSPSettings(BaseModel):
     enable_demucs: bool = False  # offline only
 
 
+class AISettings(BaseModel):
+    """LLM-teacher settings (slice-90).
+
+    The teacher is an OpenAI-compatible chat endpoint (local
+    llama.cpp/Ollama or a cloud provider). The API key is never
+    stored in config: it is read at call time from the environment
+    variable named by ``teacher_api_key_env``.
+    """
+
+    teacher_enabled: bool = False
+    teacher_base_url: str = "http://localhost:11434/v1"
+    teacher_model: str = ""
+    teacher_api_key_env: str = "OPENWEBRX_TEACHER_API_KEY"
+    teacher_timeout_s: float = 30.0
+    # Empty -> <recordings_dir>/ai-teacher-dataset.jsonl (the local
+    # training-example corpus the teacher loop accumulates).
+    teacher_dataset: str = ""
+
+
 class FederationSettings(BaseModel):
     enabled: bool = False
     directory_url: str = "https://directory.openwebrx-plus.org/v1"
@@ -113,6 +132,7 @@ class Settings(BaseSettings):
 
     # Sub-tiers
     dsp: DSPSettings = Field(default_factory=DSPSettings)
+    ai: AISettings = Field(default_factory=AISettings)
     federation: FederationSettings = Field(default_factory=FederationSettings)
     listing: ListingSettings = Field(default_factory=ListingSettings)
 

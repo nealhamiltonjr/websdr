@@ -1752,6 +1752,22 @@ Stage Summary:
 - Live on 192.168.1.13:8073: /api/plugins lists audio_stages=[spectral-subtraction] + supervisor.audio_stages key; simulated-user E2E 14/14.
 
 ---
+Task ID: 90
+Agent: Muse Spark (build mode)
+Task: LLM teacher loop — provider client, labeled dataset, honest 503s, UI panel.
+
+Work Log:
+- config: AISettings sub-tier (teacher_enabled/base_url/model/api_key_env/timeout/dataset) + Settings.ai; env OPENWEBRX_AI__TEACHER_*; API key read from the env var named in settings, never persisted.
+- ai_teacher.AITeacherService: OpenAI-compatible /chat/completions via httpx (injectable transport), system+user messages carrying context/instruction/text JSON, 200-only acceptance with malformed-response detection, TeacherUnavailable on disabled/no-model/HTTP-error/network-error (all actionable). Successful exchanges append JSONL records (id/ts/context/instruction/text/teacher/model/latency) to recordings_dir/ai-teacher-dataset.jsonl (or configured path); append failure degrades recorded=false, never fails the answer.
+- api/ai_teacher.register_ai_routes: GET status (enabled/configured/base_url/model/key-configured/examples), POST analyze 201 (operator role via existing middleware default for mutations); wired in create_app after auth.
+- Frontend: Settings -> AI Teacher panel (status line with exact missing-setting hints, submit form with receiver/mode/freq context, result card with model/latency/example-id/recorded).
+- Tests use an httpx MockTransport fake speaking the real OpenAI wire shape (path/auth/model/messages asserted), plus 500/malformed honesty, dataset round-trip, REST 503s, and listener-403/operator-pass role checks.
+
+Stage Summary:
+- Server: 823 passed, 1 skipped (+6 teacher tests), ruff/mypy clean (105 files). Web: 301 passed + tsc/eslint clean (Docker).
+- Live on 192.168.1.13:8073: status reports disabled-by-default honestly; analyze returns 503 with the exact env var to set; panel present in bundle. No live LLM endpoint was configured during testing (wire behavior pinned by the fake-transport tests).
+
+---
 Task ID: 82
 Agent: Muse Spark (build mode)
 Task: HTTPS + WebAuthn passkeys (auth completion).

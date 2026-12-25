@@ -359,6 +359,18 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   selection; unknown names fall back logged. `GET /api/plugins`
   lists stages; PLUGIN_SDK documents the contract. Gates: server
   817 passed, ruff/mypy clean, E2E 14/14 live.
+- [x] LLM teacher loop (teacher half) 2026-12-25 (slice-90):
+  OpenAI-compatible teacher service (`ai_teacher.py`) + Settings →
+  AI Teacher panel. Operator submits text + context (receiver/mode/
+  freq/decoder); service calls the configured chat endpoint
+  (llama.cpp/Ollama/cloud; key read from env var named in settings,
+  never stored) and appends the exchange to a local JSONL labeled
+  dataset — the corpus for a future local student model. Honest
+  503s when disabled/unconfigured/down (fake-provider wire tests pin
+  the contract; listener tokens get 403 on analyze via existing
+  role middleware). Gates: server 823 passed, web 301 passed,
+  ruff/mypy/eslint/tsc clean (Docker). Still ahead: student-model
+  training on the accumulated dataset, hardware bring-up.
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)

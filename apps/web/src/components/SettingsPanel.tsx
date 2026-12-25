@@ -25,6 +25,7 @@ import {
   type JSX,
 } from 'solid-js';
 import { AccessPanel } from './AccessPanel';
+import { AiTeacherPanel } from './AiTeacherPanel';
 import { SatellitePanel } from './SatellitePanel';
 import { api, type UserSettings } from '../lib/api';
 import { applyThemeSetting } from '../lib/theme';
@@ -42,7 +43,8 @@ type Section =
   | 'decoders'
   | 'debug'
   | 'access'
-  | 'satellites';
+  | 'satellites'
+  | 'ai';
 
 const SECTION_LABELS: Record<Section, string> = {
   display: 'Display',
@@ -53,6 +55,7 @@ const SECTION_LABELS: Record<Section, string> = {
   debug: 'Debug',
   access: 'Access',
   satellites: 'Satellites',
+  ai: 'AI Teacher',
 };
 
 const THEMES: UserSettings['display']['theme'][] = ['dark', 'light', 'system'];
@@ -213,6 +216,9 @@ export function SettingsPanel(props: SettingsPanelProps): JSX.Element {
             </Show>
             <Show when={activeSection() === 'satellites'}>
               <SatellitePanel />
+            </Show>
+            <Show when={activeSection() === 'ai'}>
+              <AiTeacherPanel />
             </Show>
             <Show
               when={s()}

@@ -45,6 +45,7 @@ from ..sessions.registry import VfoValidationError
 from ..sources import SourceRegistry
 from ..sources.directory import DirectoryUnavailable, directory_service
 from ..sources.wideband import get_hub
+from .ai_teacher import register_ai_routes
 from .auth import AuthMiddleware, register_auth_routes
 from .settings_debug import register_settings_and_debug_routes
 
@@ -226,6 +227,9 @@ def create_app(settings: Settings) -> FastAPI:
     # once a token exists (bootstrap-open on a trusted LAN until then).
     register_auth_routes(app)
     app.add_middleware(AuthMiddleware)
+
+    # AI teacher (slice-90): LLM review loop + labeled-example dataset.
+    register_ai_routes(app, settings)
 
     @app.on_event("startup")
     async def _startup() -> None:
