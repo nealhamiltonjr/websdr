@@ -135,6 +135,15 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   capture (known limitation, not hidden). Directories: rx.kiwisdr.com
   is unreachable from this sandbox's egress; receiverbook's API was
   removed upstream (our endpoint returns an honest 404 detail).
+- [x] Decoder registration + runtime fixture 2026-12-25 (slice-69):
+  all 12 previously-unwired decoders now register (live `/api/decoders`
+  lists 18; registry-completeness test pins the set), and the runtime
+  image bakes the default HF fixture (stock boot = real file-source
+  receiver at 250 kSPS, no simulated fallback). Simulated-user E2E
+  against the live stack: spawn 8 kSPS receiver → attach SSTV + RTTY
+  (201s, status sane) → detach/delete clean. Gates: server 770 passed
+  / 5 skipped, ruff/mypy clean (Docker). Boomerthedog fork investigation
+  parked per user direction (kiwi vanilla fix from slice-68 kept).
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)

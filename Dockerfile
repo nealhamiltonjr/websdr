@@ -90,6 +90,11 @@ RUN /opt/venv/bin/pip install --no-deps -e . && \
       "structlog>=24.4.0" \
       "prometheus-client>=0.21.1"
 
+# Bake the default HF fixture so the stock image boots to a real
+# file-source receiver instead of the simulated fallback (~16 MB).
+COPY scripts/generate_iq_fixtures.py /tmp/generate_iq_fixtures.py
+RUN python3 /tmp/generate_iq_fixtures.py --out /app/server/fixtures/iq --which hf_20m
+
 # Copy the Rust cdylib if built (optional: builder currently does not build it).
 RUN --mount=type=bind,from=builder,target=/mnt/builder,readonly \
     sh -c 'src=/mnt/builder/build/packages/ai-rust/target/release/libowrx_ai.so; if [ -f "$src" ]; then mkdir -p /app/packages/ai-rust/target/release/ && cp "$src" /app/packages/ai-rust/target/release/; fi; true'

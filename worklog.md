@@ -1511,3 +1511,18 @@ Stage Summary:
 - Server tests: 768 passed, 5 skipped (incl. 3 new beacon tests; 4 pre-existing Docker-environment failures fixed via TIER=dev + /scripts staging).
 - Web tests: 275 + 3 debugBeacon tests = 278 passed.
 - Stack rebuilt, recreated, and left running at http://192.168.1.13:8073 (health 200, debug capture > 0). No remote configured for this repo yet — commit is local.
+
+---
+Task ID: 68-69
+Agent: Muse Spark (build mode)
+Task: Kiwi client rewrite to the real protocol (68, incl. live boomerthedog bring-up), then decoder registration + runtime fixture bake (69). Boomerthedog fork negotiation parked per user direction.
+
+Work Log:
+- Slice 68: kiwi.py rewritten from guessed literals to the verified Kiwi flow (GET /VER stamp -> /kiwi/<ts>/SND -> SET auth t=kiwi p=# -> wait MSG badp=0 -> SET mod=IQ -> SET AR OK on MSG audio_rate -> 4 s keepalives; MSG-binary text handling; runtime gain = SET agc/manGain). Fake server updated to codify the real flow. Live vs boomerthedog (ZynqSDR/Web-888 fork, not vanilla OpenWebRX): auth now passes (badp=0 on SND+W/F) but the fork closes SND at audio_init — documented known limitation pending a browser-session capture. Receiverbook API removed upstream (honest 404 preserved); rx.kiwisdr.com unreachable from sandbox egress.
+- Slice 69: plugins/__init__.py now imports all 12 previously-unwired decoders (acars/atc/ax25/dab/fax/jt65/jt9/olivia/psk31/rtty/sstv/wspr) — /api/decoders lists 18 at runtime (was 6). New test_decoder_registry.py pins the exact set + instantiation. Runtime Dockerfile bakes the hf_20m fixture (--which hf_20m, ~16 MB) so stock boot is a real file-source receiver, not the simulated fallback.
+- Simulated-user E2E on the live stack: spawn simulated 8 kSPS CW receiver -> attach sstv+rtty (201) -> status sane -> detach/delete 204s. Default session logs "uses IQ fixture" (250 kSPS file source).
+
+Stage Summary:
+- Server tests: 768 + 2 registry tests = 770 passed, 5 skipped (Docker). Ruff/mypy clean. Web unchanged (278).
+- Kiwi tests: 10/10 against the corrected fake.
+- Stack rebuilt/recreated and left running at http://192.168.1.13:8073.
