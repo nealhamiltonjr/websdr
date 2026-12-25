@@ -1617,6 +1617,20 @@ Stage Summary:
 - Live on 192.168.1.13:8073: stack boots with auth disabled (no tokens in volume yet), /api/auth/status={enabled:false}, /api/me returns local-admin. To enable: create a token via the API (UI token-admin deferred).
 
 ---
+Task ID: 79
+Agent: Muse Spark (build mode)
+Task: Satellite pass prediction service + API (satellite slice, computation core).
+
+Work Log:
+- satellites.py: SGP4 (sgp4 dep added to pyproject + Docker runtime list) ECI->ENU elevation/azimuth/range, 30 s scan pass detection, Doppler from range-rate. TLE validation (length/prefix) so garbage yields 422, not an empty 200.
+- POST /api/satellites/passes {tle1,tle2,lat,lon,alt_m,hours,min_elevation_deg,downlink_hz,name,start_utc} -> passes with AOS/LOS/TCA + azimuths + Doppler. Module-level request model (nested class broke FastAPI annotation resolution — caught by test).
+- Tests: ISS example TLE passes/Doppler signs, no-downlink nulls, endpoint round-trip + garbage-TLE 422.
+
+Stage Summary:
+- Server: 795 passed, 5 skipped. Ruff/mypy clean (102 files, Docker). Web unchanged (288).
+- Live on 192.168.1.13:8073: ISS example over London -> 53.9 deg max-elevation pass, Doppler +3090 Hz at AOS / -3056 Hz at LOS (137.62 MHz) — physically sane.
+
+---
 Task ID: 73
 Agent: Muse Spark (build mode)
 Task: FFT configurability + calibration profiles (Phase 2 precision core).

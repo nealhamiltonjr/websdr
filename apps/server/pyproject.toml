@@ -27,6 +27,7 @@ dependencies = [
     # Observability
     "structlog>=24.4.0",
     "prometheus-client>=0.21.1",
+    "sgp4>=2.0",
     # Primary DSP library — pycsdr (Python bindings for libcsdr, the same
     # library that powers upstream OpenWebRX). NOT on PyPI; installed as a
     # PEP 508 direct reference to the upstream git repo (develop branch is

@@ -90,7 +90,8 @@ RUN /opt/venv/bin/pip install --no-deps -e . && \
       "tomli_w>=1.0.0" \
       "numpy>=2.1.3" \
       "structlog>=24.4.0" \
-      "prometheus-client>=0.21.1"
+      "prometheus-client>=0.21.1" \
+      "sgp4>=2.0"
 
 # Bake the default HF fixture so the stock image boots to a real
 # file-source receiver instead of the simulated fallback (~16 MB).

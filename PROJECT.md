@@ -241,6 +241,13 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   below) — honest labels kept; real DeepFilterNet remains future work
   and must beat this baseline + RNNoise on the same corpus. Gates: web
   288 passed + tsc/eslint, build smoke ok, live pkg 200 (4.8 MB).
+- [x] Satellite pass prediction 2026-12-25 (slice-79): SGP4 service +
+  `POST /api/satellites/passes` (TLE + observer → AOS/LOS/TCA, azimuths,
+  max elevation, Doppler at a downlink frequency; optional start_utc).
+  Live-verified against the classic ISS example TLE (53.9° max pass,
+  ±3.1 kHz Doppler at 137.62 MHz — physically sane). Gates: server 795
+  passed, ruff/mypy clean (Docker). Still ahead: satellite UI/scheduled
+  recording/Doppler tuning, Rust-core spike, appliance packaging.
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)

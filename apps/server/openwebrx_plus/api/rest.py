@@ -155,6 +155,22 @@ class AttachDecoderRequest(BaseModel):
     name: str
 
 
+class SatellitePassRequest(BaseModel):
+    """Body for POST /api/satellites/passes (slice-79). Module-level so
+    FastAPI annotation resolution works with future-annotations."""
+
+    tle1: str
+    tle2: str
+    lat: float = Field(ge=-90.0, le=90.0)
+    lon: float = Field(ge=-180.0, le=180.0)
+    alt_m: float = 0.0
+    hours: float = Field(default=24.0, gt=0.0, le=168.0)
+    min_elevation_deg: float = Field(default=10.0, ge=0.0, le=90.0)
+    downlink_hz: float | None = None
+    name: str = ""
+    start_utc: str | None = None  # ISO-8601; default: now
+
+
 def _source_manifest_dict(m: Any) -> dict[str, Any]:
     """Serialize a SourceManifest for /api/sources and /api/plugins."""
     return {
@@ -622,6 +638,45 @@ def create_app(settings: Settings) -> FastAPI:
         result = data.to_dict()
         result["band_conditions"] = data.band_conditions
         return result
+
+    # --- Satellite pass prediction (slice-79) ---
+
+    @app.post("/api/satellites/passes")
+    async def satellite_passes(req: SatellitePassRequest) -> dict[str, Any]:
+        from datetime import datetime as _dt
+
+        from ..satellites import predict_passes
+
+        start = None
+        if req.start_utc:
+            try:
+                start = _dt.fromisoformat(req.start_utc.replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=f"bad start_utc: {exc}") from exc
+            if start.tzinfo is None:
+                from datetime import UTC as _UTC
+
+                start = start.replace(tzinfo=_UTC)
+        try:
+            passes = predict_passes(
+                req.tle1,
+                req.tle2,
+                req.lat,
+                req.lon,
+                alt_m=req.alt_m,
+                hours=req.hours,
+                min_elevation_deg=req.min_elevation_deg,
+                downlink_hz=req.downlink_hz,
+                start=start,
+                satellite_name=req.name,
+            )
+        except Exception as exc:  # noqa: BLE001 — bad TLE is a client error
+            raise HTTPException(status_code=422, detail=f"invalid TLE: {exc}") from exc
+        return {
+            "satellite_name": passes[0].satellite_name if passes else "unknown",
+            "observer": {"lat": req.lat, "lon": req.lon, "alt_m": req.alt_m},
+            "passes": [p.to_dict() for p in passes],
+        }
 
     # Wire up WebSocket endpoints (see ws.py)
     from .ws import register_websocket_routes
