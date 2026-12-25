@@ -119,6 +119,21 @@ audio and is counted in `GET /api/plugins` → `supervisor.audio_stages`
 (never a dead stream). The built-in `spectral-subtraction` stage
 wraps the numpy Stage-2a denoiser.
 
+## Visualization plugins (frontend, slice-93)
+
+Third plugin kind, browser-side: SolidJS panel components registered
+with `registerViz()` from `src/visualizations/registry.ts` (a pure
+leaf store). A viz is a component `({receiverId, config, linkedVizIds})`
+plus a manifest (type, displayName, icon, default sizes, live flag).
+Registration happens at module scope; built-ins are pulled in by
+`src/visualizations/builtins.ts` side-effect imports — the same
+"unimported = dead" rule as server plugins, pinned by
+`visualizations/registry.test.ts`. External viz packages register
+from their own module once imported by the app/workbench bundle;
+`listVizMetadata()` exposes the serializable catalog (no components)
+for tooling. `unregisterViz()` exists for tests/hot-reload parity
+with the server registries.
+
 ## Testing your plugin
 
 House rule (AGENTS.md): fakes, not mocks. Stand up a fake peer that

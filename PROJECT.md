@@ -386,6 +386,15 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   HTTPS, plain HTTP on the TLS port is refused. The remaining
   passkey gap is only the authenticator ceremony itself (needs a
   platform/security-key device against a trusted cert + DNS name).
+- [x] Visualization plugin kind hardened 2026-12-25 (slice-93):
+  frontend viz registry gains `unregisterViz` + serializable
+  `listVizMetadata()` (catalog without components), exported via
+  builtins; `visualizations/registry.test.ts` pins the 13 builtin
+  modules/types at source level (components are browser-bound and
+  cannot execute in the node test env) and exercises register/
+  unregister/metadata live. PLUGIN_SDK documents the frontend viz
+  plugin contract (`registerViz`, unimported = dead). Gates: web
+  304 passed + tsc/eslint clean, vite build clean, E2E 17/17 live.
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)

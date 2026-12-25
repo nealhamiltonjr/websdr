@@ -58,3 +58,29 @@ export function getViz(type: string): VizManifest | undefined {
 export function listViz(): VizManifest[] {
   return Array.from(registry.values());
 }
+
+/** Remove a registration (tests / hot-reload parity with server registries). */
+export function unregisterViz(type: string): boolean {
+  return registry.delete(type);
+}
+
+/** Serializable manifest metadata (no component) — for catalogs/tooling. */
+export interface VizMetadata {
+  type: string;
+  displayName: string;
+  icon: string | null;
+  defaultWidth: number;
+  defaultHeight: number;
+  live: boolean;
+}
+
+export function listVizMetadata(): VizMetadata[] {
+  return listViz().map((m) => ({
+    type: m.type,
+    displayName: m.displayName,
+    icon: m.icon,
+    defaultWidth: m.defaultWidth,
+    defaultHeight: m.defaultHeight,
+    live: m.live,
+  }));
+}

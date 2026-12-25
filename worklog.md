@@ -1794,6 +1794,19 @@ Stage Summary:
 - Docs-only slice. Remaining passkey gap: the authenticator ceremony needs a real device + trusted cert/DNS name; transport and endpoint logic are verified (fake tests slice-82 + live TLS slice-92).
 
 ---
+Task ID: 93
+Agent: Muse Spark (build mode)
+Task: Visualization plugin kind — registry metadata/unregister API + builtin pin + SDK docs.
+
+Work Log:
+- registry.ts: unregisterViz(type) + VizMetadata/listVizMetadata() (serializable catalog entries without components); re-exported from builtins.ts. No behavior change for existing consumers (listViz/getViz untouched).
+- registry.test.ts: source-level builtin pin (builtins.ts imports exactly the 13 expected modules; each registers exactly its expected viz type) — direct builtins import was tried first and fails in the node test env (browser-bound component imports), hence the source pin; registry mechanics exercised live with a fake component (register -> metadata -> unregister round-trip).
+- PLUGIN_SDK: frontend visualization plugin section (registerViz contract, unimported = dead rule, metadata catalog).
+
+Stage Summary:
+- Web: 304 passed (+3), tsc + eslint clean, vite build clean (Docker). Server unchanged (823). Live: redeployed, app 200, E2E 17/17.
+
+---
 Task ID: 82
 Agent: Muse Spark (build mode)
 Task: HTTPS + WebAuthn passkeys (auth completion).

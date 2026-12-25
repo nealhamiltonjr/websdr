@@ -30,4 +30,4 @@ import './ImageViz';
 import './PacketListViz';
 import './DabServiceListViz';
 
-export { getViz, listViz } from './registry';
+export { getViz, listViz, listVizMetadata, unregisterViz } from './registry';
