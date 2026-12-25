@@ -323,6 +323,16 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   (cdylib now in test image), Rust 17/17 in builder, ruff/mypy clean,
   E2E 14/14 live. Still ahead: satellite UI, Rust-core spike,
   appliance packaging, DFN input conditioning (AGC/dither research).
+- [x] Satellite UI 2026-12-25 (slice-86): Settings → Satellites section
+  — observer fix (localStorage-persisted), TLE paste (name-line tolerant,
+  mirroring server ≥69-char validation), 24 h pass prediction table
+  (AOS/LOS/max-elevation/azimuths/Doppler@TCA), and scheduled-recording
+  job management (receiver select, pre/post-roll, job list with next
+  pass + state, delete) over the slice-79/83 APIs. Pure model layer
+  (`lib/satelliteModel.ts`) + 10 unit tests. Gates: web 301 passed +
+  tsc + eslint + vite build clean (Docker); live bundle carries the
+  panel, passes/jobs APIs verified. Still ahead: Rust-core spike
+  decision, appliance packaging, hardware bring-up.
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)

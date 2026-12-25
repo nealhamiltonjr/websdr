@@ -25,6 +25,7 @@ import {
   type JSX,
 } from 'solid-js';
 import { AccessPanel } from './AccessPanel';
+import { SatellitePanel } from './SatellitePanel';
 import { api, type UserSettings } from '../lib/api';
 import { applyThemeSetting } from '../lib/theme';
 import { publishUserSettings } from '../lib/userSettingsStore';
@@ -33,7 +34,15 @@ export interface SettingsPanelProps {
   onClose: () => void;
 }
 
-type Section = 'display' | 'audio' | 'dsp' | 'sources' | 'decoders' | 'debug' | 'access';
+type Section =
+  | 'display'
+  | 'audio'
+  | 'dsp'
+  | 'sources'
+  | 'decoders'
+  | 'debug'
+  | 'access'
+  | 'satellites';
 
 const SECTION_LABELS: Record<Section, string> = {
   display: 'Display',
@@ -43,6 +52,7 @@ const SECTION_LABELS: Record<Section, string> = {
   decoders: 'Decoders',
   debug: 'Debug',
   access: 'Access',
+  satellites: 'Satellites',
 };
 
 const THEMES: UserSettings['display']['theme'][] = ['dark', 'light', 'system'];
@@ -200,6 +210,9 @@ export function SettingsPanel(props: SettingsPanelProps): JSX.Element {
           <div class="flex-1 overflow-y-auto px-6 py-4">
             <Show when={activeSection() === 'access'}>
               <AccessPanel />
+            </Show>
+            <Show when={activeSection() === 'satellites'}>
+              <SatellitePanel />
             </Show>
             <Show
               when={s()}

@@ -1694,6 +1694,21 @@ Stage Summary:
 - Open follow-ups: DFN input conditioning research (slow AGC to target RMS measured mixed: harmonics +5dB, voice -2dB — needs smarter design), satellite UI, Rust-core spike decision, appliance packaging.
 
 ---
+Task ID: 86
+Agent: Muse Spark (build mode)
+Task: Satellite UI — Settings → Satellites (predictor + scheduled-recording jobs).
+
+Work Log:
+- lib/satelliteModel.ts: PassPrediction/SatelliteJob types mirroring server to_dict shapes; parseTleText (name-line tolerant, CRLF, >=69-char validation mirroring server); validateObserver; load/saveObserver (localStorage, corrupt/out-of-range JSON falls back to Greenwich default); mhzToHz/buildPassesRequest/buildJobRequest (downlink omitted when unset, hours excluded from job body); formatPassTime/formatDoppler; fetch wrappers (predict/list/create/delete) with server detail surfacing.
+- SatellitePanel.tsx (Settings section, sibling of Access): observer inputs persisted on valid edit; TLE textarea + ISS demo loader (labelled stale-2008 demo); predict -> passes table (AOS/LOS/max el/azimuths/Doppler@TCA); schedule form (receiver select from api.listReceivers, pre/post-roll) -> jobs list with state + next pass + last_error, delete with confirm. Errors/notices inline like AccessPanel.
+- SettingsPanel: 'satellites' section added.
+- Catch while fresh: formatDoppler test expected 2.45->"2.4" but toFixed rounds to 2.5 — test fixed to -2400.
+
+Stage Summary:
+- Web: 301 passed (+10 satelliteModel), tsc + eslint + vite build clean (Docker). Server unchanged (810).
+- Live on 192.168.1.13:8073: new bundle contains panel strings; /api/satellites/passes + /jobs respond (empty horizon for the stale demo TLE in a 6 h window — UI notice covers it).
+
+---
 Task ID: 82
 Agent: Muse Spark (build mode)
 Task: HTTPS + WebAuthn passkeys (auth completion).
