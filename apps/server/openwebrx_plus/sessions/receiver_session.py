@@ -51,6 +51,7 @@ from ..plugins.base import (
 )
 from ..plugins.registry import decoder_registry
 from ..plugins.supervisor import get_supervisor
+from ..recording import peek_iq_recorder
 from ..sources.base import (
     RemoteAudioFrame,
     RemoteDecoderEvent,
@@ -509,6 +510,11 @@ class ReceiverSession:
                 # active. When the notch or NB IS active, it produces a
                 # new array — and we tobytes() that array for the chains.
                 iq_arr = np.ascontiguousarray(chunk, dtype=np.complex64)
+                # Slice-83: archive raw hub IQ when a recording is active
+                # for this receiver (pre-preprocessor, archival fidelity).
+                _recorder = peek_iq_recorder()
+                if _recorder is not None and _recorder.is_recording(self.receiver_id):
+                    _recorder.write(self.receiver_id, iq_arr)
                 pre = self._iq_preprocessor
                 if pre is not None and pre.active:
                     iq_arr = pre.process(iq_arr)

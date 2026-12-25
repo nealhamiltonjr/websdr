@@ -15,13 +15,25 @@ samples: shift = -(range_rate / c) * downlink_hz.
 
 from __future__ import annotations
 
+import asyncio
 import math
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 C_LIGHT = 299_792_458.0
 EARTH_RADIUS_KM = 6371.0
+
+
+def validate_tle_lines(tle_line1: str, tle_line2: str) -> None:
+    """Raise ValueError unless lines look like a TLE pair (len/prefix)."""
+    if (
+        len(tle_line1) < 69
+        or len(tle_line2) < 69
+        or not tle_line1.startswith("1")
+        or not tle_line2.startswith("2")
+    ):
+        raise ValueError("TLE lines must start with '1'/'2' and be at least 69 characters")
 
 
 @dataclass(frozen=True)
@@ -134,8 +146,7 @@ def predict_passes(
     """Predict passes over [start, start+hours] for one TLE satellite."""
     from sgp4.api import Satrec
 
-    if len(tle_line1) < 69 or len(tle_line2) < 69 or not tle_line1.startswith("1") or not tle_line2.startswith("2"):
-        raise ValueError("TLE lines must start with '1'/'2' and be at least 69 characters")
+    validate_tle_lines(tle_line1, tle_line2)
     sat = Satrec.twoline2rv(tle_line1, tle_line2)
     # TLE line 1 carries catalog/designator fields, not a display name;
     # callers usually supply one (CelesTrak 3LE / UI labels).
@@ -197,6 +208,29 @@ def predict_passes(
     return passes
 
 
+def doppler_shift_hz(
+    tle_line1: str,
+    tle_line2: str,
+    when: datetime,
+    lat_deg: float,
+    lon_deg: float,
+    alt_m: float,
+    downlink_hz: float,
+) -> float:
+    """Doppler shift (Hz) at `when` for a downlink frequency."""
+    from sgp4.api import Satrec
+
+    validate_tle_lines(tle_line1, tle_line2)
+    sat = Satrec.twoline2rv(tle_line1, tle_line2)
+
+    def sample(at: datetime) -> tuple[float, float, float]:
+        jd, fr = _jday(at)
+        _err, pos, _vel = sat.sgp4(jd, fr)
+        return _eci_to_enu((pos[0], pos[1], pos[2]), at, lat_deg, lon_deg, alt_m)
+
+    return _doppler(sample, when, downlink_hz)
+
+
 def _doppler(
     sample: Callable[[datetime], tuple[float, float, float]],
     when: datetime,
@@ -209,4 +243,150 @@ def _doppler(
     return float(-(range_rate_mps / C_LIGHT) * downlink_hz)
 
 
-__all__ = ["PassPrediction", "predict_passes"]
+# --- Scheduled pass recording (slice-83) ------------------------------------
+
+
+@dataclass
+class SatelliteJob:
+    """One scheduled satellite recording job (state machine per pass)."""
+
+    id: str
+    name: str
+    tle1: str
+    tle2: str
+    receiver_id: str
+    lat_deg: float
+    lon_deg: float
+    alt_m: float = 0.0
+    downlink_hz: float | None = None
+    min_elevation_deg: float = 10.0
+    pre_roll_s: float = 30.0
+    post_roll_s: float = 30.0
+    enabled: bool = True
+    state: str = "scheduled"  # scheduled | recording
+    next_pass: PassPrediction | None = None
+    last_error: str = ""
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "receiver_id": self.receiver_id,
+            "lat": self.lat_deg,
+            "lon": self.lon_deg,
+            "alt_m": self.alt_m,
+            "downlink_hz": self.downlink_hz,
+            "min_elevation_deg": self.min_elevation_deg,
+            "pre_roll_s": self.pre_roll_s,
+            "post_roll_s": self.post_roll_s,
+            "enabled": self.enabled,
+            "state": self.state,
+            "next_pass": self.next_pass.to_dict() if self.next_pass else None,
+            "last_error": self.last_error,
+        }
+
+
+class SatelliteScheduler:
+    """Drives recording jobs through their passes (async callbacks).
+
+    Callbacks (all optional, async): ``on_start(job)`` at AOS-pre_roll,
+    ``on_tune(job, freq_hz)`` every tick while recording when a
+    downlink is set (Doppler-corrected frequency), ``on_stop(job)`` at
+    LOS+post_roll. Tick logic is clock-injected for tests.
+    """
+
+    def __init__(
+        self,
+        on_start: Callable[[SatelliteJob], Awaitable[None]] | None = None,
+        on_stop: Callable[[SatelliteJob], Awaitable[None]] | None = None,
+        on_tune: Callable[[SatelliteJob, float], Awaitable[None]] | None = None,
+    ) -> None:
+        self._jobs: dict[str, SatelliteJob] = {}
+        self._on_start = on_start
+        self._on_stop = on_stop
+        self._on_tune = on_tune
+
+    def add_job(self, job: SatelliteJob) -> SatelliteJob:
+        validate_tle_lines(job.tle1, job.tle2)
+        self._jobs[job.id] = job
+        return job
+
+    def remove_job(self, job_id: str) -> SatelliteJob | None:
+        return self._jobs.pop(job_id, None)
+
+    def get_job(self, job_id: str) -> SatelliteJob | None:
+        return self._jobs.get(job_id)
+
+    def list_jobs(self) -> list[SatelliteJob]:
+        return list(self._jobs.values())
+
+    def refresh_next_pass(self, job: SatelliteJob, now: datetime) -> None:
+        """Recompute the next upcoming pass (first with LOS still ahead)."""
+        start = now - timedelta(minutes=2)
+        passes = predict_passes(
+            job.tle1,
+            job.tle2,
+            job.lat_deg,
+            job.lon_deg,
+            alt_m=job.alt_m,
+            hours=48.0,
+            min_elevation_deg=job.min_elevation_deg,
+            downlink_hz=job.downlink_hz,
+            start=start,
+            satellite_name=job.name,
+        )
+        job.next_pass = None
+        for p in passes:
+            if datetime.fromisoformat(p.los_utc) > now:
+                job.next_pass = p
+                break
+
+    async def tick(self, now: datetime) -> None:
+        for job in list(self._jobs.values()):
+            if not job.enabled:
+                continue
+            try:
+                await self._tick_job(job, now)
+            except Exception as exc:  # noqa: BLE001 — one bad job must not kill the loop
+                job.last_error = f"{type(exc).__name__}: {exc}"[:200]
+
+    async def _tick_job(self, job: SatelliteJob, now: datetime) -> None:
+        if job.next_pass is None:
+            self.refresh_next_pass(job, now)
+        nxt = job.next_pass
+        if nxt is None:
+            return
+        aos = datetime.fromisoformat(nxt.aos_utc)
+        los = datetime.fromisoformat(nxt.los_utc)
+        if job.state == "scheduled" and now >= aos - timedelta(seconds=job.pre_roll_s):
+            if self._on_start is not None:
+                await self._on_start(job)
+            job.state = "recording"
+        if job.state == "recording":
+            if now >= los + timedelta(seconds=job.post_roll_s):
+                if self._on_stop is not None:
+                    await self._on_stop(job)
+                job.state = "scheduled"
+                job.next_pass = None
+                return
+            if self._on_tune is not None and job.downlink_hz:
+                shift = doppler_shift_hz(
+                    job.tle1, job.tle2, now, job.lat_deg, job.lon_deg, job.alt_m, job.downlink_hz
+                )
+                await self._on_tune(job, job.downlink_hz + shift)
+
+    async def run(self, interval_s: float = 10.0) -> None:
+        """Background loop: tick every interval until cancelled."""
+        while True:
+            await self.tick(datetime.now(UTC))
+            await asyncio.sleep(interval_s)
+
+
+__all__ = [
+    "PassPrediction",
+    "SatelliteJob",
+    "SatelliteScheduler",
+    "doppler_shift_hz",
+    "predict_passes",
+    "validate_tle_lines",
+]

@@ -1646,6 +1646,21 @@ Stage Summary:
 - E2E: 14/14 steps pass, twice consecutively on the redeployed final image; flight recorder clean (0 errors in final run). No further errors found in the audit loop.
 
 ---
+Task ID: 83
+Agent: Muse Spark (build mode)
+Task: Satellite scheduled recording + Doppler tuning; recording-pipeline audit fix.
+
+Work Log:
+- Audit catch first: IqRecorder.write() had zero call sites — REST recordings were empty files. Added process recorder singleton (init/peek/reset in recording.py), REST now uses init_iq_recorder(settings dir), ReceiverSession._run writes raw hub IQ (pre-preprocessor) when recording; regression test streams a live session and asserts bytes on disk.
+- satellites.py: SatelliteJob + SatelliteScheduler (clock-injected tick: refresh next pass, start at AOS-pre_roll, Doppler-tune via public doppler_shift_hz, stop at LOS+post_roll; per-job error isolation), validate_tle_lines shared by predict_passes.
+- REST: POST/GET/DELETE /api/satellites/jobs (404 unknown receiver, 422 bad TLE); scheduler wired in create_app with recorder/session/tune callbacks + startup background loop (app.state.satellite_task).
+- Catches while fresh: test insertion split a previous test's tail assertion (moved back); mypy callback annotations; import-order ruff fix.
+
+Stage Summary:
+- Server: 803 passed, 5 skipped (+6: recording-live, scheduler lifecycle, jobs CRUD, TLE validation path). Ruff/mypy clean (102 files, Docker). Web unchanged (291).
+- Live on 192.168.1.13:8073: job create 201 -> list shows computed next pass (ISS example) -> delete 204; health ok.
+
+---
 Task ID: 82
 Agent: Muse Spark (build mode)
 Task: HTTPS + WebAuthn passkeys (auth completion).

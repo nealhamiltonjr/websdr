@@ -285,6 +285,15 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   Real authenticator E2E still needs HTTPS + a device — library-seam
   fake tests pin our endpoint logic/storage/cookie flow. Gates:
   server 800 passed, web 291 passed, ruff/mypy clean (Docker).
+- [x] Satellite scheduled recording 2026-12-25 (slice-83): scheduler
+  service + `/api/satellites/jobs` CRUD — at AOS−pre-roll it starts IQ
+  recording on the job's receiver, Doppler-tunes it through the pass,
+  stops at LOS+post-roll (background loop from app startup). Audit
+  catch fixed first: `IqRecorder.write()` had no call sites (recordings
+  were empty files) — sessions now write raw hub IQ via a process
+  recorder singleton, regression-tested live. Gates: server 803
+  passed, ruff/mypy clean (Docker). Still ahead: satellite UI,
+  DeepFilterNet shipping, Rust spike, appliance packaging.
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)

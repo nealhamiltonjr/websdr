@@ -156,6 +156,22 @@ class AttachDecoderRequest(BaseModel):
     name: str
 
 
+class SatelliteJobRequest(BaseModel):
+    """Body for POST /api/satellites/jobs (slice-83)."""
+
+    tle1: str
+    tle2: str
+    receiver_id: str
+    lat: float = Field(ge=-90.0, le=90.0)
+    lon: float = Field(ge=-180.0, le=180.0)
+    alt_m: float = 0.0
+    downlink_hz: float | None = None
+    min_elevation_deg: float = Field(default=10.0, ge=0.0, le=90.0)
+    pre_roll_s: float = Field(default=30.0, ge=0.0, le=3600.0)
+    post_roll_s: float = Field(default=30.0, ge=0.0, le=3600.0)
+    name: str = ""
+
+
 class SatellitePassRequest(BaseModel):
     """Body for POST /api/satellites/passes (slice-79). Module-level so
     FastAPI annotation resolution works with future-annotations."""
@@ -238,6 +254,9 @@ def create_app(settings: Settings) -> FastAPI:
             loop.set_exception_handler(capture_async_exception)
         if debug_settings.capture_unhandled_exceptions:
             _sys.excepthook = capture_unhandled_exception
+        # Satellite scheduler background loop (slice-83; defined below in
+        # create_app — resolved by closure at startup time).
+        app.state.satellite_task = _asyncio.create_task(satellite_scheduler.run())
 
     # CORS — allow the Vite dev server (port 5173) to call us.
     if settings.tier == "dev":
@@ -615,9 +634,9 @@ def create_app(settings: Settings) -> FastAPI:
             raise HTTPException(status_code=404, detail=f"QSO not found: {qso_id}")
 
     # --- IQ recording endpoints (slice-61) ---
-    from ..recording import IqRecorder
+    from ..recording import init_iq_recorder
 
-    iq_recorder = IqRecorder(settings.recordings_dir)
+    iq_recorder = init_iq_recorder(settings.recordings_dir)
 
     @app.get("/api/recordings")
     async def list_recordings() -> dict[str, Any]:
@@ -696,6 +715,78 @@ def create_app(settings: Settings) -> FastAPI:
             "observer": {"lat": req.lat, "lon": req.lon, "alt_m": req.alt_m},
             "passes": [p.to_dict() for p in passes],
         }
+
+    # --- Satellite scheduled recording (slice-83) ---
+
+    from ..satellites import SatelliteJob, SatelliteScheduler
+
+    async def _sat_on_start(job: SatelliteJob) -> None:
+        sess = get_session(job.receiver_id)
+        if sess is not None and not iq_recorder.is_recording(job.receiver_id):
+            iq_recorder.start(job.receiver_id, sess.center_freq, sess.sample_rate)
+
+    async def _sat_on_stop(job: SatelliteJob) -> None:
+        iq_recorder.stop(job.receiver_id)
+
+    async def _sat_on_tune(job: SatelliteJob, freq_hz: float) -> None:
+        sess = get_session(job.receiver_id)
+        if sess is not None:
+            await sess.set_frequency(int(round(freq_hz)))
+
+    satellite_scheduler = SatelliteScheduler(
+        on_start=_sat_on_start, on_stop=_sat_on_stop, on_tune=_sat_on_tune
+    )
+    app.state.satellite_scheduler = satellite_scheduler
+
+    @app.post("/api/satellites/jobs", status_code=201)
+    async def create_satellite_job(req: SatelliteJobRequest) -> dict[str, Any]:
+        if get_session(req.receiver_id) is None:
+            raise HTTPException(
+                status_code=404, detail=f"receiver not found: {req.receiver_id}"
+            )
+        import uuid as _uuid
+
+        job = SatelliteJob(
+            id=_uuid.uuid4().hex[:16],
+            name=req.name,
+            tle1=req.tle1,
+            tle2=req.tle2,
+            receiver_id=req.receiver_id,
+            lat_deg=req.lat,
+            lon_deg=req.lon,
+            alt_m=req.alt_m,
+            downlink_hz=req.downlink_hz,
+            min_elevation_deg=req.min_elevation_deg,
+            pre_roll_s=req.pre_roll_s,
+            post_roll_s=req.post_roll_s,
+        )
+        try:
+            satellite_scheduler.add_job(job)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return job.to_dict()
+
+    @app.get("/api/satellites/jobs")
+    async def list_satellite_jobs() -> dict[str, Any]:
+        from datetime import UTC, datetime
+
+        now = datetime.now(UTC)
+        jobs = satellite_scheduler.list_jobs()
+        for job in jobs:
+            if job.next_pass is None:
+                try:
+                    satellite_scheduler.refresh_next_pass(job, now)
+                except Exception:  # noqa: BLE001 — listing must not fail on one bad job
+                    job.last_error = "pass prediction failed (see server logs)"
+        return {"jobs": [j.to_dict() for j in jobs]}
+
+    @app.delete("/api/satellites/jobs/{job_id}", status_code=204)
+    async def delete_satellite_job(job_id: str) -> None:
+        job = satellite_scheduler.remove_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail=f"unknown job: {job_id}")
+        if job.state == "recording":
+            iq_recorder.stop(job.receiver_id)
 
     # Wire up WebSocket endpoints (see ws.py)
     from .ws import register_websocket_routes

@@ -105,3 +105,29 @@ class IqRecorder:
             return False
         path.unlink()
         return True
+
+
+# --- Process-wide singleton (slice-83) -------------------------------------
+# Sessions write via peek_iq_recorder() per chunk; the REST layer owns
+# initialization with the configured recordings_dir. Before slice-83 the
+# recorder was only constructed inside create_app and sessions never
+# called write() — recordings were empty files.
+
+_recorder: IqRecorder | None = None
+
+
+def init_iq_recorder(recordings_dir: Path) -> IqRecorder:
+    global _recorder
+    if _recorder is None:
+        _recorder = IqRecorder(recordings_dir)
+    return _recorder
+
+
+def peek_iq_recorder() -> IqRecorder | None:
+    """Return the singleton if initialized, else None (never creates dirs)."""
+    return _recorder
+
+
+def reset_iq_recorder() -> None:
+    global _recorder
+    _recorder = None
