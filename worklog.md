@@ -1954,6 +1954,21 @@ Stage Summary:
 - Live two-container loopback: peer instance (link enabled, file capture) ↔ main spawn owrx_link → state=streaming (1281 FFT + 339 audio frames in 6 s), peer /api/connections shows exactly 1 streaming client, 0 drops. E2E 19/19. Sim containers (kiwi-sim/spy-sim/peer) left running for interactive testing; stop with docker compose -f docker-compose.yml -f docker-compose.sim.yml --profile spy --profile peer down.
 
 ---
+Task ID: 108
+Agent: Muse Spark (build mode)
+Task: M3 — multi-DDC slice subscriptions over one link connection (server + shared client).
+
+Work Log:
+- Server: per-client slice table (_SliceState: centre/rate/epoch/VfoChain/block state/per-slice pending_drop). Set subscribe=<id>:<centre>:<rate> (repeatable lines scanned raw) creates/replaces a slice (VfoChain validates span + integer decimation; failures → warning Notice, old slice kept); unsubscribe tears down its chain. Slice 0 whole-capture pre-exists for v1 back-compat. Pump feeds each slice chain per envelope and emits per-slice blocks with slice_id + per-slice sample indexes; queue evictions attribute drops to the evicted slice. Info.rates now advertises decimations (rate>>k). Floor control unchanged (first client controls capture; slices are read-only taps).
+- Client: _SharedLink manager — one TCP connection per (host,port,user,token), refcounted, reader dispatches Iq/State/Dropped/Notice by slice_id to per-slice queues; auto slice-id assignment (-1), ready-event single-flight dial (no module lock), fail-all on disconnect. OwrXLinkSource gains slice_id param; runtime frequency queues a resubscribe at the new center (returns True now — the slice actually retunes server-side).
+- Frontend: owrx_link catalog form (host/port/rate/slice/token) + source note.
+- Tests: shared-connection two-slice integration (one TCP, slices [0,1], both yield), plus existing link tests updated for the new flow (8 link tests pass).
+
+Stage Summary:
+- Server: 845 passed, 1 skipped (full suite), ruff/mypy clean. Web unchanged (312).
+- Live two-container: wide (250k) + narrow (125k @ offset) receivers both streaming off ONE peer connection (peer snapshot slices [0,1], 0 drops, 9.3 MB sent in 6 s). E2E unchanged 19/19 (run at slice-107 gate).
+
+---
 Task ID: 103
 Agent: Muse Spark (build mode)
 Task: Duplicate-endpoint guard in Quick-connect (one connection per server per IP).

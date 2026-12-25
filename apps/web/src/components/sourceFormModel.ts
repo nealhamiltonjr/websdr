@@ -45,6 +45,8 @@ export const SOURCE_NOTES: Record<string, string> = {
     'Any SpyServer receiver (Airspy HF+/Discovery/R2 or RTL-SDR server-side) — raw float32 IQ over TCP.',
   openwebrx_remote:
     'Any public OpenWebRX(+) receiver — remote waterfall + audio, tuning forwarded.',
+  owrx_link:
+    'Another OpenWebRX+ core running its link server (antenna Pi/NUC pattern) — IQ slices over one connection, local DSP applies.',
 };
 
 export const SOURCE_FORMS: Record<string, SourceFormSpec> = {
@@ -284,6 +286,37 @@ export const SOURCE_FORMS: Record<string, SourceFormSpec> = {
         kind: 'text',
         placeholder: 'http://boomerthedog.com:8073/#freq=3570000,mod=lsb,sql=-150',
         hint: 'Deep-link hash (#freq/mod/sql) is honored',
+      },
+    ],
+  },
+  owrx_link: {
+    fields: [
+      {
+        key: 'host',
+        label: 'Peer host',
+        kind: 'text',
+        placeholder: '192.168.1.50',
+      },
+      { key: 'port', label: 'Port', kind: 'number', default: 5556 },
+      {
+        key: 'sample_rate',
+        label: 'Slice rate',
+        kind: 'number',
+        default: 250000,
+        hint: 'Must divide the peer capture rate (250000 = full file capture)',
+      },
+      {
+        key: 'slice_id',
+        label: 'Slice ID',
+        kind: 'number',
+        default: -1,
+        hint: '-1 = auto-assign on the shared connection',
+      },
+      {
+        key: 'token',
+        label: 'Pairing token',
+        kind: 'text',
+        placeholder: 'optional',
       },
     ],
   },

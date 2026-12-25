@@ -133,6 +133,31 @@ async def test_link_rate_mismatch_is_actionable() -> None:
         await destroy_hub("rx-link-rate")
 
 
+async def test_shared_connection_two_slices_one_tcp() -> None:
+    """Slice-108 (M3): two receivers to one peer share ONE connection."""
+    hub, server, port = await _start_link_hub("rx-link-multi")
+    gens = []
+    try:
+        wide = OwrXLinkSource(host="127.0.0.1", port=port, sample_rate=240_000, chunk_size=4096)
+        narrow = OwrXLinkSource(host="127.0.0.1", port=port, sample_rate=120_000, chunk_size=4096)
+        g1 = wide.spawn(center_freq=7_100_000, sample_rate=240_000)
+        g2 = narrow.spawn(center_freq=7_050_000, sample_rate=120_000)
+        gens = [g1, g2]
+        c1 = await asyncio.wait_for(g1.__anext__(), timeout=10.0)
+        c2 = await asyncio.wait_for(g2.__anext__(), timeout=10.0)
+        assert c1.size == 4096 and c2.size == 4096
+        # The whole point: one TCP connection, two slices.
+        assert server.client_count == 1
+        snap = server.clients_snapshot()
+        assert snap[0]["slices"] == [0, 1]
+    finally:
+        for g in gens:
+            await g.aclose()
+        await server.stop()
+        await destroy_hub("rx-link-multi")
+    assert server.client_count == 0
+
+
 async def test_link_floor_control_first_client_wins() -> None:
     """Raw-protocol probe: first Hello gets control=1, second gets 0."""
     hub, server, port = await _start_link_hub("rx-link-floor")

@@ -1,10 +1,11 @@
-"""OWRX-Link capture server (slice-106, link v1).
+"""OWRX-Link capture server (slice-106 v1; multi-slice slice-108).
 
 Exposes one IqHub capture over TCP using the wire format in
-``link/protocol.py`` (docs/owrx-link-design.md). v1 scope: single
-slice (the whole capture at hub rate), raw-int16 codec, first client
-controls (nothing to retune in v1 — capture is fixed by the owning
-session), per-client bounded outbound queue with Dropped signaling.
+``link/protocol.py`` (docs/owrx-link-design.md). Slice subscriptions
+(``subscribe=<id>:<centre_hz>:<rate>``) get server-side DDC chains,
+so one connection multiplexes many slices; slice 0 defaults to the
+whole capture for back-compat. Raw-int16 codec, first client controls
+the capture, per-client bounded outbound queue with Dropped signaling.
 
 All lifecycle events are structlog lines, so they land in the debug
 flight recorder (connections are debuggable like everything else).
@@ -22,7 +23,7 @@ from typing import Any
 import numpy as np
 import structlog
 
-from ..sources.wideband import IqHub
+from ..sources.wideband import IqHub, VfoChain
 from . import protocol as P
 
 log = structlog.get_logger(__name__)
@@ -33,14 +34,33 @@ LINK_PROTO_MAX = 1
 
 
 @dataclass
+class _SliceState:
+    """One subscribed slice on a link client (slice-108, M3)."""
+
+    slice_id: int
+    centre_hz: int
+    rate: int
+    epoch: int = 0
+    chain: VfoChain | None = None  # None = whole-capture passthrough
+    block_samples: int = 8192
+    pending: list[np.ndarray] = field(default_factory=list)
+    pending_n: int = 0
+    block_index: int = 0  # passthrough: hub sample index of next block
+    block_time_ns: int = 0
+    emitted: int = 0  # chain slices: per-slice emitted sample counter
+    pending_drop: tuple[int, int] | None = None  # (first_index, count)
+
+
+@dataclass
 class _ClientState:
     writer: asyncio.StreamWriter
     name: str = "unknown"
     control: bool = False
     streaming: bool = False
-    queue: asyncio.Queue[tuple[bytes, int, int]] = field(
+    queue: asyncio.Queue[tuple[bytes, int, int, int]] = field(
         default_factory=lambda: asyncio.Queue(maxsize=64)
-    )  # (frame_bytes, first_index, n_samples)
+    )  # (frame_bytes, first_index, n_samples, slice_id)
+    slices: dict[int, _SliceState] = field(default_factory=dict)
     pump_task: asyncio.Task[None] | None = None
     sender_task: asyncio.Task[None] | None = None
     status_task: asyncio.Task[None] | None = None
@@ -114,6 +134,7 @@ class LinkServer:
                 "dropped_events": c.dropped_events,
                 "sent_bytes": c.sent_bytes,
                 "queued_frames": c.queue.qsize(),
+                "slices": sorted(c.slices),
             }
             for c in self._clients
         ]
@@ -170,6 +191,11 @@ class LinkServer:
             block_samples = self._block_samples(rate)
             max_queue = max(8, int(self._buffer_seconds * rate / block_samples))
             client.queue = asyncio.Queue(maxsize=max_queue)
+            achievable = []
+            r = rate
+            while r >= 8000:
+                achievable.append(str(r))
+                r >>= 1
             await self._send_frame(
                 client,
                 P.MSG_INFO,
@@ -179,14 +205,22 @@ class LinkServer:
                         "server": "OpenWebRX+ link/1",
                         "device": getattr(hub.source.info, "label", "capture"),
                         "kind": "owrx-link",
-                        "rates": rate,
+                        "rates": ",".join(achievable),
                         "min_hz": hub.center_freq - rate // 2,
                         "max_hz": hub.center_freq + rate // 2,
                         "buffer_seconds": self._buffer_seconds,
                     }
                 ),
             )
-            await self._send_state(client, hub, epoch=0, block_samples=block_samples)
+            # Default whole-capture slice 0 (v1 back-compat); additional
+            # slices arrive via Set subscribe=<id>:<centre>:<rate> (M3).
+            client.slices[0] = _SliceState(
+                slice_id=0,
+                centre_hz=int(hub.center_freq),
+                rate=rate,
+                block_samples=block_samples,
+            )
+            await self._send_state(client, hub, client.slices[0])
             client.sender_task = asyncio.create_task(self._sender_loop(client))
             client.status_task = asyncio.create_task(self._status_loop(client, hub))
             await self._reader_loop(client, reader, hub)
@@ -201,24 +235,80 @@ class LinkServer:
         return n
 
     async def _send_state(
-        self, client: _ClientState, hub: IqHub, epoch: int, block_samples: int
+        self, client: _ClientState, hub: IqHub, sl: _SliceState
     ) -> None:
         await self._send_frame(
             client,
             P.MSG_STATE,
             P.encode_text(
                 {
-                    "epoch": epoch,
-                    "slice": 0,
-                    "centre_hz": hub.center_freq,
-                    "rate": hub.sample_rate,
+                    "epoch": sl.epoch,
+                    "slice": sl.slice_id,
+                    "centre_hz": sl.centre_hz,
+                    "rate": sl.rate,
                     "control": 1 if client.control else 0,
                     "quality": "bits:16",
                     "coding": "raw",
-                    "block_samples": block_samples,
+                    "block_samples": sl.block_samples,
                 }
             ),
         )
+
+    async def _subscribe_slice(
+        self, client: _ClientState, hub: IqHub, slice_id: int, centre_hz: int, rate: int
+    ) -> None:
+        """Create/replace one slice subscription (M3)."""
+        old = client.slices.pop(slice_id, None)
+        epoch = (old.epoch + 1) if old is not None else 0
+        if old is not None and old.chain is not None:
+            old.chain.stop()
+        chain: VfoChain | None = None
+        if centre_hz != int(hub.center_freq) or rate != int(hub.sample_rate):
+            try:
+                chain = VfoChain(
+                    input_rate=int(hub.sample_rate),
+                    output_rate=rate,
+                    offset_hz=float(centre_hz - int(hub.center_freq)),
+                    frame_samples=self._block_samples(rate),
+                )
+            except ValueError as exc:
+                await self._send_frame(
+                    client,
+                    P.MSG_NOTICE,
+                    P.encode_text(
+                        {
+                            "level": "warning",
+                            "text": f"slice {slice_id} rejected: {exc}",
+                        }
+                    ),
+                )
+                if old is not None:
+                    client.slices[slice_id] = old
+                return
+        sl = _SliceState(
+            slice_id=slice_id,
+            centre_hz=centre_hz,
+            rate=rate,
+            epoch=epoch,
+            chain=chain,
+            block_samples=self._block_samples(rate),
+        )
+        client.slices[slice_id] = sl
+        log.info(
+            "owrx-link slice subscribed",
+            name=client.name,
+            slice=slice_id,
+            centre_hz=centre_hz,
+            rate=rate,
+            epoch=epoch,
+        )
+        await self._send_state(client, hub, sl)
+
+    def _unsubscribe_slice(self, client: _ClientState, slice_id: int) -> None:
+        sl = client.slices.pop(slice_id, None)
+        if sl is not None and sl.chain is not None:
+            sl.chain.stop()
+        log.info("owrx-link slice unsubscribed", name=client.name, slice=slice_id)
 
     async def _send_frame(
         self, client: _ClientState, msg_type: int, payload: bytes
@@ -241,8 +331,6 @@ class LinkServer:
         reader: asyncio.StreamReader,
         hub: IqHub,
     ) -> None:
-        rate = int(hub.sample_rate)
-        block_samples = self._block_samples(rate)
         while True:
             try:
                 msg_type, _flags, payload = await P.read_frame(reader)
@@ -254,6 +342,29 @@ class LinkServer:
                 sets = P.decode_text(payload)
                 if "name" in sets:
                     client.name = sets["name"][:64]
+                # Slice subscriptions (M3): subscribe=<id>:<centre_hz>:<rate>
+                # lines may repeat within one Set payload, so scan raw lines
+                # rather than the collapsed dict.
+                for line in payload.decode("utf-8", "replace").splitlines():
+                    if line.startswith("subscribe="):
+                        parts = line[len("subscribe=") :].split(":")
+                        try:
+                            sid_i, centre_i, rate_i = (int(p) for p in parts[:3])
+                        except ValueError:
+                            await self._send_frame(
+                                client,
+                                P.MSG_NOTICE,
+                                P.encode_text(
+                                    {"level": "warning", "text": f"bad subscribe spec: {line}"}
+                                ),
+                            )
+                            continue
+                        await self._subscribe_slice(client, hub, sid_i, centre_i, rate_i)
+                    elif line.startswith("unsubscribe="):
+                        try:
+                            self._unsubscribe_slice(client, int(line[len("unsubscribe=") :]))
+                        except ValueError:
+                            continue
                 ignored = [k for k in ("centre_hz", "rate", "quality", "coding") if k in sets]
                 if ignored:
                     await self._send_frame(
@@ -271,9 +382,7 @@ class LinkServer:
                     )
                 if sets.get("streaming") == "1" and not client.streaming:
                     client.streaming = True
-                    client.pump_task = asyncio.create_task(
-                        self._pump(client, hub, block_samples)
-                    )
+                    client.pump_task = asyncio.create_task(self._pump(client, hub))
                     log.info("owrx-link streaming started", name=client.name)
                 elif sets.get("streaming") == "0" and client.streaming:
                     client.streaming = False
@@ -282,85 +391,115 @@ class LinkServer:
                         client.pump_task = None
                     log.info("owrx-link streaming stopped", name=client.name)
 
-    async def _pump(self, client: _ClientState, hub: IqHub, block_samples: int) -> None:
-        pending: list[np.ndarray] = []
-        pending_n = 0
-        block_index = 0
-        block_time_ns = 0
-        block_epoch = 0
-        pending_drop: tuple[int, int] | None = None  # (first_index, count)
+    async def _pump(self, client: _ClientState, hub: IqHub) -> None:
+        """Fan hub envelopes out to the client's subscribed slices (M3).
 
-        def emit(block: np.ndarray, index: int, time_ns: int) -> None:
-            nonlocal pending_drop
+        Passthrough slices (chain=None) reblock whole-capture samples;
+        DDC slices feed their VfoChain per envelope and emit drained
+        frames. Drop accounting is per-slice (Dropped frames carry the
+        slice id); the outbound queue is shared per client.
+        """
+
+        def emit(sl: _SliceState, block: np.ndarray, index: int, time_ns: int) -> None:
             flags = 0
-            # Make room first; evictions accumulate into pending_drop and
-            # are reported (Dropped frame + gap flag) before this block.
+            # Make room first; evictions accumulate into the evicted
+            # slice's pending_drop and are reported before its next block.
             while client.queue.full():
-                _old, old_index, old_n = client.queue.get_nowait()
+                _old, old_index, old_n, old_slice = client.queue.get_nowait()
                 if old_n:
                     client.dropped_samples += old_n
                     client.dropped_events += 1
-                    if pending_drop is None:
-                        pending_drop = (old_index, old_n)
-                    elif pending_drop[0] + pending_drop[1] == old_index:
-                        pending_drop = (pending_drop[0], pending_drop[1] + old_n)
+                    victim = client.slices.get(old_slice)
+                    if victim is not None:
+                        if victim.pending_drop is None:
+                            victim.pending_drop = (old_index, old_n)
+                        elif victim.pending_drop[0] + victim.pending_drop[1] == old_index:
+                            victim.pending_drop = (
+                                victim.pending_drop[0],
+                                victim.pending_drop[1] + old_n,
+                            )
                     log.debug(
                         "owrx-link queue drop",
                         name=client.name,
+                        slice=old_slice,
                         dropped_samples=old_n,
                     )
-            if pending_drop is not None:
+            if sl.pending_drop is not None:
                 client.queue.put_nowait(
                     (
                         P.encode_dropped(
-                            first_index=pending_drop[0],
-                            count=pending_drop[1],
-                            epoch=block_epoch,
-                            slice_id=0,
+                            first_index=sl.pending_drop[0],
+                            count=sl.pending_drop[1],
+                            epoch=sl.epoch,
+                            slice_id=sl.slice_id,
                         ),
-                        pending_drop[0],
+                        sl.pending_drop[0],
                         0,
+                        sl.slice_id,
                     )
                 )
-                pending_drop = None
+                sl.pending_drop = None
                 flags |= P.FLAG_GAP_BEFORE
             frame = P.encode_iq_block(
                 index=index,
                 time_ns=time_ns,
-                epoch=block_epoch,
-                slice_id=0,
+                epoch=sl.epoch,
+                slice_id=sl.slice_id,
                 samples=block,
                 flags=flags,
             )
-            client.queue.put_nowait((frame, index, int(block.size)))
+            client.queue.put_nowait((frame, index, int(block.size), sl.slice_id))
 
         try:
             async for env in hub.stream():
-                if pending_n == 0:
-                    block_index = env.index
-                    block_time_ns = env.time_ns
-                pending.append(env.samples)
-                pending_n += int(env.samples.size)
-                while pending_n >= block_samples:
-                    joined = pending[0] if len(pending) == 1 else np.concatenate(pending)
-                    emit(joined[:block_samples], block_index, block_time_ns)
-                    rest = joined[block_samples:]
-                    pending = [rest] if rest.size else []
-                    pending_n = int(rest.size)
-                    block_index += block_samples
-                    if pending_n:
-                        # Next block starts mid-envelope: keep its origin.
-                        block_time_ns = env.time_ns
-                        block_index = env.index + (int(env.samples.size) - pending_n)
+                for sl in list(client.slices.values()):
+                    if sl.chain is None:
+                        if sl.pending_n == 0:
+                            sl.block_index = env.index
+                            sl.block_time_ns = env.time_ns
+                        sl.pending.append(env.samples)
+                        sl.pending_n += int(env.samples.size)
+                        while sl.pending_n >= sl.block_samples:
+                            joined = (
+                                sl.pending[0]
+                                if len(sl.pending) == 1
+                                else np.concatenate(sl.pending)
+                            )
+                            emit(
+                                sl,
+                                joined[: sl.block_samples],
+                                sl.block_index,
+                                sl.block_time_ns,
+                            )
+                            rest = joined[sl.block_samples :]
+                            sl.pending = [rest] if rest.size else []
+                            sl.pending_n = int(rest.size)
+                            sl.block_index += sl.block_samples
+                            if sl.pending_n:
+                                sl.block_time_ns = env.time_ns
+                                sl.block_index = env.index + (
+                                    int(env.samples.size) - sl.pending_n
+                                )
+                    else:
+                        sl.chain.feed(
+                            np.ascontiguousarray(env.samples, dtype=np.complex64).tobytes()
+                        )
+                        for frame in sl.chain.drain():
+                            emit(sl, frame, sl.emitted, env.time_ns)
+                            sl.emitted += int(frame.size)
         except asyncio.CancelledError:
             raise
         except Exception:
             log.exception("owrx-link pump error", name=client.name)
+        finally:
+            for sl in client.slices.values():
+                if sl.chain is not None:
+                    sl.chain.stop()
 
     async def _sender_loop(self, client: _ClientState) -> None:
         try:
             while True:
-                frame, _index, _n = await client.queue.get()
+                frame, _index, _n, _slice = await client.queue.get()
                 client.writer.write(frame)
                 await client.writer.drain()
                 client.sent_bytes += len(frame)
@@ -387,6 +526,7 @@ class LinkServer:
                             "bits_per_sample": 16,
                             "sent_bps": client.sent_bytes * 8,
                             "clock_synced": 1,
+                            "slices": len(client.slices),
                         }
                     ),
                 )
@@ -397,6 +537,9 @@ class LinkServer:
         for task in (client.pump_task, client.sender_task, client.status_task):
             if task is not None:
                 task.cancel()
+        for sl in client.slices.values():
+            if sl.chain is not None:
+                sl.chain.stop()
         if client in self._clients:
             self._clients.remove(client)
         log.info(

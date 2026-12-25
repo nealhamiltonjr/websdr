@@ -402,6 +402,15 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] OWRX-Link multi-DDC slices (M3) 2026-12-25 (slice-108): one
+  link connection multiplexes many slices — server subscribes each
+  slice to its own DDC chain (VfoChain) with per-slice State/epochs
+  and Dropped accounting; client shares a single TCP connection
+  across receivers to the same peer (refcounted manager, auto slice
+  ids, runtime retune = resubscribe). Verified live two-container:
+  wide 250k + narrow 125k receivers streaming simultaneously over
+  1 peer connection (slices [0,1], 0 drops). Frontend catalog form
+  for owrx_link added. Next: M4 quality/Rice codec.
 - [x] OWRX-Link v1 + connections observability 2026-12-25
   (slice-106/107): our own server-to-server link protocol
   implemented — binary framing (Hello/Info/State/Set/Iq/Dropped/
