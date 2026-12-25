@@ -73,7 +73,7 @@ class WsprReceiver:
     # Internal state.
     _tone_freqs: list[float] = field(default_factory=list)
     _sps: int = 0  # samples per symbol
-    _goertzel_coeffs: list[tuple[float, float, float]] = field(default_factory=list)
+    _goertzel_coeffs: list[float] = field(default_factory=list)
     _symbols: list[int] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -115,7 +115,7 @@ class WsprReceiver:
         while i + self._sps <= audio.size:
             chunk = audio[i : i + self._sps]
             mags = [
-                _goertzel_mag(chunk, *coeffs)
+                _goertzel_mag(chunk, coeffs)
                 for coeffs in self._goertzel_coeffs
             ]
             best = int(np.argmax(mags))
@@ -155,13 +155,13 @@ class WsprReceiver:
         return list(self._tone_freqs)
 
 
-def _goertzel_coeff(freq: float, sample_rate: int) -> tuple[float, float, float]:
+def _goertzel_coeff(freq: float, sample_rate: int) -> float:
     """Precompute the Goertzel coefficient for a given frequency."""
     k = 2.0 * math.pi * freq / sample_rate
-    return (2.0 * math.cos(k), math.cos(k), math.sin(k))
+    return 2.0 * math.cos(k)
 
 
-def _goertzel_mag(samples: np.ndarray, coeff: float, cos_term: float, sin_term: float) -> float:
+def _goertzel_mag(samples: np.ndarray, coeff: float) -> float:
     """Compute the Goertzel magnitude for a chunk of samples."""
     s_prev = 0.0
     s_prev2 = 0.0

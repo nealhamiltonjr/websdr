@@ -164,11 +164,11 @@ class MorseDecoder:
                 # Classify as dit (< 2 dits) or dah (≥ 2 dits).
                 if duration < dit_ms * 1.5:
                     self._current_pattern.append(".")
-                    self._adapt_wpm(duration, is_dit=True)
+                    self._adapt_wpm(duration)
                 else:
                     self._current_pattern.append("-")
                     # Dah is 3 dits; use this as a sanity-check on WPM.
-                    self._adapt_wpm(duration / 3.0, is_dit=True)
+                    self._adapt_wpm(duration / 3.0)
             else:
                 # Off-interval: classify gap.
                 if duration < dit_ms * 2.0:
@@ -213,7 +213,7 @@ class MorseDecoder:
         self._current_pattern = []
         self._decoded = []
 
-    def _adapt_wpm(self, observed_dit_ms: float, is_dit: bool) -> None:
+    def _adapt_wpm(self, observed_dit_ms: float) -> None:
         """EMA update of the WPM estimate from an observed dit duration.
 
         Conservative 5% adaptation rate so a single noisy interval can't

@@ -70,11 +70,11 @@ def test_goertzel_detects_tone():
     t = np.arange(sps) / sr
     tone = (0.5 * np.sin(2 * np.pi * freqs[5] * t)).astype(np.float32)
     # Goertzel at freqs[5] should be high.
-    coeff, cos_t, sin_t = _goertzel_coeff(freqs[5], sr)
-    mag_5 = _goertzel_mag(tone, coeff, cos_t, sin_t)
+    coeff = _goertzel_coeff(freqs[5], sr)
+    mag_5 = _goertzel_mag(tone, coeff)
     # Goertzel at freqs[10] should be lower.
-    coeff10, cos10, sin10 = _goertzel_coeff(freqs[10], sr)
-    mag_10 = _goertzel_mag(tone, coeff10, cos10, sin10)
+    coeff10 = _goertzel_coeff(freqs[10], sr)
+    mag_10 = _goertzel_mag(tone, coeff10)
     assert mag_5 > mag_10 * 2, (
         f"tone 5 should dominate: mag_5={mag_5:.4f}, mag_10={mag_10:.4f}"
     )

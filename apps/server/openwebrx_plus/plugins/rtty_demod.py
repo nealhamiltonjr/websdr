@@ -55,8 +55,8 @@ class RttyReceiver:
 
     # Internal state (set in __post_init__).
     _spb: int = 0  # samples per bit
-    _goertzel_mark: tuple[float, float, float] = (0.0, 0.0, 0.0)  # coeff, cos, sin
-    _goertzel_space: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    _goertzel_mark: float = 0.0
+    _goertzel_space: float = 0.0
     _bit_buffer: list[int] = field(default_factory=list)
     _in_frame: bool = False
     _bit_count: int = 0
@@ -115,8 +115,8 @@ class RttyReceiver:
                 break
             # Compute Goertzel magnitude for mark and space over this bit window.
             chunk = audio[i : i + self._spb]
-            mark_mag = _goertzel_mag(chunk, *self._goertzel_mark)
-            space_mag = _goertzel_mag(chunk, *self._goertzel_space)
+            mark_mag = _goertzel_mag(chunk, self._goertzel_mark)
+            space_mag = _goertzel_mag(chunk, self._goertzel_space)
             # FSK decision: mark (1) if mark_mag > space_mag, else space (0).
             bit = 1 if mark_mag > space_mag else 0
 
@@ -155,13 +155,10 @@ class RttyReceiver:
         self._last_bit = 1  # idle line is mark
 
 
-def _goertzel_coeff(freq: float, sample_rate: int) -> tuple[float, float, float]:
+def _goertzel_coeff(freq: float, sample_rate: int) -> float:
     """Precompute the Goertzel coefficient for a given frequency.
 
-    Returns (coeff, cos_term, sin_term) where:
-      coeff = 2 * cos(2π f / fs)
-      cos_term = cos(2π f / fs)
-      sin_term = sin(2π f / fs)
+    Returns 2 * cos(2π f / fs) (the only term the recurrence needs).
 
     The magnitude is computed as:
       s = prev_s * coeff - prev_prev_s + sample
@@ -169,10 +166,10 @@ def _goertzel_coeff(freq: float, sample_rate: int) -> tuple[float, float, float]
       mag = sqrt(mag²)
     """
     k = 2.0 * math.pi * freq / sample_rate
-    return (2.0 * math.cos(k), math.cos(k), math.sin(k))
+    return 2.0 * math.cos(k)
 
 
-def _goertzel_mag(samples: np.ndarray, coeff: float, cos_term: float, sin_term: float) -> float:
+def _goertzel_mag(samples: np.ndarray, coeff: float) -> float:
     """Compute the Goertzel magnitude for a chunk of samples.
 
     This is the standard Goertzel algorithm: a recursive IIR filter that

@@ -371,6 +371,14 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   role middleware). Gates: server 823 passed, web 301 passed,
   ruff/mypy/eslint/tsc clean (Docker). Still ahead: student-model
   training on the accumulated dataset, hardware bring-up.
+- [x] E2E harness extension + dead-code audit 2026-12-25 (slice-91):
+  simulated-user E2E grows 14→17 steps (audio-stage catalog,
+  satellite-job CRUD, AI-teacher status) and passes twice with a
+  clean flight recorder (0 errors). Vulture audit (80% confidence)
+  found dead Goertzel tuple params in 7 demod files + an unused
+  `is_dit` parameter in CW — removed (coeff is now a single float);
+  two test files updated to the leaner helper signature. Re-audit
+  clean. Gates: server 823 passed, ruff/mypy clean (Docker).
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)

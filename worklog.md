@@ -1768,6 +1768,19 @@ Stage Summary:
 - Live on 192.168.1.13:8073: status reports disabled-by-default honestly; analyze returns 503 with the exact env var to set; panel present in bundle. No live LLM endpoint was configured during testing (wire behavior pinned by the fake-transport tests).
 
 ---
+Task ID: 91
+Agent: Muse Spark (build mode)
+Task: E2E harness extension (17 steps) + vulture dead-code audit cleanup.
+
+Work Log:
+- scripts/e2e_simulated_user.py: +3 steps (audio-stage catalog contains spectral-subtraction; satellite job create/list/delete against the spawned parent; AI teacher status shape). 17/17 twice consecutively; flight recorder 0 errors after both runs.
+- Vulture (80% confidence, throwaway container): flagged unused cos_term/sin_term in _goertzel_mag across acars/ax25/jt65/jt9/olivia/rtty/wspr demods (coeff helper returned a 3-tuple whose last two members were never read) and unused is_dit param in cw _adapt_wpm. Cleanup: _goertzel_coeff returns the single float 2*cos(k); call sites and field annotations updated (incl. mark/space tuple fields -> float in the FSK demods); rtty docstring updated; rtty + olivia helper tests updated to the new signature.
+- Re-audit: vulture clean at 80%; full server suite green (823) proving decoder behavior unchanged.
+
+Stage Summary:
+- Server: 823 passed, 1 skipped (unchanged count), ruff/mypy clean. Live stack redeployed; E2E 17/17. No web changes this slice.
+
+---
 Task ID: 82
 Agent: Muse Spark (build mode)
 Task: HTTPS + WebAuthn passkeys (auth completion).

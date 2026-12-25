@@ -111,8 +111,8 @@ def test_goertzel_detects_mark_tone():
     sr = DEFAULT_SAMPLE_RATE
     t = np.arange(176) / sr
     tone = (0.5 * np.sin(2 * np.pi * DEFAULT_MARK_HZ * t)).astype(np.float32)
-    coeff, cos_t, sin_t = _goertzel_coeff(DEFAULT_MARK_HZ, sr)
-    mag = _goertzel_mag(tone, coeff, cos_t, sin_t)
+    coeff = _goertzel_coeff(DEFAULT_MARK_HZ, sr)
+    mag = _goertzel_mag(tone, coeff)
     assert mag > 0.1, f"mark tone should have high magnitude, got {mag}"
 
 
@@ -122,11 +122,11 @@ def test_goertzel_rejects_off_frequency():
     t = np.arange(176) / sr
     # Generate a SPACE tone (2295 Hz) and measure with the MARK filter.
     tone = (0.5 * np.sin(2 * np.pi * DEFAULT_SPACE_HZ * t)).astype(np.float32)
-    coeff, cos_t, sin_t = _goertzel_coeff(DEFAULT_MARK_HZ, sr)
-    mag_mark = _goertzel_mag(tone, coeff, cos_t, sin_t)
+    coeff = _goertzel_coeff(DEFAULT_MARK_HZ, sr)
+    mag_mark = _goertzel_mag(tone, coeff)
     # Now measure with the SPACE filter — should be much higher.
-    coeff_s, cos_s, sin_s = _goertzel_coeff(DEFAULT_SPACE_HZ, sr)
-    mag_space = _goertzel_mag(tone, coeff_s, cos_s, sin_s)
+    coeff_s = _goertzel_coeff(DEFAULT_SPACE_HZ, sr)
+    mag_space = _goertzel_mag(tone, coeff_s)
     assert mag_space > mag_mark * 2, (
         f"space filter should dominate for space tone: "
         f"mark_mag={mag_mark:.4f}, space_mag={mag_space:.4f}"

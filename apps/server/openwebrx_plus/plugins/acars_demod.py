@@ -60,8 +60,8 @@ class AcarsReceiver:
     baud: float = DEFAULT_BAUD
 
     _spb: int = 0
-    _goertzel_mark: tuple[float, float, float] = (0.0, 0.0, 0.0)
-    _goertzel_space: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    _goertzel_mark: float = 0.0
+    _goertzel_space: float = 0.0
     _bit_buf: list[int] = field(default_factory=list)
     _in_frame: bool = False
     _frame_bytes: list[int] = field(default_factory=list)
@@ -96,8 +96,8 @@ class AcarsReceiver:
         i = 0
         while i + self._spb <= audio.size:
             chunk = audio[i : i + self._spb]
-            mark_mag = _goertzel_mag(chunk, *self._goertzel_mark)
-            space_mag = _goertzel_mag(chunk, *self._goertzel_space)
+            mark_mag = _goertzel_mag(chunk, self._goertzel_mark)
+            space_mag = _goertzel_mag(chunk, self._goertzel_space)
             bit = 1 if mark_mag > space_mag else 0
             frame = self._process_bit(bit)
             if frame is not None:
@@ -170,12 +170,12 @@ class AcarsReceiver:
         self._etx_pos = None
 
 
-def _goertzel_coeff(freq: float, sample_rate: int) -> tuple[float, float, float]:
+def _goertzel_coeff(freq: float, sample_rate: int) -> float:
     k = 2.0 * math.pi * freq / sample_rate
-    return (2.0 * math.cos(k), math.cos(k), math.sin(k))
+    return 2.0 * math.cos(k)
 
 
-def _goertzel_mag(samples: np.ndarray, coeff: float, cos_term: float, sin_term: float) -> float:
+def _goertzel_mag(samples: np.ndarray, coeff: float) -> float:
     s_prev = 0.0
     s_prev2 = 0.0
     for x in samples:

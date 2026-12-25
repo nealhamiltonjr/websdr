@@ -3,8 +3,9 @@
 
 Exercises the operator journey end to end over the public API + WS:
 health/catalogs → spawn parent → VFO tap → decoder attach → live
-FFT/audio (with live FFT resize + Opus switch) → satellite passes →
-settings round-trip → cleanup. Run inside Docker against the live
+FFT/audio (with live FFT resize + Opus switch) → satellite passes +
+jobs → audio-stage catalog → AI teacher status → settings
+round-trip → cleanup. Run inside Docker against the live
 container, e.g.:
 
     docker cp scripts/e2e_simulated_user.py <container>:/tmp/e2e.py
@@ -121,6 +122,35 @@ async def main() -> int:
         ok = r.status_code == 200 and bool(r.json().get("passes"))
         check("satellite passes", ok,
               f"(max_el={r.json()['passes'][0]['max_elevation_deg'] if ok else r.status_code})")
+
+        # Slice-89/90 surfaces: audio-stage catalog, satellite job CRUD,
+        # AI teacher status (shape-honest regardless of provider config).
+        r = await http.get("/api/plugins")
+        stage_names = [s.get("name") for s in r.json().get("audio_stages", [])] \
+            if r.status_code == 200 else []
+        check("audio-stage catalog", "spectral-subtraction" in stage_names,
+              f"({stage_names})")
+
+        job_id = ""
+        r = await http.post("/api/satellites/jobs", json={
+            "tle1": ISS_TLE1, "tle2": ISS_TLE2, "receiver_id": "rx-e2e-parent",
+            "lat": 51.5, "lon": -0.12, "name": "ISS (ZARYA)", "downlink_hz": 137620000})
+        if r.status_code == 201:
+            job_id = r.json().get("id", "")
+        r2 = await http.get("/api/satellites/jobs")
+        listed = r2.status_code == 200 and any(
+            j.get("id") == job_id for j in r2.json().get("jobs", []))
+        r3 = await http.delete(f"/api/satellites/jobs/{job_id}") if job_id else None
+        check("satellite job CRUD", bool(job_id) and listed
+              and r3 is not None and r3.status_code == 204,
+              f"(create={r.status_code} list={listed} del={r3.status_code if r3 else '-'})")
+
+        r = await http.get("/api/ai/teacher/status")
+        tbody = r.json() if r.status_code == 200 else {}
+        check("AI teacher status",
+              r.status_code == 200 and isinstance(tbody.get("enabled"), bool)
+              and isinstance(tbody.get("examples"), int),
+              f"(enabled={tbody.get('enabled')}, examples={tbody.get('examples')})")
 
         r = await http.put("/api/settings", json={"display": {"theme": "light"}})
         r2 = await http.get("/api/settings")
