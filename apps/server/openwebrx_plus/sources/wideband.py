@@ -33,7 +33,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -207,6 +207,23 @@ class VfoChain:
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class HubChunk:
+    """One timestamped chunk moving through the hub (slice-105, M1).
+
+    ``index`` is the first sample's index at the hub rate (loss-inclusive
+    counting: a subscriber seeing a jump vs its previous chunk's
+    index+len has dropped exactly that many samples). ``time_ns`` is the
+    pump's monotonic capture timestamp. ``replay`` marks late-join cache
+    frames served ahead of live ones.
+    """
+
+    samples: np.ndarray
+    index: int
+    time_ns: int
+    replay: bool = False
+
+
 class IqHub:
     """Fan-out one parent source stream to N bounded subscriber queues.
 
@@ -226,6 +243,7 @@ class IqHub:
         gain: float | None = None,
         max_subscribers: int = DEFAULT_MAX_SUBSCRIBERS,
         queue_size: int = 32,
+        cache_seconds: float = 2.0,
     ) -> None:
         self.receiver_id = receiver_id
         self.source = source
@@ -239,6 +257,12 @@ class IqHub:
         self._pump_task: asyncio.Task[None] | None = None
         self.dropped_chunks = 0
         self._stopping = False
+        # Slice-105 (M1): per-subscriber drop counts + late-join cache ring.
+        self._drops: dict[int, int] = {}
+        self._next_index = 0
+        self._cache: deque[HubChunk] = deque()
+        self._cache_samples = 0
+        self._cache_cap = max(1, int(cache_seconds * max(1, sample_rate)))
 
     @property
     def subscriber_count(self) -> int:
@@ -266,26 +290,53 @@ class IqHub:
             self._offer(q, _SENTINEL)
         self._subscribers.clear()
 
-    def subscribe(self) -> asyncio.Queue[Any]:
+    @property
+    def cached_samples(self) -> int:
+        return self._cache_samples
+
+    def subscriber_stats(self) -> list[dict[str, Any]]:
+        """Per-subscriber queue/drop telemetry (slice-105) for /api/hubs."""
+        return [
+            {
+                "id": sid,
+                "queued": q.qsize(),
+                "dropped": self._drops.get(sid, 0),
+            }
+            for sid, q in sorted(self._subscribers.items())
+        ]
+
+    def subscribe(self, replay: bool = False) -> asyncio.Queue[Any]:
         if self.subscriber_count >= self.max_subscribers:
             raise RuntimeError(
                 f"hub {self.receiver_id!r} is at its subscriber budget "
                 f"({self.max_subscribers}); close a VFO first"
             )
         q: asyncio.Queue[Any] = asyncio.Queue(maxsize=self._queue_size)
-        self._subscribers[self._next_sub_id] = q
+        sid = self._next_sub_id
+        self._subscribers[sid] = q
         self._next_sub_id += 1
+        if replay:
+            # Late-join: seed from the cache ring (flagged replay=True).
+            # Overflow drops oldest via _offer accounting, as usual.
+            for env in list(self._cache):
+                self._offer(q, replace(env, replay=True), sid)
         return q
 
     def unsubscribe(self, q: asyncio.Queue[Any]) -> None:
         for sid, sub in list(self._subscribers.items()):
             if sub is q:
                 del self._subscribers[sid]
+                self._drops.pop(sid, None)
                 return
 
-    async def stream(self) -> AsyncIterator[np.ndarray]:
-        """Subscribe → yield chunks → unsubscribe. Ends on the sentinel."""
-        q = self.subscribe()
+    async def stream(self, replay: bool = False) -> AsyncIterator[HubChunk]:
+        """Subscribe → yield HubChunks → unsubscribe. Ends on sentinel.
+
+        ``replay=True`` first yields the cached tail (flagged), then live
+        chunks — VFO taps use it so a late-created child starts with a
+        full waterfall history instead of a blank texture.
+        """
+        q = self.subscribe(replay=replay)
         try:
             while True:
                 chunk = await q.get()
@@ -295,7 +346,7 @@ class IqHub:
         finally:
             self.unsubscribe(q)
 
-    def _offer(self, q: asyncio.Queue[Any], item: Any) -> None:
+    def _offer(self, q: asyncio.Queue[Any], item: Any, sid: int | None = None) -> None:
         """put_nowait with drop-oldest backpressure; never blocks."""
         while True:
             try:
@@ -305,6 +356,8 @@ class IqHub:
                 try:
                     q.get_nowait()
                     self.dropped_chunks += 1
+                    if sid is not None:
+                        self._drops[sid] = self._drops.get(sid, 0) + 1
                 except asyncio.QueueEmpty:
                     pass
 
@@ -313,8 +366,19 @@ class IqHub:
             async for chunk in self.source.spawn(self.center_freq, self.sample_rate, self.gain):
                 if self._stopping:
                     return
-                for q in list(self._subscribers.values()):
-                    self._offer(q, chunk)
+                env = HubChunk(
+                    samples=chunk,
+                    index=self._next_index,
+                    time_ns=time.monotonic_ns(),
+                )
+                self._next_index += int(chunk.size)
+                self._cache.append(env)
+                self._cache_samples += int(chunk.size)
+                while self._cache_samples > self._cache_cap and len(self._cache) > 1:
+                    evicted = self._cache.popleft()
+                    self._cache_samples -= int(evicted.samples.size)
+                for sid, q in list(self._subscribers.items()):
+                    self._offer(q, env, sid)
                 # Yield to the loop EVERY chunk: unpaced sources (tests,
                 # realtime=False) never suspend on their own, and without
                 # this the pump would starve its own subscribers.
@@ -440,8 +504,8 @@ class VfoTapSource:
             decimation=chain.decimation,
         )
         try:
-            async for chunk in hub.stream():
-                chain.feed(np.ascontiguousarray(chunk, dtype=np.complex64).tobytes())
+            async for env in hub.stream(replay=True):
+                chain.feed(np.ascontiguousarray(env.samples, dtype=np.complex64).tobytes())
                 for frame in chain.drain():
                     yield frame
         finally:

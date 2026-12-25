@@ -531,7 +531,8 @@ class ReceiverSession:
         assert hub is not None
         supervisor = get_supervisor()
         try:
-            async for chunk in hub.stream():
+            async for env in hub.stream():
+                chunk = env.samples
                 t0 = time.perf_counter()
                 events = plugin.feed_iq(chunk)
                 supervisor.note_feed(name, self.receiver_id, time.perf_counter() - t0)
@@ -570,8 +571,9 @@ class ReceiverSession:
         hub = self._hub
         assert hub is not None  # set in start()
         try:
-            async for chunk in hub.stream():
-                self._last_frame_at = time.monotonic()
+            async for env in hub.stream():
+                chunk = env.samples
+                self._last_frame_at = env.time_ns / 1e9
                 # Slice-7: apply IQ preprocessor (notch + NB) before
                 # feeding the pycsdr chains. The preprocessor is a pure-
                 # numpy filter that runs in the asyncio task; it returns

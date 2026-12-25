@@ -1923,6 +1923,20 @@ Stage Summary:
 - Live on 192.168.1.13:8073: REST spawn kiwi g3sdr.com:8079 -> connection state=streaming (fft_frames=37, audio_frames=10 after 6 s), deleted cleanly; E2E 18/18. Product-source probes also streamed from sdr.autreradioautreculture.com:8073 and wrhnet.co.uk:8073 (mean|X| ~0.76 = live signals).
 
 ---
+Task ID: 105
+Agent: Muse Spark (build mode)
+Task: M1 hub hardening — HubChunk envelopes, late-join cache, per-subscriber drop stats.
+
+Work Log:
+- wideband.HubChunk {samples,index,time_ns,replay}: pump wraps every chunk (loss-inclusive running index, monotonic_ns timestamp), so any subscriber can detect gaps by index discontinuity (audit F4). Cache ring (default 2 s of samples, constructor-tunable) evicts oldest; subscribe(replay)/stream(replay=True) seeds late joiners with replay-flagged envelopes (audit F5) — VfoTapSource uses it so children start with history.
+- Per-subscriber drop accounting (_offer gains sid; drops counted per subscriber + global) and subscriber_stats() exposed on GET /api/hubs alongside cached_samples.
+- Consumers unwrap: ReceiverSession._run (last_frame_at from envelope time_ns), _run_decoder (feed_iq samples), VfoTapSource.spawn (chain.feed samples). HubChunk exported from sources package.
+- Tests: fanout asserts envelope equality; new index-contiguity, replay-seed, and per-subscriber drop-stats tests.
+
+Stage Summary:
+- Server: 836 passed, 1 skipped (+2), ruff/mypy clean (Docker). Web unchanged (312). No live redeploy needed for correctness of tests; included in next deploy.
+
+---
 Task ID: 103
 Agent: Muse Spark (build mode)
 Task: Duplicate-endpoint guard in Quick-connect (one connection per server per IP).

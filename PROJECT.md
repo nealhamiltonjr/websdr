@@ -402,6 +402,12 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Hub hardening M1 (slice-105): IqHub chunks now carry HubChunk
+  envelopes {samples, index, time_ns, replay} — subscribers detect
+  gaps by index discontinuity; late-join cache ring (default 2 s)
+  seeds VFO taps via stream(replay=True); per-subscriber
+  queued/dropped stats exposed on GET /api/hubs. Session loops
+  unwrap envelopes (last-frame time from capture timestamps).
 - [x] Streaming-core audit + OWRX-Link design + local sims
   2026-12-25 (slice-104): comprehensive audit of capture/hub/session/
   wire/frontend streaming (`docs/streaming-core-audit.md`, findings

@@ -101,7 +101,11 @@ class TestIqHub:
             q2 = hub.subscribe()
             c1 = await asyncio.wait_for(q1.get(), timeout=5.0)
             c2 = await asyncio.wait_for(q2.get(), timeout=5.0)
-            np.testing.assert_array_equal(c1, c2)
+            np.testing.assert_array_equal(c1.samples, c2.samples)
+            # Slice-105 envelopes: same index/time on both subscribers.
+            assert c1.index == c2.index
+            assert c1.time_ns > 0
+            assert c1.replay is False
             hub.unsubscribe(q1)
             hub.unsubscribe(q2)
         finally:
@@ -128,6 +132,33 @@ class TestIqHub:
         with pytest.raises(RuntimeError, match="subscriber budget"):
             hub.subscribe()
 
+    async def test_envelope_indices_are_contiguous(self) -> None:
+        """Slice-105: index advances by chunk size — gaps are detectable."""
+        hub = await _start_hub("rx-hub-idx", _make_parent(), 7_100_000)
+        try:
+            q = hub.subscribe()
+            envs = [await asyncio.wait_for(q.get(), timeout=5.0) for _ in range(3)]
+            sizes = [int(e.samples.size) for e in envs]
+            assert envs[1].index - envs[0].index == sizes[0]
+            assert envs[2].index - envs[1].index == sizes[1]
+            assert envs[0].time_ns <= envs[1].time_ns <= envs[2].time_ns
+            hub.unsubscribe(q)
+        finally:
+            await hub.stop()
+
+    async def test_replay_seeds_late_subscriber_from_cache(self) -> None:
+        """Slice-105: replay=True subscribers start from the cache ring."""
+        hub = await _start_hub("rx-hub-replay", _make_parent(), 7_100_000)
+        try:
+            await asyncio.sleep(0.3)  # let the cache ring fill
+            assert hub.cached_samples > 0
+            q = hub.subscribe(replay=True)
+            first = await asyncio.wait_for(q.get(), timeout=5.0)
+            assert first.replay is True
+            hub.unsubscribe(q)
+        finally:
+            await hub.stop()
+
     async def test_drop_oldest_under_backpressure(self) -> None:
         """A slow subscriber must not block the pump; oldest chunks drop."""
         hub = IqHub(
@@ -144,6 +175,8 @@ class TestIqHub:
             await asyncio.sleep(0.2)
             assert q.qsize() <= 4
             assert hub.dropped_chunks > 0
+            stats = hub.subscriber_stats()
+            assert stats and stats[0]["dropped"] > 0
         finally:
             await hub.stop()
 

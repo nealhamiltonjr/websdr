@@ -546,6 +546,8 @@ def create_app(settings: Settings) -> FastAPI:
                     "subscriber_count": hub.subscriber_count,
                     "max_subscribers": hub.max_subscribers,
                     "dropped_chunks": hub.dropped_chunks,
+                    "subscribers": hub.subscriber_stats(),
+                    "cached_samples": hub.cached_samples,
                     "taps": taps,
                 }
             )

@@ -86,6 +86,7 @@ from .simulated import SimulatedSource
 from .soapy import SoapySource
 from .spyserver import SpyServerDeviceInfo, SpyServerSource, parse_server_info
 from .wideband import (
+    HubChunk,
     IqHub,
     VfoTapSource,
     get_hub,
@@ -99,6 +100,7 @@ __all__ = [
     "DirectoryUnavailable",
     "DisplayStreamSource",
     "FileSource",
+    "HubChunk",
     "IqHub",
     "KiwiSdrSource",
     "RemoteAudioFrame",
