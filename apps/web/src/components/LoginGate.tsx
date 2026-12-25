@@ -48,6 +48,49 @@ export function LoginGate(props: { children: JSX.Element }): JSX.Element {
     }
   });
 
+  function b64urlDecode(s: string): Uint8Array {
+    const pad = '='.repeat((4 - (s.length % 4)) % 4);
+    const bin = atob((s + pad).replace(/-/g, '+').replace(/_/g, '/'));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+
+  async function passkeyLogin(): Promise<void> {
+    setBusy(true);
+    setError(null);
+    try {
+      const optsRes = await fetch('/api/auth/passkey/authenticate/options', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      if (!optsRes.ok) throw new Error(`HTTP ${optsRes.status}`);
+      const { state, options } = await optsRes.json();
+      options.challenge = b64urlDecode(options.challenge);
+      for (const cred of options.allowCredentials ?? []) cred.id = b64urlDecode(cred.id);
+      const cred = (await navigator.credentials.get({
+        publicKey: options,
+      })) as PublicKeyCredential | null;
+      if (!cred) throw new Error('no passkey selected');
+      const verifyRes = await fetch('/api/auth/passkey/authenticate/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ state, credential: cred.toJSON() }),
+      });
+      if (!verifyRes.ok) {
+        const detail = (await verifyRes.json().catch(() => ({}))).detail ?? `HTTP ${verifyRes.status}`;
+        setError(String(detail));
+        return;
+      }
+      window.location.reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Passkey login failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submit(): Promise<void> {
     setBusy(true);
     setError(null);
@@ -160,6 +203,19 @@ export function LoginGate(props: { children: JSX.Element }): JSX.Element {
               >
                 {busy() ? 'Please wait…' : mode() === 'invite' ? 'Enroll this browser' : 'Log in'}
               </button>
+              <Show when={typeof window !== 'undefined' && 'PublicKeyCredential' in window}>
+                <button
+                  type="button"
+                  disabled={busy()}
+                  onClick={() => void passkeyLogin()}
+                  class="mt-2 w-full rounded bg-base-800 px-3 py-1.5 text-sm text-base-100 disabled:opacity-50"
+                >
+                  Use passkey (fingerprint / face / security key)
+                </button>
+                <p class="mt-2 text-[11px] text-base-400">
+                  Passkeys need HTTPS (or localhost) and a prior enrollment from a logged-in session.
+                </p>
+              </Show>
             </form>
           </div>
         </Show>

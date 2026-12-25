@@ -36,13 +36,27 @@ def main() -> None:
     # Defer uvicorn import to keep startup fast in test environments
     import uvicorn
 
-    uvicorn.run(
-        app,
-        host=settings.host,
-        port=settings.port,
-        log_level=settings.log_level.lower(),
-        access_log=False,  # structlog handles this
-    )
+    if settings.tls_cert_file and settings.tls_key_file:
+        log.info("serving HTTPS (TLS configured)", cert=str(settings.tls_cert_file))
+        uvicorn.run(
+            app,
+            host=settings.host,
+            port=settings.port,
+            log_level=settings.log_level.lower(),
+            access_log=False,  # structlog handles this
+            ssl_certfile=str(settings.tls_cert_file),
+            ssl_keyfile=str(settings.tls_key_file),
+        )
+    else:
+        if settings.tls_cert_file or settings.tls_key_file:
+            log.warning("only one of tls_cert_file/tls_key_file set — serving plain HTTP")
+        uvicorn.run(
+            app,
+            host=settings.host,
+            port=settings.port,
+            log_level=settings.log_level.lower(),
+            access_log=False,  # structlog handles this
+        )
 
 
 if __name__ == "__main__":

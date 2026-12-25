@@ -168,3 +168,97 @@ def test_token_list_never_leaks_hashes(client: TestClient) -> None:
     body = r.text
     assert token not in body
     assert "token_hash" not in body
+
+
+def test_passkey_options_shapes(client: TestClient) -> None:
+    """Options endpoints use the real webauthn library (no authenticator)."""
+    token = _mint(client, "admin", "owner")
+    r = client.post(
+        "/api/auth/passkey/register/options",
+        json={"label": "laptop"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["state"]
+    assert body["options"]["challenge"]
+    assert body["options"]["rp"]["id"] == "testserver"
+
+    r = client.post("/api/auth/passkey/authenticate/options", json={})
+    assert r.status_code == 200, r.text
+    assert r.json()["options"]["challenge"]
+
+
+def test_passkey_register_requires_login(client: TestClient) -> None:
+    token = _mint(client, "admin", "owner")
+    r = client.post("/api/auth/passkey/register/options", json={"label": "x"})
+    assert r.status_code == 401  # no credentials at all
+    r = client.post(
+        "/api/auth/passkey/register/options",
+        json={"label": "x"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert r.status_code == 200
+
+
+def test_passkey_register_and_authenticate_flow(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Register (fake verifier at the library seam) -> authenticate -> cookie.
+
+    A real authenticator E2E needs HTTPS + a platform authenticator;
+    monkeypatching the webauthn library boundary pins our endpoint
+    logic (challenge state, storage, role minting, cookie) without
+    pretending to test browser WebAuthn.
+    """
+    from types import SimpleNamespace
+
+    import webauthn
+
+    token = _mint(client, "operator", "op-owner")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    r = client.post(
+        "/api/auth/passkey/register/options", json={"label": "laptop"}, headers=headers
+    )
+    state = r.json()["state"]
+
+    def fake_verify_registration(**kwargs):  # noqa: ANN003, ANN202
+        assert kwargs["expected_rp_id"] == "testserver"
+        return SimpleNamespace(
+            credential_id=b"cred-123",
+            credential_public_key=b"pubkey-bytes",
+            sign_count=0,
+        )
+
+    monkeypatch.setattr(webauthn, "verify_registration_response", fake_verify_registration)
+    r = client.post(
+        "/api/auth/passkey/register/verify",
+        json={"state": state, "credential": {"id": "Y3JlZC0xMjM"}, "label": "laptop"},
+        headers=headers,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["label"] == "laptop"
+
+    r = client.post("/api/auth/passkey/authenticate/options", json={})
+    state2 = r.json()["state"]
+
+    def fake_verify_authentication(**kwargs):  # noqa: ANN003, ANN202
+        assert kwargs["credential_public_key"] == b"pubkey-bytes"
+        assert kwargs["credential_current_sign_count"] == 0
+        return SimpleNamespace(new_sign_count=7)
+
+    monkeypatch.setattr(webauthn, "verify_authentication_response", fake_verify_authentication)
+    r = client.post(
+        "/api/auth/passkey/authenticate/verify",
+        json={"state": state2, "credential": {"id": "Y3JlZC0xMjM"}},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["role"] == "operator"  # bound token's role carried over
+    assert "owrx_token=" in r.headers.get("set-cookie", "")
+    # Cookie session works, and the sign count advanced.
+    assert client.get("/api/me").status_code == 200
+    from openwebrx_plus.config.auth import get_auth_service
+
+    record = get_auth_service().get_passkey("Y3JlZC0xMjM")
+    assert record is not None and record.sign_count == 7

@@ -1646,6 +1646,22 @@ Stage Summary:
 - E2E: 14/14 steps pass, twice consecutively on the redeployed final image; flight recorder clean (0 errors in final run). No further errors found in the audit loop.
 
 ---
+Task ID: 82
+Agent: Muse Spark (build mode)
+Task: HTTPS + WebAuthn passkeys (auth completion).
+
+Work Log:
+- Settings: tls_cert_file/tls_key_file (both set -> uvicorn HTTPS; partial -> warning + HTTP), rp_id (default: request host) / rp_name.
+- AuthService: passkey credential storage (bound token_id, COSE public key b64, sign_count, transports) persisted in auth.toml; one-time challenge store (5 min TTL, single-use).
+- Endpoints (webauthn library, no hand-rolled crypto): register/options (auth required, exclude existing), register/verify, authenticate/options (public, usernameless), authenticate/verify (bound-token liveness + role checked, sign-count updated, mints fresh token + cookie). Middleware: authenticate paths public, register paths listener+.
+- Client: LoginGate passkey button (navigator.credentials.get with base64url decoding).
+- Tests: options shapes with the real library; register->authenticate flow with fake verifier at the library seam (real authenticator E2E needs HTTPS+device — documented).
+
+Stage Summary:
+- Server: 800 passed, 5 skipped. Web: 291 passed + tsc + eslint. Ruff/mypy clean (102 files, Docker).
+- Live on 192.168.1.13:8073: POST passkey/authenticate/options returns real options (rpId=192.168.1.13 from host). Stack redeployed, auth still disabled (no tokens in volume).
+
+---
 Task ID: 80
 Agent: Muse Spark (build mode)
 Task: Final audit pass — wire the remaining dead persisted settings (waterfall colormap, passband overlay, freq unit, master volume, DSP defaults).

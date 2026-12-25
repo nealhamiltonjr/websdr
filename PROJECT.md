@@ -273,6 +273,18 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   mypy/eslint/tsc clean (all Docker). Remaining roadmap: passkeys
   after HTTPS, DeepFilterNet real-model shipping, satellite UI +
   scheduled recording, Rust-core spike, Pi/NUC appliance packaging.
+- [x] HTTPS + passkeys 2026-12-25 (slice-82): Settings
+  tls_cert_file/tls_key_file (uvicorn TLS when both set; partial config
+  warns + serves HTTP), rp_id/rp_name settings (rp_id defaults to
+  request host). WebAuthn via the maintained `webauthn` library:
+  register options/verify (bound to the logged-in token identity,
+  exclude-existing, sign-count tracking) and usernameless authenticate
+  options/verify (mints a fresh token + cookie, bound role carried
+  over, revoked identities refused). LoginGate gained a passkey button.
+  Live: authenticate/options returns real options (rpId from host).
+  Real authenticator E2E still needs HTTPS + a device — library-seam
+  fake tests pin our endpoint logic/storage/cookie flow. Gates:
+  server 800 passed, web 291 passed, ruff/mypy clean (Docker).
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)

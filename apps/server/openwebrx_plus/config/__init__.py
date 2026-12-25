@@ -80,6 +80,14 @@ class Settings(BaseSettings):
     # Deployment tier
     tier: Literal["dev", "prod", "fed"] = "dev"
 
+    # TLS (slice-82): when both files are set, uvicorn serves HTTPS
+    # (required for WebAuthn passkeys outside localhost).
+    tls_cert_file: Path | None = None
+    tls_key_file: Path | None = None
+    # WebAuthn relying-party id (domain). Empty = derive from request host.
+    rp_id: str = ""
+    rp_name: str = "OpenWebRX+"
+
     # Persistence
     database_url: str = "sqlite:///.openwebrx-plus/db.sqlite"
     recordings_dir: Path = Path(".openwebrx-plus/recordings")

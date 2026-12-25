@@ -21,13 +21,14 @@ cookies, and routes.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import os
 import secrets
 import tomllib
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -84,6 +85,24 @@ class InviteRecord:
         }
 
 
+def _b64u(data: bytes) -> str:
+    """Canonical unpadded base64url (credential-id lookup key)."""
+    return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")
+
+
+@dataclass
+class PasskeyRecord:
+    """A WebAuthn credential bound to a token identity (slice-82)."""
+
+    credential_id: str  # canonical base64url, unpadded
+    token_id: str  # bound TokenRecord.id (the WebAuthn user handle)
+    public_key_b64: str  # standard base64 of COSE public key bytes
+    sign_count: int = 0
+    label: str = ""
+    created_at: str = ""
+    transports: list[str] = field(default_factory=list)
+
+
 class AuthService:
     """Process-wide singleton via get_auth_service() (tests reset it)."""
 
@@ -91,6 +110,9 @@ class AuthService:
         self._path = path or _default_auth_path()
         self._tokens: dict[str, TokenRecord] = {}
         self._invites: list[InviteRecord] = []
+        self._passkeys: dict[str, PasskeyRecord] = {}
+        # state-id -> (challenge, expires_at_iso, bound token_id or None, kind)
+        self._challenges: dict[str, tuple[bytes, str, str | None, str]] = {}
         self._load_sync()
 
     # -- persistence -----------------------------------------------------
@@ -127,6 +149,18 @@ class AuthService:
                         used_at=raw.get("used_at"),
                     )
                 )
+        for raw in data.get("passkeys") or []:
+            if isinstance(raw, dict) and "credential_id" in raw:
+                pk_rec = PasskeyRecord(
+                    credential_id=str(raw["credential_id"]),
+                    token_id=str(raw.get("token_id", "")),
+                    public_key_b64=str(raw.get("public_key_b64", "")),
+                    sign_count=int(raw.get("sign_count", 0)),
+                    label=str(raw.get("label", "")),
+                    created_at=str(raw.get("created_at", "")),
+                    transports=[str(t) for t in (raw.get("transports") or [])],
+                )
+                self._passkeys[pk_rec.credential_id] = pk_rec
 
     def _save_sync(self) -> None:
         import tomli_w
@@ -134,12 +168,13 @@ class AuthService:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         # tomli_w cannot serialize None — drop unset optional fields
         # (the loader defaults them back to None on read).
-        def _clean(record: TokenRecord | InviteRecord) -> dict[str, Any]:
+        def _clean(record: TokenRecord | InviteRecord | PasskeyRecord) -> dict[str, Any]:
             return {k: v for k, v in asdict(record).items() if v is not None}
 
         data = {
             "tokens": [_clean(t) for t in self._tokens.values()],
             "invites": [_clean(i) for i in self._invites],
+            "passkeys": [_clean(p) for p in self._passkeys.values()],
         }
         with self._path.open("wb") as f:
             tomli_w.dump(data, f)
@@ -242,6 +277,68 @@ class AuthService:
             return record, plaintext
         raise ValueError("invalid invite code")
 
+    # -- passkeys (WebAuthn credentials bound to token identities) ----------
+
+    def create_challenge(self, kind: str, token_id: str | None) -> tuple[str, bytes]:
+        """Mint a one-time WebAuthn challenge; returns (state_id, challenge)."""
+        state = secrets.token_urlsafe(24)
+        challenge = secrets.token_bytes(32)
+        expires = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
+        self._challenges[state] = (challenge, expires, token_id, kind)
+        return state, challenge
+
+    def pop_challenge(self, state: str) -> tuple[bytes, str | None, str] | None:
+        """Consume a challenge (single-use); returns (challenge, token_id, kind)."""
+        entry = self._challenges.pop(state, None)
+        if entry is None:
+            return None
+        challenge, expires_at, token_id, kind = entry
+        try:
+            if datetime.fromisoformat(expires_at) < datetime.now(UTC):
+                return None
+        except ValueError:
+            return None
+        return challenge, token_id, kind
+
+    def store_passkey(
+        self,
+        credential_id: bytes,
+        public_key: bytes,
+        token_id: str,
+        label: str,
+        transports: list[str] | None = None,
+    ) -> PasskeyRecord:
+        record = PasskeyRecord(
+            credential_id=_b64u(credential_id),
+            token_id=token_id,
+            public_key_b64=base64.b64encode(public_key).decode("ascii"),
+            label=label[:80],
+            created_at=_now_iso(),
+            transports=list(transports or []),
+        )
+        self._passkeys[record.credential_id] = record
+        self._save_sync()
+        return record
+
+    def get_passkey(self, credential_id_b64u: str) -> PasskeyRecord | None:
+        try:
+            canonical = _b64u(base64.urlsafe_b64decode(credential_id_b64u + "=" * (-len(credential_id_b64u) % 4)))
+        except Exception:  # noqa: BLE001 — malformed id is just "not found"
+            return None
+        return self._passkeys.get(canonical)
+
+    def get_token(self, token_id: str) -> TokenRecord | None:
+        return self._tokens.get(token_id)
+
+    def passkeys_for_token(self, token_id: str) -> list[PasskeyRecord]:
+        return [p for p in self._passkeys.values() if p.token_id == token_id]
+
+    def update_passkey_sign_count(self, credential_id_b64u: str, sign_count: int) -> None:
+        record = self.get_passkey(credential_id_b64u)
+        if record is not None:
+            record.sign_count = sign_count
+            self._save_sync()
+
 
 def _default_auth_path() -> Path:
     xdg = os.environ.get("XDG_CONFIG_HOME")
@@ -268,6 +365,7 @@ __all__ = [
     "ROLE_RANK",
     "AuthService",
     "InviteRecord",
+    "PasskeyRecord",
     "TokenRecord",
     "get_auth_service",
     "reset_auth_service",
