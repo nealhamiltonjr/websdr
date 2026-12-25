@@ -330,6 +330,9 @@ class AuthService:
     def get_token(self, token_id: str) -> TokenRecord | None:
         return self._tokens.get(token_id)
 
+    def list_passkeys(self) -> list[PasskeyRecord]:
+        return sorted(self._passkeys.values(), key=lambda p: p.created_at)
+
     def passkeys_for_token(self, token_id: str) -> list[PasskeyRecord]:
         return [p for p in self._passkeys.values() if p.token_id == token_id]
 

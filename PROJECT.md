@@ -294,6 +294,14 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   recorder singleton, regression-tested live. Gates: server 803
   passed, ruff/mypy clean (Docker). Still ahead: satellite UI,
   DeepFilterNet shipping, Rust spike, appliance packaging.
+- [x] Token-admin UI 2026-12-25 (slice-84): Settings → Access section
+  (shared authClient with LoginGate): token list/create (shown once)/
+  revoke, invite creation with enroll URL, passkey list + enrollment
+  for the signed-in identity; admin endpoints for passkey listing.
+  Live stack deliberately left with auth disabled (no tokens minted
+  during testing) — creating the first token from the Access panel
+  or API turns enforcement on. Gates: server 804 passed, web 291
+  passed, ruff/mypy/eslint clean (Docker).
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)

@@ -13,6 +13,8 @@
 
 import { createSignal, onMount, Show, type JSX } from 'solid-js';
 
+import { passkeyAuthenticate } from '../lib/authClient';
+
 type GateState = 'checking' | 'ready' | 'login';
 
 export function LoginGate(props: { children: JSX.Element }): JSX.Element {
@@ -48,41 +50,11 @@ export function LoginGate(props: { children: JSX.Element }): JSX.Element {
     }
   });
 
-  function b64urlDecode(s: string): Uint8Array {
-    const pad = '='.repeat((4 - (s.length % 4)) % 4);
-    const bin = atob((s + pad).replace(/-/g, '+').replace(/_/g, '/'));
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return bytes;
-  }
-
   async function passkeyLogin(): Promise<void> {
     setBusy(true);
     setError(null);
     try {
-      const optsRes = await fetch('/api/auth/passkey/authenticate/options', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{}',
-      });
-      if (!optsRes.ok) throw new Error(`HTTP ${optsRes.status}`);
-      const { state, options } = await optsRes.json();
-      options.challenge = b64urlDecode(options.challenge);
-      for (const cred of options.allowCredentials ?? []) cred.id = b64urlDecode(cred.id);
-      const cred = (await navigator.credentials.get({
-        publicKey: options,
-      })) as PublicKeyCredential | null;
-      if (!cred) throw new Error('no passkey selected');
-      const verifyRes = await fetch('/api/auth/passkey/authenticate/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ state, credential: cred.toJSON() }),
-      });
-      if (!verifyRes.ok) {
-        const detail = (await verifyRes.json().catch(() => ({}))).detail ?? `HTTP ${verifyRes.status}`;
-        setError(String(detail));
-        return;
-      }
+      await passkeyAuthenticate();
       window.location.reload();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Passkey login failed');

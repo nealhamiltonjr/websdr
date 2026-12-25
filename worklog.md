@@ -1661,6 +1661,21 @@ Stage Summary:
 - Live on 192.168.1.13:8073: job create 201 -> list shows computed next pass (ISS example) -> delete 204; health ok.
 
 ---
+Task ID: 84
+Agent: Muse Spark (build mode)
+Task: Token-admin UI (Settings → Access) + passkey listing endpoint.
+
+Work Log:
+- AuthService.list_passkeys() + GET /api/auth/passkeys (admin-only via required_role; register paths stay listener+).
+- lib/authClient.ts: shared status/me + WebAuthn helpers (b64url decode, passkeyAuthenticate/passkeyRegister) now used by both LoginGate and AccessPanel (LoginGate's inline implementation replaced).
+- AccessPanel (Settings → Access): identity line, token list (revoke), create-token form (plaintext shown once), invite creation (code + enroll_url), passkey enrollment button + registered-passkey list. SettingsPanel gains the access section (renders outside the settings-resource Show so it works pre-login/bootstrap).
+- Catches while fresh: Show-narrowing TS error from gating on activeSection (restructured to sibling Show), Uint8Array<ArrayBufferLike> copyTo typing in authClient decode (unknown-typed dest).
+
+Stage Summary:
+- Server: 804 passed, 5 skipped (+1 passkey-list test). Web: 291 passed + tsc + eslint clean. Ruff/mypy clean (Docker).
+- Live on 192.168.1.13:8073: /api/auth/passkeys=[] and status enabled=false (auth intentionally not enabled on the live volume during testing).
+
+---
 Task ID: 82
 Agent: Muse Spark (build mode)
 Task: HTTPS + WebAuthn passkeys (auth completion).

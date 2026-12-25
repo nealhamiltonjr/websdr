@@ -161,6 +161,20 @@ def test_ws_rejected_without_token_when_enabled(client: TestClient) -> None:
         pass  # close without a readable frame is also acceptable rejection
 
 
+def test_passkey_list_is_admin_only(client: TestClient) -> None:
+    admin = _mint(client, "admin", "owner")
+    from openwebrx_plus.config.auth import get_auth_service
+
+    _rec, listener_plain = get_auth_service().create_token("listener-1", "listener")
+    r = client.get(
+        "/api/auth/passkeys", headers={"Authorization": f"Bearer {listener_plain}"}
+    )
+    assert r.status_code == 403
+    r = client.get("/api/auth/passkeys", headers={"Authorization": f"Bearer {admin}"})
+    assert r.status_code == 200
+    assert r.json()["passkeys"] == []  # none enrolled in this test env
+
+
 def test_token_list_never_leaks_hashes(client: TestClient) -> None:
     token = _mint(client, "admin", "owner")
     r = client.get("/api/auth/tokens", headers={"Authorization": f"Bearer {token}"})

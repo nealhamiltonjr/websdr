@@ -24,6 +24,7 @@ import {
   Show,
   type JSX,
 } from 'solid-js';
+import { AccessPanel } from './AccessPanel';
 import { api, type UserSettings } from '../lib/api';
 import { applyThemeSetting } from '../lib/theme';
 import { publishUserSettings } from '../lib/userSettingsStore';
@@ -32,7 +33,7 @@ export interface SettingsPanelProps {
   onClose: () => void;
 }
 
-type Section = 'display' | 'audio' | 'dsp' | 'sources' | 'decoders' | 'debug';
+type Section = 'display' | 'audio' | 'dsp' | 'sources' | 'decoders' | 'debug' | 'access';
 
 const SECTION_LABELS: Record<Section, string> = {
   display: 'Display',
@@ -41,6 +42,7 @@ const SECTION_LABELS: Record<Section, string> = {
   sources: 'Sources',
   decoders: 'Decoders',
   debug: 'Debug',
+  access: 'Access',
 };
 
 const THEMES: UserSettings['display']['theme'][] = ['dark', 'light', 'system'];
@@ -196,6 +198,9 @@ export function SettingsPanel(props: SettingsPanelProps): JSX.Element {
 
           {/* Form area */}
           <div class="flex-1 overflow-y-auto px-6 py-4">
+            <Show when={activeSection() === 'access'}>
+              <AccessPanel />
+            </Show>
             <Show
               when={s()}
               fallback={<div class="text-base-300">Loading settings…</div>}

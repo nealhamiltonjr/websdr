@@ -59,6 +59,8 @@ def required_role(method: str, path: str) -> str:
         return "admin"
     if path.startswith("/api/auth/passkey/register"):
         return "listener"  # any authenticated identity may enroll its own passkey
+    if path.startswith("/api/auth/passkeys"):
+        return "admin"
     if path == "/api/auth/logout":
         return "listener"
     if method.upper() in ("GET", "HEAD", "OPTIONS"):
@@ -238,6 +240,24 @@ def register_auth_routes(app: FastAPI) -> None:
         return response
 
     # -- Passkeys (WebAuthn; requires HTTPS or localhost secure context) --
+
+    @app.get("/api/auth/passkeys")
+    async def list_passkeys() -> dict[str, Any]:
+        """Passkey metadata for all identities (admin; no key material)."""
+        svc = service()
+        return {
+            "passkeys": [
+                {
+                    "credential_id": p.credential_id,
+                    "token_id": p.token_id,
+                    "label": p.label,
+                    "created_at": p.created_at,
+                    "sign_count": p.sign_count,
+                    "transports": p.transports,
+                }
+                for p in svc.list_passkeys()
+            ]
+        }
 
     @app.post("/api/auth/passkey/register/options")
     async def passkey_register_options(
