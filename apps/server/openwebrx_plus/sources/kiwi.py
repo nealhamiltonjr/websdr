@@ -19,26 +19,30 @@ How it maps onto the Source contract:
   * Tuning is remote: ``spawn(center_freq=...)`` retunes the Kiwi via the
     ``SET mod=IQ freq=...`` message.
 
-Protocol shape (jks KiwiSDR websocket protocol, as used by kiwiclient and
-OpenWebRX's historic KiwiSDR source):
+Protocol shape (verified live 2026-12-25 against boomerthedog.com, a
+ZynqSDR/Web-888 Kiwi-protocol server — banner, ``/VER`` JSON, ``MSG``
+negotiation; vanilla KiwiSDR servers speak the same flow):
 
-  * Text messages, space-separated ``key=value`` pairs, both directions.
-  * Client connects to ``ws://host:port/``, identifies with ``WHO am_I=...``
-    and ``SET auth t=<unix-time>`` (newer firmware), then tunes with
-    ``SET mod=IQ freq=<kHz> low_cut=<Hz> high_cut=<Hz>``.
-  * Audio-rate negotiation: the server may propose ``SET AR in=... out=...``;
-    the client confirms with ``SET AR OK in=... out=...``.
-  * IQ arrives as binary messages: a 4-byte header (u16 LE sequence number,
-    flags, rx channel) followed by interleaved int16 LE I/Q pairs.
+  * ``GET /VER`` returns JSON with a ``ts`` connection stamp; the client
+    then opens ``ws://host:port/kiwi/<ts>/SND`` (millisecond fallback if
+    ``/VER`` is unavailable, as the browser client does).
+  * On the SND socket: ``WHO am_I=<user>``, then
+    ``SET auth t=kiwi p=<password-or-#>``. The server replies with binary
+    ``MSG k=v`` frames (``badp=0`` = auth OK) — ``t=`` is the connection
+    *type*, not a timestamp (an early version of this client sent unix
+    time there and every real server dropped it with ``badp=1``).
+  * Only after ``badp=0``: ``SET mod=IQ low_cut=.. high_cut=.. freq=<kHz>``.
+    The server replies ``MSG audio_init=.. audio_rate=<in> ..`` and the
+    client confirms ``SET AR OK in=<in> out=<our rate>``; audio/IQ then
+    flows as binary frames (4-byte header + interleaved int16 LE I/Q).
+  * ``SET keepalive`` every few seconds or the server drops the socket.
+  * Runtime gain (from the Kiwi browser client's ``set_agc``):
+    ``SET agc=0 manGain=<dB>`` / ``SET agc=1`` for auto.
 
-BRING-UP NOTE (same policy as the SDRplay cdef in ADR-004): this dev box
-has no network route to a live Kiwi, so the handshake literals above are
-verified against the in-repo fake server (tests/test_kiwi_driver.py), which
-codifies the expected behavior. On the FIRST connection to a real receiver,
-verify: (a) handshake acceptance, (b) ``SET AR`` rate semantics, (c) the
-binary header layout, and (d) whether ``iq_sample_rate`` must be one of a
-fixed set. Adjust the ``_*`` constants below if needed — they are the only
-protocol literals in the file.
+The in-repo fake (tests/test_kiwi_driver.py) codifies this flow;
+``tests/test_kiwi_driver.py`` header notes the earlier guessed literals
+(``SET auth t=<unix>``, root-path socket, ``SET AR out=`` request) were
+wrong and were replaced after live bring-up.
 """
 
 from __future__ import annotations
@@ -49,6 +53,7 @@ from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from typing import Any
 
+import httpx
 import numpy as np
 import structlog
 import websockets
@@ -59,13 +64,14 @@ from .base import SourceInfo
 
 log = structlog.get_logger(__name__)
 
-# --- Protocol literals (single place to fix after first live bring-up) -----
+# --- Protocol literals (verified live 2026-12-25, see module docstring) ---
 _WHO_FMT = "WHO am_I={user}"
-_AUTH_FMT = "SET auth t={ts}"
+_AUTH_FMT = "SET auth t=kiwi p={pwd}"  # t= is the connection TYPE, not a time
 _SET_MOD_IQ_FMT = "SET mod=IQ low_cut={low} high_cut={high} freq={freq_khz}"
-_SET_AR_REQUEST_FMT = "SET AR out={rate}"  # our rate request
-_SET_AR_CONFIRM_FMT = "SET AR OK in={in_rate} out={out_rate}"  # reply to proposal
+_SET_AR_CONFIRM_FMT = "SET AR OK in={in_rate} out={out_rate}"  # reply to MSG audio_rate=
 _AUDIO_HEADER_BYTES = 4  # u16 LE seq + flags + rx-channel
+_KEEPALIVE_S = 4.0
+_AUTH_TIMEOUT_S = 5.0
 
 
 @dataclass
@@ -119,14 +125,31 @@ class KiwiSdrSource:
         # for the rate the Kiwi will actually stream at.
         self.fixed_sample_rate: int = self.iq_sample_rate
         # Slice-6.5: runtime-gain connection storage. Set in spawn() after
-        # the websocket opens; cleared in the finally block. The Kiwi
-        # protocol uses 'SET AGC=<0|1>' and 'SET GAIN=<dB>' text messages.
+        # the websocket opens; cleared in the finally block. Gain is sent
+        # as 'SET agc=0 manGain=<dB>' / 'SET agc=1' (browser set_agc format).
         self._connection: Any = None
+        self._ar_replied_rate: int = 0
 
     @property
-    def _uri(self) -> str:
-        scheme = "wss" if self.use_tls else "ws"
-        return f"{scheme}://{self.host}:{self.port}/"
+    def _scheme(self) -> str:
+        return "wss" if self.use_tls else "ws"
+
+    async def _fetch_conn_tstamp(self) -> str:
+        """GET /VER → server connection stamp for the /kiwi/<ts>/SND path.
+
+        Falls back to local millisecond time (exactly what the Kiwi
+        browser client does if /VER is unavailable).
+        """
+        try:
+            async with httpx.AsyncClient(timeout=self.connect_timeout) as client:
+                resp = await client.get(f"{self._scheme}://{self.host}:{self.port}/VER")
+                resp.raise_for_status()
+                ts = resp.json().get("ts")
+                if ts is not None:
+                    return str(ts)
+        except Exception:  # noqa: BLE001 — fallback below mirrors the web client
+            log.debug("kiwi /VER fetch failed — using local timestamp", exc_info=True)
+        return str(int(time.time() * 1000))
 
     async def spawn(
         self,
@@ -164,13 +187,15 @@ class KiwiSdrSource:
             ),
         )
 
+        conn_ts = await self._fetch_conn_tstamp()
+        uri = f"{self._scheme}://{self.host}:{self.port}/kiwi/{conn_ts}/SND"
         try:
             connection: Any = await asyncio.wait_for(
-                websockets.connect(self._uri, open_timeout=self.connect_timeout),
+                websockets.connect(uri, open_timeout=self.connect_timeout),
                 timeout=self.connect_timeout + 2.0,
             )
             # Slice-6.5: stash the connection so set_runtime_gain() can
-            # send 'SET AGC=' / 'SET GAIN=' text messages on the live ws.
+            # send 'SET agc=.. manGain=..' text messages on the live ws.
             self._connection = connection
         except TimeoutError:
             raise RuntimeError(
@@ -182,16 +207,21 @@ class KiwiSdrSource:
                 f"cannot reach KiwiSDR {self.host}:{self.port}: {exc}"
             ) from exc
 
+        keepalive: asyncio.Task[None] | None = None
         try:
             await connection.send(_WHO_FMT.format(user=self.user))
-            auth = _AUTH_FMT.format(ts=int(time.time()))
-            if self.password:
-                auth += f" p={self.password}"
-            await connection.send(auth)
+            from urllib.parse import quote
+
+            pwd = quote(self.password, safe="") if self.password else "#"
+            await connection.send(_AUTH_FMT.format(pwd=pwd))
+            # Wait for the auth verdict (MSG badp=0) before tuning — real
+            # servers set up identity/config during this window and close
+            # sockets that tune before authenticating.
+            await self._wait_for_auth(connection)
             await connection.send(
                 _SET_MOD_IQ_FMT.format(low=low_cut, high=high_cut, freq_khz=f"{freq_khz:.6f}")
             )
-            await connection.send(_SET_AR_REQUEST_FMT.format(rate=self.iq_sample_rate))
+            keepalive = asyncio.create_task(self._keepalive_loop(connection))
             log.info(
                 "kiwisdr streaming",
                 endpoint=f"{self.host}:{self.port}",
@@ -203,8 +233,9 @@ class KiwiSdrSource:
             buf = bytearray()
             need = self.chunk_size * 4  # int16 stereo pair = 4 bytes/sample
             async for message in connection:
-                if isinstance(message, str):
-                    await self._handle_text(connection, message)
+                text = self._msg_text(message)
+                if text is not None:
+                    await self._handle_text(connection, text)
                     continue
                 if len(message) <= _AUDIO_HEADER_BYTES:
                     continue  # header-only keepalive
@@ -221,16 +252,62 @@ class KiwiSdrSource:
             )
             return
         finally:
+            if keepalive is not None:
+                keepalive.cancel()
             await connection.close()
             # Slice-6.5: clear the runtime-gain connection handle.
             self._connection = None
 
+    @staticmethod
+    def _msg_text(message: Any) -> str | None:
+        """Return the text payload if this frame is a Kiwi MSG frame.
+
+        Real Kiwi servers send their text protocol as *binary* frames
+        starting with ``MSG ``; some send plain text frames. Audio frames
+        never start with that prefix.
+        """
+        if isinstance(message, str):
+            return message
+        if isinstance(message, (bytes, bytearray)) and message[:4] == b"MSG ":
+            return bytes(message).decode("utf-8", "replace")
+        return None
+
+    async def _wait_for_auth(self, connection: Any) -> None:
+        """Read MSG frames until ``badp=`` arrives (or a short timeout).
+
+        Anything else arriving meanwhile (identity/config chatter) is
+        handled normally; on timeout we proceed anyway — some servers
+        omit badp on the SND socket and the mod=IQ send will surface it.
+        """
+        deadline = asyncio.get_running_loop().time() + _AUTH_TIMEOUT_S
+        while asyncio.get_running_loop().time() < deadline:
+            remaining = deadline - asyncio.get_running_loop().time()
+            try:
+                message = await asyncio.wait_for(connection.recv(), timeout=remaining)
+            except TimeoutError:
+                log.warning("kiwisdr auth timed out waiting for badp — proceeding")
+                return
+            text = self._msg_text(message)
+            if text is None:
+                continue  # pre-auth binary: discard
+            await self._handle_text(connection, text)
+            if "badp=" in text:
+                return
+
+    async def _keepalive_loop(self, connection: Any) -> None:
+        try:
+            while True:
+                await asyncio.sleep(_KEEPALIVE_S)
+                await connection.send("SET keepalive")
+        except Exception:  # noqa: BLE001 — closed/cancelled sockets end the loop
+            return
+
     def set_runtime_gain(self, gain_db: float | None) -> bool:
         """Apply a gain change while streaming (slice-6.5 RuntimeGainSource).
 
-        - ``gain_db`` numeric: send 'SET AGC=0' then 'SET GAIN=<dB>' on
-          the live websocket (the Kiwi protocol's RF-gain commands).
-        - ``None``: send 'SET AGC=1' to enable the Kiwi's server-side AGC.
+        - ``gain_db`` numeric: send 'SET agc=0 manGain=<dB>' (the browser
+          client's set_agc format) on the live websocket.
+        - ``None``: send 'SET agc=1' to enable the Kiwi's server-side AGC.
 
         Returns True when the connection is live and the request was
         dispatched (the ws send is fire-and-forget — the Kiwi echoes a
@@ -248,48 +325,43 @@ class KiwiSdrSource:
         try:
             loop = asyncio.get_event_loop()
             if gain_db is None:
-                loop.create_task(connection.send("SET AGC=1"))
+                loop.create_task(connection.send("SET agc=1"))
             else:
                 gain_int = int(round(gain_db))
-                async def _send_both() -> None:
-                    await connection.send("SET AGC=0")
-                    await connection.send(f"SET GAIN={gain_int}")
-                loop.create_task(_send_both())
+                loop.create_task(connection.send(f"SET agc=0 manGain={gain_int}"))
             return True
         except Exception:  # noqa: BLE001
             log.debug("kiwi runtime gain failed", exc_info=True)
             return False
 
     async def _handle_text(self, connection: Any, message: str) -> None:
-        """React to server text messages (rate proposals in particular)."""
-        parts = message.split()
-        if not parts:
-            return
-        head = parts[0].lower()
-        if head == "set" and len(parts) >= 3 and parts[1].lower() == "ar":
-            # "SET AR in=... out=..." — the server PROPOSES a sound rate;
-            # "SET AR OK ..." — the server CONFIRMS ours (don't echo back,
-            # that would ping-pong forever).
-            if parts[2].lower() == "ok":
-                return
-            kv = {}
-            for part in parts[2:]:
-                key, sep, value = part.partition("=")
-                if sep:
-                    kv[key] = value
-            out_rate = kv.get("out")
-            if out_rate is not None and out_rate.isdigit() and int(out_rate) != self.iq_sample_rate:
-                log.warning(
-                    "kiwisdr negotiated a different sound rate than requested",
-                    requested=self.iq_sample_rate,
-                    negotiated=out_rate,
-                    hint="set iq_sample_rate to match before spawning the session",
-                )
-            reply = _SET_AR_CONFIRM_FMT.format(
-                in_rate=kv.get("in", 0), out_rate=kv.get("out", 0)
-            )
-            await connection.send(reply)
-        # Everything else (WHO/ADM/LOAD/status chatter) is informational.
+        """React to server MSG frames (``MSG k=v k=v`` text payloads).
+
+        The only server→client items that need a reply: ``audio_rate=<n>``
+        (answer ``SET AR OK in=<n> out=<our rate>`` once per rate — the
+        server starts/continues audio only after this) and ``badp=<n>``
+        (auth verdict; non-zero is logged with its code). Everything else
+        (identity/config/load chatter) is informational.
+        """
+        text = message[4:] if message.startswith("MSG ") else message
+        for token in text.split():
+            key, sep, value = token.partition("=")
+            if not sep:
+                continue
+            if key == "audio_rate":
+                try:
+                    in_rate = int(float(value))
+                except ValueError:
+                    continue
+                if in_rate and in_rate != self._ar_replied_rate:
+                    self._ar_replied_rate = in_rate
+                    await connection.send(
+                        _SET_AR_CONFIRM_FMT.format(
+                            in_rate=in_rate, out_rate=self.iq_sample_rate
+                        )
+                    )
+            elif key == "badp" and value not in ("0", ""):
+                log.warning("kiwisdr auth refused", badp=value, endpoint=f"{self.host}:{self.port}")
 
     async def close(self) -> None:
         return None

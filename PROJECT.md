@@ -122,6 +122,19 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   running at `http://192.168.1.13:8073`. Next: decoder registration
   wiring, fixture generation in the runtime default, remote-receiver
   live/fake verification, benchmark harness.
+- [x] Remote-receiver live verification 2026-12-25: boomerthedog.com:8073
+  is a **ZynqSDR/Web-888 Kiwi-fork**, not vanilla OpenWebRX — correctly
+  rejected by `openwebrx_remote` (server drops the TCP connection).
+  Kiwi client rewritten to the real protocol after live bring-up
+  (`GET /VER` stamp → `/kiwi/<ts>/SND` → `SET auth t=kiwi p=#` → wait
+  `badp=0` → `SET mod=IQ` → `SET AR OK` on `MSG audio_rate` → keepalives;
+  runtime gain now `SET agc=0 manGain=..`); fake server updated to codify
+  the real flow (10/10 kiwi tests pass). Live: boomerthedog now accepts
+  auth on both sockets (`badp=0`) but closes SND at `audio_init` — a
+  fork-specific negotiation detail still to isolate with a real-browser
+  capture (known limitation, not hidden). Directories: rx.kiwisdr.com
+  is unreachable from this sandbox's egress; receiverbook's API was
+  removed upstream (our endpoint returns an honest 404 detail).
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)

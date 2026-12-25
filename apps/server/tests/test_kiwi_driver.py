@@ -1,15 +1,20 @@
 """KiwiSDR remote-source tests — against a fake Kiwi websocket server.
 
 The fake server (real ``websockets.serve`` on an ephemeral port) codifies
-the protocol behavior our client expects — the same both-ends-tested
-strategy as the fake rtl_tcp server (ADR-006 test rule: CI never talks to
-live receivers). On connect it sends identification + a sound-rate
-proposal + status chatter; once the client tunes (``SET mod=IQ``) it
-streams constant-valued int16 IQ frames behind the 4-byte header.
+the *real* KiwiSDR protocol flow (verified live 2026-12-25 against
+boomerthedog.com's Kiwi-family server): client sends ``WHO`` +
+``SET auth t=kiwi p=#``; server replies with binary ``MSG`` frames
+(``badp=0``); client tunes with ``SET mod=IQ``; server announces
+``MSG audio_rate=<n>``; client confirms ``SET AR OK in=<n> out=<rate>``;
+IQ then streams as binary frames behind the 4-byte header. (An earlier
+version of this fake codified guessed literals — root-path socket,
+``SET auth t=<unix>``, client-initiated ``SET AR out=`` — that no real
+server accepts; live bring-up corrected both sides.)
 
-These tests double as the executable spec for the BRING-UP items in
-sources/kiwi.py: if a real Kiwi behaves like FakeKiwiServer, the client
-works; if not, adjust the protocol constants in one place.
+The client first tries ``GET /VER`` for the connection stamp; against
+this fake (websocket-only server) that falls back to a millisecond
+timestamp, exactly like the browser client, and the SND path is asserted
+in the tests.
 """
 
 from __future__ import annotations
@@ -39,7 +44,9 @@ class FakeKiwiServer:
         proposal_rate: int = 12_000,
     ) -> None:
         self.messages: list[str] = []
+        self.paths: list[str] = []
         self.tuned = asyncio.Event()
+        self.ar_ok = asyncio.Event()
         self.i_val = i_val
         self.q_val = q_val
         self.frame_samples = frame_samples
@@ -59,18 +66,23 @@ class FakeKiwiServer:
             self.server = None
 
     async def _handler(self, ws: ServerConnection) -> None:
-        # Identification, rate proposal, and chatter the client must tolerate.
-        await ws.send("WHO name=fake-kiwi id=TEST version=1.748")
-        await ws.send(f"SET AR in={self.proposal_rate} out={self.proposal_rate}")
-        await ws.send("LOAD nusers=1/8")
-        await ws.send("ADM blah=1")
+        self.paths.append(ws.request.path)
         pump = asyncio.create_task(self._pump(ws))
         try:
             async for message in ws:
                 if isinstance(message, str):
                     self.messages.append(message)
-                    if message.startswith("SET mod="):
+                    if message.startswith("SET auth "):
+                        await ws.send(b"MSG client_public_ip=127.0.0.1")
+                        await ws.send(b"MSG badp=0")
+                    elif message.startswith("SET mod="):
                         self.tuned.set()
+                        await ws.send(
+                            f"MSG audio_init=0 audio_rate={self.proposal_rate} "
+                            f"sample_rate={self.proposal_rate}".encode()
+                        )
+                    elif message.startswith("SET AR OK"):
+                        self.ar_ok.set()
                 else:
                     self.messages.append(f"<binary {len(message)}>")
         finally:
@@ -80,6 +92,7 @@ class FakeKiwiServer:
 
     async def _pump(self, ws: ServerConnection) -> None:
         await self.tuned.wait()
+        await self.ar_ok.wait()
         samples = np.empty(self.frame_samples * 2, dtype=np.int16)
         samples[0::2] = self.i_val
         samples[1::2] = self.q_val
@@ -123,14 +136,19 @@ class TestKiwiSdrSource:
 
             await asyncio.sleep(0.25)  # let the recorder flush (flake-safe)
             assert any(m.startswith("WHO am_I=openwebrx_plus") for m in server.messages)
+            # Real auth form: t= is the connection type, p=# = no password.
+            assert "SET auth t=kiwi p=#" in server.messages
+            # SND socket path carries the connection stamp.
+            assert server.paths and "/kiwi/" in server.paths[0] and server.paths[0].endswith("/SND")
             mod_msgs = [m for m in server.messages if m.startswith("SET mod=")]
             assert mod_msgs, server.messages
             assert "freq=14207.000000" in mod_msgs[0]  # kHz, 6 decimals
             assert "low_cut=-6000" in mod_msgs[0]  # full 12 kHz band
             assert "high_cut=6000" in mod_msgs[0]
-            # The client requests its rate and confirms the server's proposal.
-            assert "SET AR out=12000" in server.messages
+            # The client confirms the server's announced audio_rate; it does
+            # not send a rate request of its own.
             assert "SET AR OK in=12000 out=12000" in server.messages
+            assert not any(m.startswith("SET AR out=") for m in server.messages)
         finally:
             if gen is not None:
                 await gen.aclose()
@@ -158,7 +176,7 @@ class TestKiwiSdrSource:
             assert "freq=3570.000000" in mod_msgs[0]
             assert "low_cut=-2000" in mod_msgs[0]  # 4 kHz band centered
             assert "high_cut=2000" in mod_msgs[0]
-            assert "SET AR out=8000" in server.messages
+            assert "SET AR OK in=8000 out=8000" in server.messages
         finally:
             if gen is not None:
                 await gen.aclose()

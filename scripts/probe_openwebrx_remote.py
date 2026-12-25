@@ -112,8 +112,8 @@ async def probe(url: str, seconds: float, tune: int | None, mode: str | None) ->
         if fft_count == 0:
             print("    !! no FFT frames — check fft_compression / server config")
             status = 1
-    except RuntimeError as exc:
-        print(f"    !! {exc}")
+    except Exception as exc:  # RuntimeError, websockets errors, EOFError, ...
+        print(f"    !! {type(exc).__name__}: {exc}")
         status = 1
     finally:
         await gen.aclose()
