@@ -56,12 +56,21 @@ def test_ws_fft_frame_wire_format(client: TestClient) -> None:
         assert binary_frame is not None, "no binary FFT frame received in 5 attempts"
         assert len(binary_frame) > FFT_HEADER_SIZE_BYTES, "frame too small"
 
-        # Parse the 32-byte header.
-        (magic, version, rx_hash, center_freq, sample_rate, min_db, max_db, bin_count) = (
-            struct.unpack("<IIIffffI", binary_frame[:FFT_HEADER_SIZE_BYTES])
-        )
+        # Parse the 56-byte v2 header.
+        (
+            magic,
+            version,
+            rx_hash,
+            center_freq,
+            sample_rate,
+            seq,
+            sample_index,
+            min_db,
+            max_db,
+            bin_count,
+        ) = struct.unpack("<IIIQQQQffI", binary_frame[:FFT_HEADER_SIZE_BYTES])
         assert magic == FFT_HEADER_MAGIC
-        assert version == FFT_HEADER_VERSION
+        assert version == FFT_HEADER_VERSION == 2
         assert rx_hash != 0
         assert center_freq == 14_150_000  # baked hf_20m_evening fixture
         assert sample_rate == 250_000
@@ -69,8 +78,8 @@ def test_ws_fft_frame_wire_format(client: TestClient) -> None:
         assert max_db == -20.0
         assert bin_count > 0
 
-        # Body: binCount * 4 bytes of float32.
+        # Body: binCount * 2 bytes of int16 centi-dB.
         body_len = len(binary_frame) - FFT_HEADER_SIZE_BYTES
-        assert body_len == bin_count * 4, (
-            f"body len {body_len} != binCount {bin_count} * 4 = {bin_count * 4}"
+        assert body_len == bin_count * 2, (
+            f"body len {body_len} != binCount {bin_count} * 2 = {bin_count * 2}"
         )

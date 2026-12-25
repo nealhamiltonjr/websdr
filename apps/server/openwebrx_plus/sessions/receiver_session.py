@@ -63,28 +63,30 @@ from ..sources.wideband import IqHub, destroy_hub, get_or_create_hub
 log = structlog.get_logger(__name__)
 
 # Wire-format constants — MUST match packages/shared-types/src/fft.ts
+# Protocol v2 (slice-70): u64 Hz (float32 quantized tuning above ~16 MHz),
+# per-channel seq + first-sample-index (loss/jitter measurable client-side),
+# int16 centi-dB bins (half the v1 float32 body, 0.01 dB resolution).
 FFT_HEADER_MAGIC = 0x4F465257  # "WRFO"
-FFT_HEADER_VERSION = 1
-FFT_HEADER_SIZE_BYTES = 32
+FFT_HEADER_VERSION = 2
+FFT_HEADER_SIZE_BYTES = 56
 
-# struct.pack format: < little-endian, I=u32, f=f32
-# 8 fields: magic(u32) version(u32) rxIdHash(u32) centerFreq(f32) sampleRate(f32)
-#           minDb(f32) maxDb(f32) binCount(u32)  → 8 × 4 = 32 bytes
-_HEADER_PACK_FMT = "<IIIffffI"
+# <IIIQQQQffI: magic version rxIdHash centerHz(u64) sampleRate(u64) seq(u64)
+#              sampleIndex(u64) minDb maxDb binCount  → 12+32+8+4 = 56 bytes
+_HEADER_PACK_FMT = "<IIIQQQQffI"
 
-# Slice-22: secondary FFT wire format. Same layout as the primary FFT
-# (32-byte header + bin body), distinct magic so the frontend WS demux
-# routes the frames to a separate stream. MUST match
-# packages/shared-types/src/fft.ts.
+# Slice-22: secondary FFT wire format. Same v2 layout as the primary FFT,
+# distinct magic so the frontend WS demux routes the frames to a separate
+# stream. MUST match packages/shared-types/src/fft.ts.
 SECONDARY_FFT_HEADER_MAGIC = 0x46535257  # "WRSF"
-SECONDARY_FFT_HEADER_VERSION = 1
-SECONDARY_FFT_HEADER_SIZE_BYTES = 32
+SECONDARY_FFT_HEADER_VERSION = 2
+SECONDARY_FFT_HEADER_SIZE_BYTES = 56
 
 # Wire-format constants — MUST match packages/shared-types/src/audio.ts
+# v2 adds seq(u64) + sampleIndex(u64): "<IIIIQQ" = 32 bytes.
 AUDIO_HEADER_MAGIC = 0x41554449  # "AUDI"
-AUDIO_HEADER_VERSION = 1
-AUDIO_HEADER_SIZE_BYTES = 16
-AUDIO_PACK_FMT = "<IIII"  # magic version sampleRate frameCount
+AUDIO_HEADER_VERSION = 2
+AUDIO_HEADER_SIZE_BYTES = 32
+AUDIO_PACK_FMT = "<IIIIQQ"  # magic version sampleRate frameCount seq sampleIndex
 AUDIO_SAMPLE_RATE = 8000  # Hz, mono Int16 PCM
 
 # ADR-002 DSP+AI cascade — the four-mode control surface. raw + classic are
@@ -164,6 +166,15 @@ class ReceiverSession:
     _gain_caps: tuple[tuple[float, float] | None, bool] | None = field(
         default=None, init=False, repr=False
     )
+    # Protocol-v2 stream counters. Seq increments per *drained* frame
+    # (including fps-throttled FFT frames we don't broadcast) so clients
+    # can measure loss/gaps; sample_index advances by frame size.
+    _fft_seq: int = field(default=0, init=False, repr=False)
+    _fft_sample_next: int = field(default=0, init=False, repr=False)
+    _secondary_seq: int = field(default=0, init=False, repr=False)
+    _secondary_sample_next: int = field(default=0, init=False, repr=False)
+    _audio_seq: int = field(default=0, init=False, repr=False)
+    _audio_sample_next: int = field(default=0, init=False, repr=False)
 
     def __post_init__(self) -> None:
         # Stable hash of the receiver_id (32-bit, for wire format).
@@ -428,8 +439,15 @@ class ReceiverSession:
                     if self._fft_chain is not None:
                         self._fft_chain.feed(iq_bytes)
                         for frame in self._fft_chain.drain():
+                            # Seq/sample advance per drained frame (even
+                            # fps-dropped ones) so clients can see gaps.
+                            seq, sidx = self._fft_seq, self._fft_sample_next
+                            self._fft_seq += 1
+                            self._fft_sample_next += self.fft_size
                             if now - last_bcast >= frame_interval:
-                                await self._broadcast(self._pack_fft_frame(frame.bins))
+                                await self._broadcast(
+                                    self._pack_fft_frame(frame.bins, seq, sidx)
+                                )
                                 last_bcast = now
                             # else: surplus frame intentionally dropped (fps cap)
                     if self._audio_chain is not None:
@@ -450,7 +468,16 @@ class ReceiverSession:
                                 else:
                                     arr = np.asarray(pcm, dtype="<i2").copy()
                                 pcm = self._ai_denoiser.feed(arr)
-                            await self._broadcast(self._pack_audio_frame(pcm))
+                            n_samples = (
+                                len(pcm) // 2 if isinstance(pcm, memoryview) else int(pcm.size)
+                            )
+                            await self._broadcast(
+                                self._pack_audio_frame(
+                                    pcm, AUDIO_SAMPLE_RATE, self._audio_seq, self._audio_sample_next
+                                )
+                            )
+                            self._audio_seq += 1
+                            self._audio_sample_next += n_samples
         except Exception as exc:
             log.exception("receiver stream error", receiver_id=self.receiver_id, error=str(exc))
 
@@ -734,7 +761,10 @@ class ReceiverSession:
                         self.min_db = float(frame.min_db)
                     if frame.max_db is not None:
                         self.max_db = float(frame.max_db)
-                    await self._broadcast(self._pack_fft_frame(frame.bins))
+                    seq, sidx = self._fft_seq, self._fft_sample_next
+                    self._fft_seq += 1
+                    self._fft_sample_next += len(frame.bins)
+                    await self._broadcast(self._pack_fft_frame(frame.bins, seq, sidx))
                 elif isinstance(frame, RemoteSecondaryFftFrame):
                     # Slice-22: forward the secondary FFT frame as a
                     # separate "WRSF" wire frame so the frontend WS demux
@@ -742,11 +772,22 @@ class ReceiverSession:
                     # update self.center_freq / sample_rate from the
                     # secondary — those describe the demod channel, not
                     # the wideband span the primary FFT covers.
-                    await self._broadcast(self._pack_secondary_fft_frame(frame))
+                    seq, sidx = self._secondary_seq, self._secondary_sample_next
+                    self._secondary_seq += 1
+                    self._secondary_sample_next += len(frame.bins)
+                    await self._broadcast(self._pack_secondary_fft_frame(frame, seq, sidx))
                 elif isinstance(frame, RemoteAudioFrame):
+                    n_samples = int(frame.pcm.size)
                     await self._broadcast(
-                        self._pack_audio_frame(frame.pcm, int(frame.sample_rate))
+                        self._pack_audio_frame(
+                            frame.pcm,
+                            int(frame.sample_rate),
+                            self._audio_seq,
+                            self._audio_sample_next,
+                        )
                     )
+                    self._audio_seq += 1
+                    self._audio_sample_next += n_samples
                 elif isinstance(frame, RemoteDecoderEvent):
                     # Slice-32: forward the remote decoder event to all
                     # local WS subscribers in the same JSON envelope
@@ -781,34 +822,48 @@ class ReceiverSession:
     # Wire-format packing (pycsdr output → binary ws frames)
     # ------------------------------------------------------------------
 
-    def _pack_fft_frame(self, bins: memoryview | np.ndarray) -> bytes:
-        """Pack one FFT frame into the binary wire format.
+    @staticmethod
+    def _quantize_bins(bins: memoryview | np.ndarray) -> bytes:
+        """float32 dB bins → int16 centi-dB body (protocol v2)."""
+        # NOTE: np.asarray(memoryview_of_bytes, dtype=float32) would cast
+        # byte-wise; interpret the raw buffer as float32 via frombuffer.
+        arr = np.frombuffer(bins, dtype="<f4") if isinstance(bins, memoryview) else np.asarray(bins, dtype=np.float32)
+        scaled: np.ndarray = np.clip(np.rint(arr * 100.0), -32768, 32767).astype("<i2")
+        return scaled.tobytes()
+
+    def _pack_fft_frame(
+        self, bins: memoryview | np.ndarray, seq: int, sample_index: int
+    ) -> bytes:
+        """Pack one FFT frame (protocol v2 header + int16 centi-dB bins).
 
         ``bins`` is ``fft_size`` float32 dB power values (DC-centered by
-        pycsdr's FftSwap), exactly matching the slice-1 numpy output
-        format — clients see no difference. Remote display frames pass the
-        same values as float32 ndarrays.
+        pycsdr's FftSwap). Remote display frames pass the same values as
+        float32 ndarrays.
         """
         header = struct.pack(
             _HEADER_PACK_FMT,
             FFT_HEADER_MAGIC,
             FFT_HEADER_VERSION,
             self._receiver_id_hash,
-            float(self.center_freq),
-            float(self.sample_rate),
+            int(self.center_freq),
+            int(self.sample_rate),
+            int(seq),
+            int(sample_index),
             float(self.min_db),
             float(self.max_db),
             self.fft_size,
         )
-        return header + bytes(bins)
+        return header + self._quantize_bins(bins)
 
-    def _pack_secondary_fft_frame(self, frame: RemoteSecondaryFftFrame) -> bytes:
+    def _pack_secondary_fft_frame(
+        self, frame: RemoteSecondaryFftFrame, seq: int, sample_index: int
+    ) -> bytes:
         """Pack one secondary FFT frame into the binary wire format.
 
-        Slice-22: same 32-byte header layout as the primary, distinct
-        magic ("WRSF"). The center_freq / sample_rate come from the
-        remote's ``secondary_config`` JSON message — they describe the
-        DEMOD channel (much narrower than the wideband span).
+        Slice-22: same v2 header layout as the primary, distinct magic
+        ("WRSF"). The center_freq / sample_rate come from the remote's
+        ``secondary_config`` JSON message — they describe the DEMOD
+        channel (much narrower than the wideband span).
         """
         bins = frame.bins
         header = struct.pack(
@@ -816,16 +871,22 @@ class ReceiverSession:
             SECONDARY_FFT_HEADER_MAGIC,
             SECONDARY_FFT_HEADER_VERSION,
             self._receiver_id_hash,
-            float(frame.center_freq),
-            float(frame.sample_rate),
+            int(frame.center_freq),
+            int(frame.sample_rate),
+            int(seq),
+            int(sample_index),
             float(frame.min_db) if frame.min_db is not None else 0.0,
             float(frame.max_db) if frame.max_db is not None else 0.0,
             len(bins),
         )
-        return header + bytes(bins)
+        return header + self._quantize_bins(bins)
 
     def _pack_audio_frame(
-        self, pcm: memoryview | np.ndarray, sample_rate: int = AUDIO_SAMPLE_RATE
+        self,
+        pcm: memoryview | np.ndarray,
+        sample_rate: int = AUDIO_SAMPLE_RATE,
+        seq: int = 0,
+        sample_index: int = 0,
     ) -> bytes:
         """Pack one audio frame into the binary wire format.
 
@@ -846,6 +907,8 @@ class ReceiverSession:
             AUDIO_HEADER_VERSION,
             sample_rate,
             frame_count,
+            int(seq),
+            int(sample_index),
         )
         return header + pcm_bytes
 

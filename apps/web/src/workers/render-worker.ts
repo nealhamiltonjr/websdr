@@ -82,6 +82,8 @@ class RenderHost {
       bins,
       centerFreq,
       sampleRate,
+      seq: 0,
+      sampleIndex: 0,
       minDb: 0,
       maxDb: 0,
     };

@@ -877,16 +877,18 @@ async def test_secondary_fft_session_forwards_as_wrsf_wire_frame(fake_rx):
         assert wrsf_frames, (
             "expected at least one WRSF frame on the WS broadcast"
         )
-        # Parse the first one's header to verify the layout.
+        # Parse the first one's v2 header to verify the layout.
         import struct as _struct
-        magic, ver, rx_hash, center, samp_rate, min_db, max_db, n_bins = (
-            _struct.unpack("<IIIffffI", wrsf_frames[0][:32])
+        magic, ver, rx_hash, center, samp_rate, seq, sidx, min_db, max_db, n_bins = (
+            _struct.unpack("<IIIQQQQffI", wrsf_frames[0][:56])
         )
         # Magic is the SECONDARY_FFT_HEADER_MAGIC constant — check the bytes.
         assert magic == 0x46535257, f"magic was {magic:#x}, expected WRSF"
+        assert ver == 2
         assert n_bins == fake_rx.secondary_fft_size
         assert int(center) == fake_rx.secondary_center_freq
         assert int(samp_rate) == fake_rx.secondary_samp_rate
+        assert len(wrsf_frames[0]) == 56 + n_bins * 2
     finally:
         await session.stop()
 
@@ -1033,23 +1035,23 @@ async def test_session_display_path_end_to_end(fake_rx):
     while loop.time() < deadline and not (got_fft and got_audio):
         frame = await asyncio.wait_for(q.get(), timeout=deadline - loop.time())
         if frame[:4] == struct.pack("<I", FFT_HEADER_MAGIC):
-            (magic, version, rx_hash, center, rate, min_db, max_db, bins) = struct.unpack(
-                "<IIIffffI", frame[:32]
+            (magic, version, rx_hash, center, rate, seq, sidx, min_db, max_db, bins) = (
+                struct.unpack("<IIIQQQQffI", frame[:56])
             )
-            assert magic == FFT_HEADER_MAGIC and version == 1
-            assert center == 3_568_000.0
-            assert rate == 240_000.0
+            assert magic == FFT_HEADER_MAGIC and version == 2
+            assert center == 3_568_000
+            assert rate == 240_000
             assert bins == 256
-            assert (len(frame) - 32) == 256 * 4
+            assert (len(frame) - 56) == 256 * 2
             got_fft = True
             # remote waterfall_levels win over session defaults
             assert min_db == -90.0 and max_db == -20.0
         elif frame[:4] == struct.pack("<I", AUDIO_HEADER_MAGIC):
-            (magic, version, rate, count) = struct.unpack("<IIII", frame[:16])
-            assert magic == AUDIO_HEADER_MAGIC and version == 1
+            (magic, version, rate, count, seq, sidx) = struct.unpack("<IIIIQQ", frame[:32])
+            assert magic == AUDIO_HEADER_MAGIC and version == 2
             assert rate == 12_000  # remote output rate carried in the header
             assert count == 480
-            assert len(frame) == 16 + 480 * 2
+            assert len(frame) == 32 + 480 * 2
             got_audio = True
 
     assert got_fft and got_audio

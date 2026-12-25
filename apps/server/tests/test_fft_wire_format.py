@@ -1,11 +1,11 @@
 """Tests for the binary FFT wire format packing in receiver_session.py.
 
 Verifies the contract defined in packages/shared-types/src/fft.ts:
-  - Header is 32 bytes
+  - Header is 56 bytes (protocol v2, slice-70)
   - Magic = 0x4F465257
-  - Version = 1
-  - Field offsets and types match the spec
-  - Body is binCount * 4 bytes of float32
+  - Version = 2
+  - Field offsets and types match the spec (u64 Hz/seq/sampleIndex)
+  - Body is binCount * 2 bytes of int16 centi-dB
 
 Slice-3: the FFT is now computed by the pycsdr FftChain (Fft →
 LogAveragePower → FftSwap, all SIMD C++). These tests drive the chain
@@ -23,6 +23,7 @@ import numpy as np
 import pytest
 
 from openwebrx_plus.sessions.receiver_session import (
+    AUDIO_HEADER_VERSION,
     AUDIO_SAMPLE_RATE,
     FFT_HEADER_MAGIC,
     FFT_HEADER_SIZE_BYTES,
@@ -32,7 +33,7 @@ from openwebrx_plus.sessions.receiver_session import (
 from openwebrx_plus.sources.simulated import SimulatedSource
 
 # Must match the frontend constant in packages/shared-types/src/fft.ts
-EXPECTED_TS_HEADER_SIZE_BYTES = 32
+EXPECTED_TS_HEADER_SIZE_BYTES = 56
 
 
 def _make_test_session() -> ReceiverSession:
@@ -75,7 +76,10 @@ def _start_and_feed(session: ReceiverSession, chunks: list[np.ndarray], timeout:
         deadline = time.time() + timeout
         frames: list[bytes] = []
         while time.time() < deadline and not frames:
-            frames = [session._pack_fft_frame(f.bins) for f in chain.drain()]
+            frames = [
+                session._pack_fft_frame(f.bins, i, i * session.fft_size)
+                for i, f in enumerate(chain.drain())
+            ]
             if not frames:
                 time.sleep(0.02)
         return frames
@@ -101,24 +105,35 @@ def test_frame_packing_round_trips() -> None:
     assert frames, "pycsdr FftChain produced no frames"
 
     frame = frames[0]
-    # Header + body.
-    assert len(frame) == FFT_HEADER_SIZE_BYTES + n * 4
+    # Header + body (int16 centi-dB).
+    assert len(frame) == FFT_HEADER_SIZE_BYTES + n * 2
 
-    # Parse header — 8 fields: magic version rx_hash center_freq sample_rate min_db max_db bin_count
-    (magic, version, rx_hash, center_freq, sample_rate, min_db, max_db, bin_count) = (
-        struct.unpack("<IIIffffI", frame[:FFT_HEADER_SIZE_BYTES])
-    )
+    # Parse header — v2: magic version rx_hash centerHz(u64) rate(u64)
+    # seq(u64) sampleIndex(u64) min_db max_db bin_count
+    (
+        magic,
+        version,
+        rx_hash,
+        center_freq,
+        sample_rate,
+        seq,
+        sample_index,
+        min_db,
+        max_db,
+        bin_count,
+    ) = struct.unpack("<IIIQQQQffI", frame[:FFT_HEADER_SIZE_BYTES])
     assert magic == FFT_HEADER_MAGIC
-    assert version == FFT_HEADER_VERSION
+    assert version == FFT_HEADER_VERSION == 2
     assert rx_hash != 0
     assert center_freq == 14_205_000
     assert sample_rate == 2_400_000
+    assert seq == 0 and sample_index == 0
     assert min_db == -100.0
     assert max_db == -20.0
     assert bin_count == n
 
-    # Parse body.
-    bins = np.frombuffer(frame[FFT_HEADER_SIZE_BYTES:], dtype=np.float32)
+    # Parse body (dequantize centi-dB → dB).
+    bins = np.frombuffer(frame[FFT_HEADER_SIZE_BYTES:], dtype="<i2").astype(np.float32) / 100.0
     assert len(bins) == n
 
     # A full-scale complex sine must produce a strong peak. pycsdr's
@@ -143,7 +158,7 @@ def test_short_chunks_still_frame() -> None:
 
     frames = _start_and_feed(session, chunks)
     assert frames, "no frames from accumulated short chunks"
-    bin_count = struct.unpack("<I", frames[0][28:32])[0]
+    bin_count = struct.unpack("<I", frames[0][52:56])[0]
     assert bin_count == session.fft_size
 
 
@@ -174,19 +189,23 @@ async def test_session_streams_fft_and_audio() -> None:
         assert fft_frame is not None, "no FFT frame received"
         assert audio_frame is not None, "no audio frame received"
 
-        # FFT frame: 32-byte header + 256 bins × 4 bytes.
-        (magic, version, rx_hash, cf, sr, min_db, max_db, bin_count) = struct.unpack(
-            "<IIIffffI", fft_frame[:32]
+        # FFT frame (v2): 56-byte header + 256 bins × 2 bytes (centi-dB).
+        (magic, version, rx_hash, cf, sr, seq, sidx, min_db, max_db, bin_count) = struct.unpack(
+            "<IIIQQQQffI", fft_frame[:56]
         )
         assert magic == FFT_HEADER_MAGIC
+        assert version == 2
         assert bin_count == session.fft_size
-        assert len(fft_frame) == 32 + bin_count * 4
+        assert len(fft_frame) == 56 + bin_count * 2
 
-        # Audio frame: 16-byte header + int16 PCM.
-        (a_magic, a_version, a_rate, a_count) = struct.unpack("<IIII", audio_frame[:16])
+        # Audio frame (v2): 32-byte header + int16 PCM, seq/sampleIndex present.
+        (a_magic, a_version, a_rate, a_count, a_seq, a_sidx) = struct.unpack(
+            "<IIIIQQ", audio_frame[:32]
+        )
         assert a_magic == 0x41554449
-        assert a_version == 1
+        assert a_version == AUDIO_HEADER_VERSION == 2
         assert a_rate == AUDIO_SAMPLE_RATE
-        assert len(audio_frame) == 16 + a_count * 2
+        assert a_seq >= 0 and a_sidx >= 0
+        assert len(audio_frame) == 32 + a_count * 2
     finally:
         await session.stop()

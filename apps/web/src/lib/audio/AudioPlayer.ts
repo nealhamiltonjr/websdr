@@ -18,11 +18,13 @@
  */
 
 import { createSignal, onCleanup } from 'solid-js';
+import { reportClientEvent } from '../debugBeacon';
 import { loadRNNoiseModule } from '../denoise/RNNoiseLoader';
 
-/** URL of the worklet processor. Vite serves public/ verbatim at the
- *  site root, so this path resolves in both dev and prod. */
-const RNNOISE_WORKLET_URL = '/worklets/rnnoise-processor.js';
+/** URL of the worklet processor. Vite serves public/ verbatim under the
+ *  configured base, so prefix with BASE_URL (dev "/" → /worklets/...,
+ *  prod "/app/" → /app/worklets/...). */
+const RNNOISE_WORKLET_URL = `${import.meta.env.BASE_URL}worklets/rnnoise-processor.js`;
 
 export interface AudioPlayer {
   /** Whether audio is currently muted. UI binding. */
@@ -39,8 +41,10 @@ export interface AudioPlayer {
   toggleMute: () => void;
   /** Set master volume (0..1). */
   setVolume: (v: number) => void;
-  /** Push a new PCM frame into the playback queue. No-op if disabled. */
-  enqueue: (samples: Int16Array, sampleRate: number) => void;
+  /** Push a new PCM frame into the playback queue. No-op if disabled.
+   *  `seq` (protocol v2) enables gap detection → resync + flight-recorder
+   *  warning instead of a silent click/glitch. */
+  enqueue: (samples: Int16Array, sampleRate: number, seq?: number) => void;
   /** Enable client-side RNNoise denoise. Loads the WASM module (slice-19
    *  loader), registers the worklet, inserts an AudioWorkletNode between
    *  source and gain. Returns false if the WASM isn't deployed (caller
@@ -63,6 +67,7 @@ export function createAudioPlayer(): AudioPlayer {
    *  `denoiseNode` (worklet path, which itself connects to `gainNode`). */
   let sinkNode: AudioNode | null = null;
   let nextStartTime = 0;
+  let lastSeq = -1;
   let workletRegistered = false;
   let workletRegistrationFailed = false;
 
@@ -126,6 +131,7 @@ export function createAudioPlayer(): AudioPlayer {
       gainNode = null;
       sinkNode = null;
       nextStartTime = 0;
+      lastSeq = -1;
       workletRegistered = false;
       workletRegistrationFailed = false;
     }
@@ -220,8 +226,20 @@ export function createAudioPlayer(): AudioPlayer {
     setClientDenoiseEnabled(false);
   }
 
-  function enqueue(samples: Int16Array, sampleRate: number) {
+  function enqueue(samples: Int16Array, sampleRate: number, seq?: number) {
     if (!ctx || !sinkNode || muted()) return;
+    if (seq !== undefined) {
+      if (lastSeq >= 0 && seq !== lastSeq + 1) {
+        // Gap/dup/out-of-order: resync playout clock and report it so the
+        // loss is visible in the flight recorder instead of a silent glitch.
+        reportClientEvent('warning', 'audio', `audio seq gap: expected ${lastSeq + 1} got ${seq}`, {
+          expected: lastSeq + 1,
+          got: seq,
+        });
+        nextStartTime = 0;
+      }
+      lastSeq = seq;
+    }
     // Convert Int16 PCM to Float32 in [-1, 1].
     const f32 = new Float32Array(samples.length);
     for (let i = 0; i < samples.length; i++) {

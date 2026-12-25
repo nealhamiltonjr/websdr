@@ -1526,3 +1526,18 @@ Stage Summary:
 - Server tests: 768 + 2 registry tests = 770 passed, 5 skipped (Docker). Ruff/mypy clean. Web unchanged (278).
 - Kiwi tests: 10/10 against the corrected fake.
 - Stack rebuilt/recreated and left running at http://192.168.1.13:8073.
+
+---
+Task ID: 70
+Agent: Muse Spark (build mode)
+Task: Streaming Protocol v2 — timestamps/sequences, u64 Hz, int16 bins (Phase 2 core).
+
+Work Log:
+- FFT/secondary headers v1(32 B, f32 Hz, f32 bins) -> v2 (56 B): u64 center/sample rates, u64 seq, u64 sampleIndex, int16 centi-dB body. Audio header 16 B -> 32 B with seq/sampleIndex. Server session counters advance per drained frame (throttled FFT drops visible as seq gaps); display/remote paths share the counters.
+- Shared-types TS (fft.ts/audio.ts) updated as single source; browser parsers dequantize centi-dB, expose seq/sampleIndex; AudioPlayer detects seq gaps -> flight-recorder warning + playout resync; RNNoise worklet URL made BASE_URL-relative (same base bug class).
+- Catch while fresh: _quantize_bins used np.asarray(memoryview, float32) which casts byte-wise (4x elements) — caught by wire-format tests, fixed via frombuffer.
+- Tests updated: test_fft_wire_format, test_ws_fft_frame, test_openwebrx_remote_driver (primary + secondary + audio headers).
+
+Stage Summary:
+- Server: 770 passed, 5 skipped. Web: 278 passed + tsc. Ruff/mypy clean (Docker).
+- Live verification on 192.168.1.13:8073: FFT frames 2104 B (56+1024*2), audio seq gaps 0 over 4 s (126 frames), metadata-on-change intact.

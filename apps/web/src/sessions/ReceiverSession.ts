@@ -200,11 +200,11 @@ export const receiverRegistry = new ReceiverSessionRegistry();
 
 // ---- Binary wire-format parser --------------------------------------------
 
-/** Parse the binary FFT wire format defined in
+/** Parse the binary FFT wire format (v2) defined in
  *  `packages/shared-types/src/fft.ts` into an FFTFrame.
  *
- *  Zero-copy: the returned `bins` Float32Array shares the underlying buffer
- *  with the input ArrayBuffer (offset 32, length binCount).
+ *  The v2 body is int16 centi-dB; it is dequantized into a fresh
+ *  Float32Array (offset 56, length binCount).
  *
  *  @param data  The raw bytes received from the SharedWorker (msg.data)
  *  @param receiverId  The receiver id (passed separately — not in the wire format)
@@ -234,23 +234,26 @@ export function parseFFTFrame(data: ArrayBuffer, receiverId: string): FFTFrame {
   // full receiverId from the separate metadata channel. We could assert they
   // match, but for slice-1 we just trust the source.
 
-  const centerFreq = view.getFloat32(FFT_OFFSET.centerFreq, true);
-  const sampleRate = view.getFloat32(FFT_OFFSET.sampleRate, true);
+  const centerFreq = Number(view.getBigUint64(FFT_OFFSET.centerFreq, true));
+  const sampleRate = Number(view.getBigUint64(FFT_OFFSET.sampleRate, true));
+  const seq = Number(view.getBigUint64(FFT_OFFSET.seq, true));
+  const sampleIndex = Number(view.getBigUint64(FFT_OFFSET.sampleIndex, true));
   const minDb = view.getFloat32(FFT_OFFSET.minDb, true);
   const maxDb = view.getFloat32(FFT_OFFSET.maxDb, true);
   const binCount = view.getUint32(FFT_OFFSET.binCount, true);
 
-  const expectedSize = FFT_HEADER_SIZE_BYTES + binCount * 4;
+  const expectedSize = FFT_HEADER_SIZE_BYTES + binCount * 2;
   if (data.byteLength < expectedSize) {
     throw new Error(
       `[parseFFTFrame] frame truncated: ${data.byteLength} bytes (need ${expectedSize} for ${binCount} bins)`,
     );
   }
 
-  // Zero-copy slice into the underlying buffer. The Float32Array shares
-  // memory with `data` — no allocation, no copy. Note: this means the buffer
-  // must not be transferred back to the worker before this view is consumed.
-  const bins = new Float32Array(data, FFT_HEADER_SIZE_BYTES, binCount);
+  // v2 body is int16 centi-dB — dequantize into the Float32Array the
+  // renderers consume (0.01 dB resolution, half the v1 float32 body).
+  const raw = new Int16Array(data, FFT_HEADER_SIZE_BYTES, binCount);
+  const bins = new Float32Array(binCount);
+  for (let i = 0; i < binCount; i++) bins[i] = raw[i] / 100;
 
   return {
     receiverId,
@@ -258,6 +261,8 @@ export function parseFFTFrame(data: ArrayBuffer, receiverId: string): FFTFrame {
     timestamp: typeof performance !== 'undefined' ? performance.now() : Date.now(),
     centerFreq,
     sampleRate,
+    seq,
+    sampleIndex,
     bins,
     minDb,
     maxDb,
@@ -270,7 +275,7 @@ export function parseFFTFrame(data: ArrayBuffer, receiverId: string): FFTFrame {
  *  `packages/shared-types/src/audio.ts` into an AudioFrame.
  *
  *  Zero-copy: the returned `samples` Int16Array shares the underlying
- *  buffer with the input ArrayBuffer (offset 16, length frameCount).
+ *  buffer with the input ArrayBuffer (offset 32, length frameCount).
  */
 export function parseAudioFrame(data: ArrayBuffer): AudioFrame {
   if (data.byteLength < AUDIO_HEADER_SIZE_BYTES) {
@@ -295,6 +300,8 @@ export function parseAudioFrame(data: ArrayBuffer): AudioFrame {
 
   const sampleRate = view.getUint32(AUDIO_OFFSET.sampleRate, true);
   const frameCount = view.getUint32(AUDIO_OFFSET.frameCount, true);
+  const seq = Number(view.getBigUint64(AUDIO_OFFSET.seq, true));
+  const sampleIndex = Number(view.getBigUint64(AUDIO_OFFSET.sampleIndex, true));
 
   const expectedSize = AUDIO_HEADER_SIZE_BYTES + frameCount * 2;
   if (data.byteLength < expectedSize) {
@@ -306,5 +313,5 @@ export function parseAudioFrame(data: ArrayBuffer): AudioFrame {
   // Zero-copy slice into the underlying buffer.
   const samples = new Int16Array(data, AUDIO_HEADER_SIZE_BYTES, frameCount);
 
-  return { sampleRate, samples };
+  return { sampleRate, samples, seq, sampleIndex };
 }

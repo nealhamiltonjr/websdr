@@ -129,7 +129,7 @@ function useSharedWorker() {
             // stream of every other receiver is ingested into its session
             // (popouts / future mixers can still use it) but not played.
             if (msg.receiverId === tuning().activeId) {
-              audioPlayer.enqueue(frame.samples, frame.sampleRate);
+              audioPlayer.enqueue(frame.samples, frame.sampleRate, frame.seq);
             }
           } catch (e) {
             console.error('[main] failed to parse audio frame', e);

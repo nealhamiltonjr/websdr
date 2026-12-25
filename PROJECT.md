@@ -144,6 +144,18 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   (201s, status sane) → detach/delete clean. Gates: server 770 passed
   / 5 skipped, ruff/mypy clean (Docker). Boomerthedog fork investigation
   parked per user direction (kiwi vanilla fix from slice-68 kept).
+- [x] Streaming Protocol v2 2026-12-25 (slice-70): WRFO/WRSF headers are
+  now 56 B with `u64` center/sample rates (float32 quantized tuning above
+  ~16 MHz — fatal for GHz work), per-channel `seq` + `sampleIndex`, and
+  int16 centi-dB bins (half the v1 body); AUDI headers are 32 B with
+  seq/sampleIndex. Server counters advance per drained frame (fps-throttled
+  FFT drops are visible as seq gaps); browser parses dequantize and the
+  AudioPlayer reports seq gaps to the flight recorder and resyncs.
+  Live-verified: FFT frames 2104 B, audio seq gaps 0 over 4 s. Gates:
+  server 770 passed, web 278 passed, ruff/mypy clean (Docker). Still
+  ahead in Phase 2: Opus, adaptive jitter buffer, congestion profiles,
+  calibration/precision settings plumbing (theme/averaging currently
+  persisted but unapplied).
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)
