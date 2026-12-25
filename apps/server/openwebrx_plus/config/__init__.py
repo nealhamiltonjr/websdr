@@ -30,7 +30,10 @@ class DSPSettings(BaseModel):
     """DSP+AI cascade settings. See ADR-002."""
 
     default_mode: Literal["raw", "classic", "ai", "cascade"] = "classic"
-    enable_deepfilternet: bool = False  # requires Rust AI module
+    # Slice-85: the Rust DeepFilterNet3 module ships in the image;
+    # this gates its promotion over the numpy denoiser (measured
+    # trade-off — see sessions/receiver_session._deepfilternet_enabled).
+    enable_deepfilternet: bool = False
     enable_rnnoise_wasm: bool = True  # client-side, no server cost
     enable_demucs: bool = False  # offline only
 

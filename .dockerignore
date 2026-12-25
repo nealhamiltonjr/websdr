@@ -1,0 +1,4 @@
+.git
+# Host-side cargo artifacts (817MB+ after a local test build) must never
+# enter the build context; the builder stage recompiles from source.
+**/target

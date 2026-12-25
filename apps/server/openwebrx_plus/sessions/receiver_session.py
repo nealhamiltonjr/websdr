@@ -105,6 +105,23 @@ DSP_MODES = ("raw", "classic", "ai", "cascade")
 AI_DSP_MODES_AVAILABLE = True
 
 
+def _deepfilternet_enabled() -> bool:
+    """Whether the Rust DeepFilterNet3 denoiser is promoted (slice-85).
+
+    The DFN3 cdylib ships in the image and is used only when the
+    operator opts in via ``DSPSettings.enable_deepfilternet`` (env
+    ``OPENWEBRX_DSP__ENABLE_DEEPFILTERNET=1`` or TOML ``[dsp]``).
+    Measured on the eval corpus (scripts/eval_denoise.py): DFN3 beats
+    the numpy spectral denoiser at input SNR ≤ 0 dB (the weak-signal
+    regime) but loses at ≥ +5 dB, so it is not silently preferred —
+    promotion awaits input-conditioning work (see worklog slice-85).
+    """
+    try:
+        return bool(Settings().dsp.enable_deepfilternet)
+    except Exception:  # noqa: BLE001 — a broken config must not break AI modes
+        return False
+
+
 def _gain_range_of(source_type: str) -> tuple[float, float] | None:
     """Manifest gain range for a source type (None = no advertised range)."""
     from ..sources import SourceRegistry
@@ -729,14 +746,24 @@ class ReceiverSession:
             # avoids the noise-floor estimate carrying stale samples.
             if mode in ("ai", "cascade"):
                 if self._ai_denoiser is None:
-                    # Slice-36: prefer the Rust cdylib when built; fall
-                    # back to the pure-numpy AIDenoiser when not. Both
-                    # share the same feed/drain/reset API.
-                    if rust_denoiser_available():
-                        self._ai_denoiser = RustAIDenoiser(
-                            frame_size=480  # RNNoise-compatible
-                        )
-                        log.info("ai denoiser: rust cdylib (native)")
+                    # Slice-36/85: use the Rust DeepFilterNet3 cdylib
+                    # when built AND promoted via
+                    # DSPSettings.enable_deepfilternet (default off —
+                    # see _deepfilternet_enabled); otherwise the
+                    # pure-numpy AIDenoiser. Native construction failure
+                    # also falls back. Both share feed/drain/reset.
+                    if rust_denoiser_available() and _deepfilternet_enabled():
+                        try:
+                            self._ai_denoiser = RustAIDenoiser(frame_size=480)
+                            log.info("ai denoiser: rust DeepFilterNet3 (native)")
+                        except Exception as exc:  # noqa: BLE001 — fall back, don't fail the mode switch
+                            log.warning(
+                                "ai denoiser: native init failed, numpy fallback",
+                                error=str(exc),
+                            )
+                            self._ai_denoiser = AIDenoiser(
+                                config=AIDenoiserConfig(sample_rate=AUDIO_SAMPLE_RATE)
+                            )
                     else:
                         self._ai_denoiser = AIDenoiser(
                             config=AIDenoiserConfig(sample_rate=AUDIO_SAMPLE_RATE)

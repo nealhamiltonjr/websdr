@@ -302,6 +302,27 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   during testing) — creating the first token from the Access panel
   or API turns enforcement on. Gates: server 804 passed, web 291
   passed, ruff/mypy/eslint clean (Docker).
+- [x] DeepFilterNet3 shipping 2026-12-25 (slice-85): real neural
+  Stage-2a in the Rust cdylib via `deep-filter-rt` 0.2.0 (pure-Rust
+  tract, embedded DFN3 weights, MIT OR Apache-2.0 — NOTICE.md added),
+  built+tested in the Docker builder and copied to
+  `/app/packages/ai-rust/target/release/` (Python search path fixed —
+  it previously resolved to `/packages/...` in the runtime layout).
+  Windowed-sinc 8↔48 kHz resampling (verified near-perfect vs ideal);
+  whole-frame output contract fixes a latent slice-18 bug (half-frame
+  hop would have played audio at half speed behind a delay-carrying
+  model). FFI entry points are catch_unwind-guarded (model panic →
+  per-frame passthrough, never silence/process death). Measured
+  (`scripts/eval_denoise.py`, lag-aligned): DFN3 beats numpy at input
+  SNR ≤0 dB (+9.1/+6.3/+2.1 dB at −10/−5/0) and on voice-like signals
+  at ≤0 dB, but loses at ≥+5 dB (speech-trained model attenuates
+  bandlimited stationary signals; 12 dB attenuation floor +
+  −20 dB threshold keep them audible). Promotion therefore stays
+  opt-in via `DSPSettings.enable_deepfilternet` (default off; numpy
+  remains AI-mode default). Gates: server 810 passed/1 skipped
+  (cdylib now in test image), Rust 17/17 in builder, ruff/mypy clean,
+  E2E 14/14 live. Still ahead: satellite UI, Rust-core spike,
+  appliance packaging, DFN input conditioning (AGC/dither research).
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)

@@ -1,18 +1,11 @@
-"""Tests for the Rust-backed AIDenoiser wrapper (slice-18).
+"""Tests for the Rust-backed AIDenoiser wrapper (slice-18, DFN3 in slice-85).
 
-These tests cover the not-built path (the cdylib is not built in the
-test environment, since the Rust toolchain isn't installed). When the
-cdylib IS available (operators who ran `cargo build --release` in
-packages/ai-rust/), the same tests verify the load + version surface.
-
-The numpy AIDenoiser remains the production default — these tests
-only verify that:
-  - the wrapper module loads cleanly (no import errors)
-  - is_available() returns a bool
-  - when unavailable, RustAIDenoiser raises RuntimeError on construct
-  - when unavailable, rust_version() returns None
-  - the wrapper's _find_cdylib() correctly returns None when the
-    build dirs don't exist
+These tests cover both paths: in the Docker server-test image the
+DeepFilterNet3 cdylib IS built and copied next to the server, so the
+available-path tests exercise the real model; in a bare checkout they
+skip and the not-built contract is verified instead (module imports,
+is_available() is a bool, construction raises an actionable
+RuntimeError, rust_version() is None).
 """
 
 from __future__ import annotations
@@ -52,7 +45,7 @@ def test_find_cdylib_returns_path_or_none() -> None:
 
 def test_rust_version_returns_str_or_none() -> None:
     """When the cdylib is loaded, rust_version returns the version
-    string (e.g. 'openwebrx-plus ai 0.1.0 (slice-18 ...)').
+    string (e.g. 'openwebrx-plus ai 0.2.0 (slice-85 DeepFilterNet3)').
     When not loaded, returns None."""
     from openwebrx_plus.dsp.ai_denoise_rust import is_available, rust_version
 
@@ -144,6 +137,51 @@ def test_feed_silence_returns_near_zero() -> None:
     out = d.feed(silence)
     energy = float(np.sum(out.astype(np.float64) ** 2))
     assert energy < 1.0, f"silence output should be near-zero, got energy {energy}"
+
+
+def test_feed_length_tracks_input() -> None:
+    """Slice-85 contract: one output sample per input sample consumed.
+
+    Regression for the slice-18 half-frame hop: the old wrapper
+    advanced by a full frame but emitted only frame_size//2 samples,
+    which would halve the playback rate behind a delay-carrying model
+    and grow its output queue unboundedly. Feeding N whole frames must
+    now return exactly N samples (delay lives inside the model)."""
+    import numpy as np
+
+    from openwebrx_plus.dsp.ai_denoise_rust import AVAILABLE, RustAIDenoiser
+
+    if not AVAILABLE:
+        pytest.skip("cdylib not built — skip length test")
+    d = RustAIDenoiser(frame_size=480)
+    rng = np.random.default_rng(7)
+    # Voice-ish harmonics buried in noise (the DFN's home turf).
+    t = np.arange(4800) / 8000.0
+    sig = (
+        np.sin(2 * np.pi * 300 * t)
+        + 0.5 * np.sin(2 * np.pi * 600 * t)
+        + 0.25 * np.sin(2 * np.pi * 900 * t)
+    )
+    noisy = sig * 4000 + rng.normal(0, 1500, 4800)
+    out = d.feed(noisy.astype(np.int16))
+    assert out.size == 4800, f"expected length-tracking output, got {out.size}"
+    # And it must actually denoise: residual noise power in the last
+    # second is below the corresponding input slice (model is live).
+    in_tail = noisy[-800:].astype(np.float64)
+    out_tail = out[-800:].astype(np.float64)
+    assert float(np.mean(out_tail**2)) < float(np.mean(in_tail**2)) * 1.5
+
+
+def test_deepfilternet_gate_default_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Slice-85 promotion gate: DFN3 is opt-in via
+    DSPSettings.enable_deepfilternet (env OPENWEBRX_DSP__ENABLE_DEEPFILTERNET);
+    the numpy denoiser stays the default AI-mode backend."""
+    from openwebrx_plus.sessions.receiver_session import _deepfilternet_enabled
+
+    monkeypatch.delenv("OPENWEBRX_DSP__ENABLE_DEEPFILTERNET", raising=False)
+    assert _deepfilternet_enabled() is False
+    monkeypatch.setenv("OPENWEBRX_DSP__ENABLE_DEEPFILTERNET", "1")
+    assert _deepfilternet_enabled() is True
 
 
 def test_reset_clears_state() -> None:

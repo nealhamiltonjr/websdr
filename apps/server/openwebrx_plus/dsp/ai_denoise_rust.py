@@ -1,43 +1,41 @@
-"""Rust-backed AI denoiser — optional swap-in for the numpy AIDenoiser.
+"""Rust-backed AI denoiser — DeepFilterNet3 via the Rust cdylib.
 
-Slice-18: the `packages/ai-rust` crate now ships a REAL spectral-
-subtraction denoiser (not a stub). The compiled `libowrx_ai.so` (or
-`.dylib` / `.dll`) exposes a C ABI matching the numpy AIDenoiser's
-``frame_size + process()`` signature.
+Slice-85: ``packages/ai-rust`` now ships REAL DeepFilterNet3 inference
+(pure-Rust tract, model embedded — see that package's NOTICE.md)
+behind the slice-18 C ABI. The compiled ``libowrx_ai.so`` (or
+``.dylib`` / ``.dll``) denoises 480-sample chunks at the session audio
+rate (8 kHz); the Rust side resamples to/from the model's 48 kHz.
 
 This module loads the cdylib via ctypes and provides ``RustAIDenoiser``,
 a drop-in replacement for the numpy ``AIDenoiser``. If the cdylib
-isn't built (e.g., the test environment, or a deployment without the
-Rust toolchain), ``RustAIDenoiser.available`` is False — the numpy
-AIDenoiser remains the default and the audio path runs unchanged.
+isn't built or fails to load, ``is_available()`` is False and the
+session falls back to the numpy spectral-subtraction AIDenoiser; a
+per-frame native error passes the original frame through unchanged
+(the wrapper never substitutes silence for a processing failure).
 
 Usage from the audio drain loop:
 
 .. code-block:: python
 
-    from openwebrx_plus.dsp.ai_denoise_rust import RustAIDenoiser
+    from openwebrx_plus.dsp.ai_denoise_rust import RustAIDenoiser, is_available
 
-    if RustAIDenoiser.available:
+    if is_available():
         denoiser = RustAIDenoiser(frame_size=480)
     else:
         from openwebrx_plus.dsp.ai_denoise import AIDenoiser
         denoiser = AIDenoiser()
 
 The runtime detection is cached on first import (no per-call ctypes
-probing). A failed load is silent — operators who want the Rust impl
-must build and install the cdylib themselves; CI builds it via
-``cargo build --release`` in the ``packages/ai-rust`` workspace.
-
-Why a separate module instead of inlining into ``ai_denoise.py``:
-keeps the numpy impl as the always-available default (zero new
-runtime deps), and the Rust impl as an opt-in performance upgrade
-that operators explicitly build.
+probing). The Docker image builds the cdylib in the builder stage and
+copies it to ``/app/packages/ai-rust/target/release/`` (also honoured:
+the ``OPENWEBRX_AI_LIB`` env var pointing at an explicit .so path).
 """
 
 from __future__ import annotations
 
 import contextlib
 import ctypes
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -52,12 +50,23 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 _BUILD_DIRS = (
     _REPO_ROOT / "packages" / "ai-rust" / "target" / "release",
     _REPO_ROOT / "packages" / "ai-rust" / "target" / "debug",
+    # Runtime image layout: the server lives in /app/server and the
+    # cdylib is copied to /app/packages/ai-rust/target/release/. (The
+    # repo-root-relative candidates above resolve to /packages/... in
+    # that layout, which does not exist — slice-85 audit catch.)
+    Path("/app/packages/ai-rust/target/release"),
+    Path("/app/packages/ai-rust/target/debug"),
 )
 _LIB_NAMES = ("libowrx_ai.so", "libowrx_ai.dylib", "owrx_ai.dll")
 
 
 def _find_cdylib() -> Path | None:
     """Locate the compiled cdylib on disk. Returns None if not built."""
+    override = os.environ.get("OPENWEBRX_AI_LIB")
+    if override:
+        candidate = Path(override)
+        if candidate.is_file():
+            return candidate
     for build_dir in _BUILD_DIRS:
         for name in _LIB_NAMES:
             candidate = build_dir / name
@@ -119,12 +128,12 @@ if _LIB is not None:
 
 @dataclass
 class RustAIDenoiser:
-    """Rust-backed spectral-subtraction denoiser (slice-18).
+    """Rust-backed DeepFilterNet3 denoiser (slice-85).
 
     Drop-in for ``AIDenoiser`` from ``ai_denoise.py``. Same
-    ``frame_size + process()`` signature; the difference is the
-    denoising runs in native Rust code (no Python overhead per
-    frame).
+    ``frame_size + process()`` signature; the difference is a real
+    neural model running in native Rust (8 kHz ↔ 48 kHz resampling
+    included), with ~34 ms of algorithmic delay.
 
     Construct only if ``RustAIDenoiser.available`` is True; otherwise
     fall back to the numpy ``AIDenoiser``.
@@ -156,15 +165,18 @@ class RustAIDenoiser:
     def feed(self, samples: np.ndarray) -> np.ndarray:
         """Denoise a chunk of int16 PCM.
 
-        Mirrors ``AIDenoiser.feed()`` — accepts arbitrary-length int16,
-        returns int16 of the same length. Internally buffers samples
-        until a full frame is available, then calls the Rust impl.
+        Mirrors ``AIDenoiser.feed()``: accepts arbitrary-length int16
+        and returns int16. Internally buffers samples until a full
+        frame (480) is available, then calls the Rust impl, which
+        rewrites the whole frame with delayed denoised samples — one
+        output sample per input sample consumed, so long-run output
+        length tracks input length (partial tails stay buffered until
+        completed by later calls or ``drain()``).
 
         Args:
             samples: 1-D int16 numpy array (any length ≥ 0).
         Returns:
-            Denoised int16 numpy array. Length = max(0, fed - frame_size
-            + hop_size) per call's accumulation.
+            Denoised int16 numpy array (multiple of frame_size).
         """
         if _LIB is None:  # pragma: no cover — available-checked at construct
             return samples
@@ -183,10 +195,9 @@ class RustAIDenoiser:
         while self._buf.size >= self.frame_size:
             frame = self._buf[: self.frame_size].copy()
             self._buf = self._buf[self.frame_size :]
-            # The Rust impl processes in place and writes the first
-            # hop_size samples of `frame` with the denoised output.
-            # Default hop_size = frame_size / 2.
-            hop = self.frame_size // 2
+            # The Rust impl rewrites the whole frame in place with
+            # delayed denoised samples (slice-85 contract: one output
+            # per input, algorithmic delay inside the model).
             frame_c = np.ascontiguousarray(frame, dtype=np.float32)
             rc = _LIB.owrx_ai_denoise_frame(
                 self._handle,
@@ -194,11 +205,12 @@ class RustAIDenoiser:
                 frame_c.size,
             )
             if rc != 0:
-                # Wrong frame size or null ptr — shouldn't happen with
-                # our setup; emit silence on failure (don't break audio).
-                out_chunks.append(np.zeros(hop, dtype=np.float32))
+                # Native failure (model error / panic caught at the FFI
+                # boundary): pass the original frame through. Never
+                # substitute silence — that would punch audible holes.
+                out_chunks.append(frame.copy())
             else:
-                out_chunks.append(frame_c[:hop].copy())
+                out_chunks.append(frame_c.copy())
         if not out_chunks:
             return np.zeros(0, dtype=np.int16)
         out = np.concatenate(out_chunks)
@@ -221,15 +233,13 @@ class RustAIDenoiser:
             final_c.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
             final_c.size,
         )
-        if rc != 0:
-            return np.zeros(0, dtype=np.int16)
-        hop = self.frame_size // 2
-        out = final_c[:hop]
+        # Passthrough (see feed) on native error: zero-padded tail unchanged.
+        out = final if rc != 0 else final_c
         result: np.ndarray = np.clip(out * 32768.0, -32768, 32767).astype(np.int16)
         return result
 
     def reset(self) -> None:
-        """Clear streaming state (noise floor + overlap buffers)."""
+        """Clear streaming state (model/resampler/queue buffers)."""
         if self._handle and _LIB is not None:
             _LIB.owrx_ai_denoiser_reset(self._handle)
         self._buf = np.zeros(0, dtype=np.float32)
@@ -246,7 +256,7 @@ def is_available() -> bool:
 
 def rust_version() -> str | None:
     """Return the Rust impl's version string (e.g.,
-    'openwebrx-plus ai 0.1.0 (slice-18 spectral-subtraction)').
+    'openwebrx-plus ai 0.2.0 (slice-85 DeepFilterNet3)').
 
     Returns None if the cdylib isn't loaded.
     """

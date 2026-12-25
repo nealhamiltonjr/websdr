@@ -1,18 +1,17 @@
 //! OpenWebRX+ AI inference module (Rust).
 //!
-//! Stage 2a of the DSP+AI cascade (see ADR-002): server-side DeepFilterNet
+//! Stage 2a of the DSP+AI cascade (see ADR-002): server-side neural
 //! noise reduction on the demodulated audio path.
 //!
-//! Slice-18: the `Denoiser` struct in `deepfilternet.rs` is now a REAL
-//! spectral-subtraction denoiser (mirrors the algorithm of
-//! `apps/server/openwebrx_plus/dsp/ai_denoise.py`), not a stub. The
-//! `process` function below is the FFI surface — callable from Python
-//! via `ctypes` once the cdylib is built.
-//!
-//! Future slices will swap the spectral-subtraction body of
-//! `Denoiser::process_frame` for a DeepFilterNet inference call once
-//! the upstream `deepfilter` crate is wired (model loading is the
-//! gating item; `DeepFilterError::NotImplemented` is the sentinel).
+//! Slice-85: the `Denoiser` in `deepfilternet.rs` is a REAL
+//! DeepFilterNet3 model (via the `deep-filter-rt` crate, model embedded)
+//! behind the slice-18 C ABI. `owrx_ai_denoise_frame` consumes one
+//! 480-sample chunk at the session rate (8 kHz) and rewrites the whole
+//! chunk with delayed denoised samples — one output per input, never
+//! the slice-18 half-frame hop. All FFI entry points are wrapped in
+//! `catch_unwind`: a panic inside the model degrades to an error code
+//! (the Python wrapper passes the frame through) instead of aborting
+//! the host server process.
 
 pub mod deepfilternet;
 
@@ -21,7 +20,7 @@ pub use deepfilternet::{DeepFilterError, Denoiser, DenoiserConfig};
 /// Library version string.
 #[no_mangle]
 pub extern "C" fn owrx_ai_version() -> *const std::os::raw::c_char {
-    static VERSION: &[u8] = b"openwebrx-plus ai 0.1.0 (slice-18 spectral-subtraction)\0";
+    static VERSION: &[u8] = b"openwebrx-plus ai 0.2.0 (slice-85 DeepFilterNet3)\0";
     VERSION.as_ptr() as *const std::os::raw::c_char
 }
 
@@ -31,8 +30,10 @@ pub extern "C" fn owrx_ai_add(a: i32, b: i32) -> i32 {
     a + b
 }
 
-/// Process a frame of audio samples through the spectral-subtraction
-/// denoiser. FFI surface for Python (via ctypes).
+/// Process a frame of audio samples through the DeepFilterNet3
+/// denoiser. FFI surface for Python (via ctypes). The buffer is
+/// rewritten in place with same-length denoised samples (delayed by
+/// the model's lookahead, ~272 samples at 8 kHz).
 ///
 /// # Safety
 /// - `samples_ptr` must point to a slice of `frame_size` f32 values.
@@ -63,14 +64,17 @@ pub extern "C" fn owrx_ai_denoise_frame(
     let samples: &mut [f32] = unsafe {
         std::slice::from_raw_parts_mut(samples_ptr, samples_len)
     };
-    match denoiser.process_frame(samples) {
-        Ok(()) => 0,
-        Err(DeepFilterError::WrongFrameSize) => -1,
-        Err(_) => -3,
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        denoiser.process_frame(samples)
+    })) {
+        Ok(Ok(())) => 0,
+        Ok(Err(DeepFilterError::WrongFrameSize)) => -1,
+        Ok(Err(_)) => -3,
+        Err(_) => -3, // model panic: caller passes the frame through
     }
 }
 
-/// Create a new Denoiser with default config (frame_size=480, fft_size=512).
+/// Create a new Denoiser with default config (frame_size=480).
 /// Returns a heap-allocated pointer; caller MUST free with
 /// `owrx_ai_denoiser_free`.
 ///
@@ -83,9 +87,9 @@ pub extern "C" fn owrx_ai_denoiser_new(frame_size: usize) -> *mut std::os::raw::
         frame_size,
         ..Default::default()
     };
-    match Denoiser::new(cfg) {
-        Ok(d) => Box::into_raw(Box::new(d)) as *mut std::os::raw::c_void,
-        Err(_) => std::ptr::null_mut(),
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Denoiser::new(cfg))) {
+        Ok(Ok(d)) => Box::into_raw(Box::new(d)) as *mut std::os::raw::c_void,
+        _ => std::ptr::null_mut(),
     }
 }
 
@@ -102,7 +106,9 @@ pub extern "C" fn owrx_ai_denoiser_free(ptr: *mut std::os::raw::c_void) {
     // SAFETY: caller guarantees ptr was created by owrx_ai_denoiser_new
     // and is being freed exactly once.
     unsafe {
-        let _ = Box::from_raw(ptr as *mut Denoiser);
+        let _ = std::panic::catch_unwind(|| {
+            let _ = Box::from_raw(ptr as *mut Denoiser);
+        });
     }
 }
 
@@ -119,7 +125,9 @@ pub extern "C" fn owrx_ai_denoiser_reset(ptr: *mut std::os::raw::c_void) {
     // SAFETY: caller guarantees ptr is a valid Denoiser.
     unsafe {
         let denoiser: &mut Denoiser = &mut *(ptr as *mut Denoiser);
-        denoiser.reset();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            denoiser.reset();
+        }));
     }
 }
 
@@ -143,10 +151,8 @@ pub fn process(samples: &[f32]) -> Vec<f32> {
     if d.process_frame(&mut buf).is_err() {
         return samples.to_vec();
     }
-    // Return only the new hop_size samples (the rest is the next
-    // frame's input overlap that the caller would overwrite).
-    let hop = d.config.hop_size.min(buf.len());
-    buf[..hop].to_vec()
+    // Same-length delayed output (see module docs).
+    buf
 }
 
 #[cfg(test)]
@@ -168,7 +174,8 @@ mod tests {
             let cstr = std::ffi::CStr::from_ptr(v);
             let s = cstr.to_str().unwrap();
             assert!(s.contains("openwebrx-plus"));
-            assert!(s.contains("slice-18"));
+            assert!(s.contains("slice-85"));
+            assert!(s.contains("DeepFilterNet3"));
         }
     }
 
@@ -181,8 +188,7 @@ mod tests {
 
     #[test]
     fn denoiser_new_zero_frame_fails() {
-        // frame_size=0 → fft_size=512 ≥ 0, hop_size=240 > 0, but
-        // many internal allocations fail with size 0 → InvalidConfig.
+        // frame_size=0 → InvalidConfig (the DFN contract is exactly 480).
         let d = owrx_ai_denoiser_new(0);
         assert!(d.is_null());
     }
@@ -225,7 +231,7 @@ mod tests {
     fn process_returns_vec() {
         let input = vec![0.1_f32, 0.2, 0.3];
         let output = process(&input);
-        // process() pads to frame_size and returns hop_size samples.
+        // process() pads to frame_size and returns the whole frame.
         assert!(!output.is_empty());
         // Should be finite (no NaN / inf).
         for &v in &output {

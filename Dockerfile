@@ -37,6 +37,16 @@ RUN git clone --depth 1 https://github.com/jketterl/pycsdr.git && \
     LDFLAGS="-L/usr/local/lib -Wl,-rpath,/usr/local/lib" \
     /opt/venv/bin/pip install --no-build-isolation --no-deps .
 
+# Build the Rust AI cdylib (DeepFilterNet3 inference, slice-85).
+# The crate's unit tests run here so a broken model wrapper fails the
+# image build instead of a user's audio path at runtime.
+COPY packages/ai-rust/Cargo.toml packages/ai-rust/Cargo.lock packages/ai-rust/NOTICE.md /build/packages/ai-rust/
+COPY packages/ai-rust/src/ /build/packages/ai-rust/src/
+ENV CARGO_BUILD_JOBS=2
+RUN cargo test --release --locked --manifest-path /build/packages/ai-rust/Cargo.toml && \
+    cargo build --release --locked --manifest-path /build/packages/ai-rust/Cargo.toml && \
+    strip /build/packages/ai-rust/target/release/libowrx_ai.so
+
 # --- Stage 2: Build frontend ---
 FROM node:22-bookworm-slim AS frontend-builder
 
@@ -99,7 +109,9 @@ RUN /opt/venv/bin/pip install --no-deps -e . && \
 COPY scripts/generate_iq_fixtures.py /tmp/generate_iq_fixtures.py
 RUN python3 /tmp/generate_iq_fixtures.py --out /app/server/fixtures/iq --which hf_20m
 
-# Copy the Rust cdylib if built (optional: builder currently does not build it).
+# Copy the Rust DeepFilterNet3 cdylib built in the builder stage (slice-85).
+# Guarded so a builder that skipped the Rust step still produces an image
+# (the server then falls back to the numpy denoiser).
 RUN --mount=type=bind,from=builder,target=/mnt/builder,readonly \
     sh -c 'src=/mnt/builder/build/packages/ai-rust/target/release/libowrx_ai.so; if [ -f "$src" ]; then mkdir -p /app/packages/ai-rust/target/release/ && cp "$src" /app/packages/ai-rust/target/release/; fi; true'
 

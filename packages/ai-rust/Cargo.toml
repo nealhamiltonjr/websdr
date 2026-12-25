@@ -14,33 +14,25 @@ name = "owrx-ai-test"
 path = "src/bin/smoke.rs"
 
 [dependencies]
-# DeepFilterNet bindings — the canonical Rust impl.
-# We pin to the upstream release; once vendored into packages/dsp-c or
-# pulled from crates.io, uncomment.
-# deepfilter = "0.2"
-# deepfilter-lib = "0.2"
+# DeepFilterNet3 inference in pure Rust (tract), model embedded.
+# Slice-85: this is the shipping Stage-2a model (see NOTICE.md).
+deep-filter-rt = "0.2.0"
 
-# Numerics
-ndarray = "0.16"
-numpy = { version = "0.22", optional = true }  # for PyO3 bindings (slice-3)
+# Numerics (0.17 matches deep-filter-rt's ArrayView2 element types)
+ndarray = "0.17"
 
-# PyO3 bindings (so the Rust AI module can be called from Python directly).
-# Slice-1 status: stub. Uncomment in slice-2 once we set up maturin.
-# pyo3 = { version = "0.22", features = ["extension-module"] }
-
-# Concurrency / async
-tokio = { version = "1.41", features = ["rt-multi-thread", "macros", "sync"] }
-
-# Tracing
-tracing = "0.1"
-tracing-subscriber = "0.3"
-
-[features]
-default = []
-python = ["dep:numpy"]   # build with PyO3 + numpy for Python bindings
+# Python integration is ctypes over the C ABI in lib.rs — no PyO3, no
+# async runtime. (The slice-1..3 numpy/pyo3/tokio/tracing deps were
+# never referenced by any source file and are gone.)
 
 [profile.release]
 opt-level = 3
-lto = "thin"
-codegen-units = 1
-panic = "abort"
+# No LTO / single codegen unit: tract-core is a huge crate and
+# codegen-units=1 + thin-LTO OOM-kills rustc in constrained Docker
+# builders (measured slice-85). 16 units keeps peak memory modest at
+# negligible runtime cost for this workload.
+codegen-units = 16
+# Panic = unwind (the default) on purpose: this cdylib is dlopened into
+# the Python server, and the FFI entry points in lib.rs wrap calls in
+# catch_unwind so a model panic degrades to passthrough audio instead
+# of aborting the host process.

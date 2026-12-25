@@ -1676,6 +1676,24 @@ Stage Summary:
 - Live on 192.168.1.13:8073: /api/auth/passkeys=[] and status enabled=false (auth intentionally not enabled on the live volume during testing).
 
 ---
+Task ID: 85
+Agent: Muse Spark (build mode)
+Task: Ship real DeepFilterNet3 (Rust) as Stage-2a; benchmark vs numpy; promotion gate.
+
+Work Log:
+- deep-filter-rt 0.2.0 (pure-Rust tract, embedded DFN3, MIT OR Apache-2.0) integrated in packages/ai-rust; ndarray 0.17; dropped unused numpy/pyo3/tokio/tracing deps; NOTICE.md added. Release profile: codegen-units 16, no LTO (tract-core OOM-killed rustc in Docker otherwise — measured), panic=unwind + catch_unwind at every FFI entry (panic -> error code -> Python passthrough frame, never silence, never process abort).
+- Wrapper DSP: windowed-sinc (Blackman) 8<->48 kHz streaming resamplers with anti-alias cutoff and per-sample normalization (unit-verified: DC unity, sine RMS exact, MSE vs ideal sine ~0). Contract correction: process_frame writes the WHOLE 480-sample chunk (one out per in); the slice-18 half-frame hop behind a delay-carrying model would have halved playback rate and grown the queue unbounded — queue-boundedness regression test added.
+- Python: feed returns whole frames, passthrough (not silence) on native error; _find_cdylib now also searches /app/packages/... (runtime layout — previously resolved to /packages/... and would never have found the Docker-built lib) + OPENWEBRX_AI_LIB override.
+- Measured diagnostics (temporary Rust diag tests, removed after): DFN is speech-trained — pure tones measure lsnr~-15 and are zero-masked under defaults; bandlimited 8k-origin signals classify as noise at normal levels (lsnr drifts to -15) while full-band 48k signals classify fine; hot levels (+14 dB) and HF dither partially restore classification; voice-like signals work at normal levels. Chosen runtime params: thresholds(-20,30,20) + atten_lim 12 dB (attenuation floor keeps any signal >= -12 dB instead of silence; harmonic-corpus SNR at +5 dB input 15.3 dB direct-48k vs 14.9 unlimited).
+- Eval (scripts/eval_denoise.py, lag-aligned, scipy-free): rust vs numpy SNR gains — harmonics corpus: -10dB:+9.1, -5:+6.3, 0:+2.1, +5:-2.1, +10:-7.2 (numpy mirror: -0.8/-1.0/-1.2/+4.6/+1.6); voice-like: DFN wins at 0/-5 dB, loses at +5. Verdict: DFN better exactly in the weak-signal regime, worse on already-clear signals -> NOT silently promoted; gated by DSPSettings.enable_deepfilternet (default off, env OPENWEBRX_DSP__ENABLE_DEEPFILTERNET=1), numpy remains AI-mode default. Session falls back to numpy if native construction fails.
+- Docker builder now COPYs ai-rust, runs cargo test (17 tests) + build + strip (39MB .so); CARGO_BUILD_JOBS=2; .dockerignore added (**/target — host cargo dir is 817MB).
+
+Stage Summary:
+- Rust: 17/17 tests pass in Docker builder. Server: 810 passed, 1 skipped (skips 5->1: cdylib now present in test image), ruff/mypy clean (Docker). Web unchanged (291).
+- Live on 192.168.1.13:8073: /app/packages/.../libowrx_ai.so loads (version string ok), default gate off -> numpy; gate-on container run instantiates RustAIDenoiser in a real session (set_dsp_mode ai). Simulated-user E2E 14/14.
+- Open follow-ups: DFN input conditioning research (slow AGC to target RMS measured mixed: harmonics +5dB, voice -2dB — needs smarter design), satellite UI, Rust-core spike decision, appliance packaging.
+
+---
 Task ID: 82
 Agent: Muse Spark (build mode)
 Task: HTTPS + WebAuthn passkeys (auth completion).
