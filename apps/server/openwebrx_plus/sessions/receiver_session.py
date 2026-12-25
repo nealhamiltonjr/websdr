@@ -43,13 +43,14 @@ from ..dsp import AIDenoiser, AIDenoiserConfig, AudioChain, DSPParams, FftChain,
 from ..dsp.ai_denoise_rust import RustAIDenoiser
 from ..dsp.ai_denoise_rust import is_available as rust_denoiser_available
 from ..dsp.opus_codec import OpusEncoder
+from ..plugins.audio_stages import SupervisedStageAdapter
 from ..plugins.base import (
     DecoderAlreadyAttached,
     DecoderAttachContext,
     DecoderAttachError,
     DecoderPlugin,
 )
-from ..plugins.registry import decoder_registry
+from ..plugins.registry import audio_stage_registry, decoder_registry
 from ..plugins.supervisor import get_supervisor
 from ..recording import peek_iq_recorder
 from ..sources.base import (
@@ -122,6 +123,18 @@ def _deepfilternet_enabled() -> bool:
         return False
 
 
+def _audio_stage_name() -> str:
+    """Configured audio-stage plugin name for AI modes (slice-89).
+
+    Empty (default) keeps the built-in selection. Env:
+    ``OPENWEBRX_DSP__AUDIO_STAGE=<registered-stage-name>``.
+    """
+    try:
+        return str(Settings().dsp.audio_stage or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _gain_range_of(source_type: str) -> tuple[float, float] | None:
     """Manifest gain range for a source type (None = no advertised range)."""
     from ..sources import SourceRegistry
@@ -179,7 +192,9 @@ class ReceiverSession:
     # Slice-10: AI denoiser (Stage 2a of ADR-002 cascade). Instantiated
     # lazily when dsp_mode is first set to 'ai' or 'cascade'; reset on
     # mode/source change so the noise-floor estimate starts fresh.
-    _ai_denoiser: AIDenoiser | RustAIDenoiser | None = field(default=None, init=False)
+    _ai_denoiser: AIDenoiser | RustAIDenoiser | SupervisedStageAdapter | None = field(
+        default=None, init=False
+    )
     _hub: IqHub | None = field(default=None, init=False)
     _decoders: dict[str, _DecoderAttachment] = field(default_factory=dict, init=False)
     # Serializes chain swaps (set_mode / set_dsp_mode / stop) against the
@@ -746,13 +761,30 @@ class ReceiverSession:
             # avoids the noise-floor estimate carrying stale samples.
             if mode in ("ai", "cascade"):
                 if self._ai_denoiser is None:
+                    # Slice-89: a configured audio-stage plugin wins;
+                    # construction failure falls through to the built-in
+                    # selection (logged, never fatal to the mode switch).
+                    stage_name = _audio_stage_name()
+                    if stage_name:
+                        try:
+                            stage = audio_stage_registry.create(stage_name)
+                            self._ai_denoiser = SupervisedStageAdapter(stage, self.receiver_id)
+                            log.info("ai denoiser: audio-stage plugin", stage=stage_name)
+                        except Exception as exc:  # noqa: BLE001
+                            log.warning(
+                                "ai denoiser: audio stage unavailable, built-in selection",
+                                stage=stage_name,
+                                error=str(exc),
+                            )
                     # Slice-36/85: use the Rust DeepFilterNet3 cdylib
                     # when built AND promoted via
                     # DSPSettings.enable_deepfilternet (default off —
                     # see _deepfilternet_enabled); otherwise the
                     # pure-numpy AIDenoiser. Native construction failure
                     # also falls back. Both share feed/drain/reset.
-                    if rust_denoiser_available() and _deepfilternet_enabled():
+                    if self._ai_denoiser is not None:
+                        pass
+                    elif rust_denoiser_available() and _deepfilternet_enabled():
                         try:
                             self._ai_denoiser = RustAIDenoiser(frame_size=480)
                             log.info("ai denoiser: rust DeepFilterNet3 (native)")
@@ -776,6 +808,9 @@ class ReceiverSession:
                 # drain() (preserves the last hop), then drop the denoiser
                 # so the wire path doesn't pay the spectral-overhead tax.
                 if self._ai_denoiser is not None:
+                    close = getattr(self._ai_denoiser, "close", None)
+                    if callable(close):
+                        close()  # supervisor detach accounting (slice-89)
                     self._ai_denoiser = None
             await self._rebuild_audio_chain()
             return True, ""

@@ -1735,6 +1735,23 @@ Stage Summary:
 - Validated: docker compose config clean for base and base+overlay (devices/caps/env merge verified); live stack redeployed healthy (health ok, DFN lib available). No app code changes; gates unchanged (server 810, web 301).
 
 ---
+Task ID: 89
+Agent: Muse Spark (build mode)
+Task: Plugin-kind expansion — audio-stage (DSP) plugins end-to-end.
+
+Work Log:
+- plugins/audio_stages.py: AudioStageManifest + AudioStagePlugin ABC (process/drain/reset/status), builtin SpectralSubtractionStage wrapping the numpy AIDenoiser, SupervisedStageAdapter (feed timing + crash isolation to passthrough + supervisor accounting).
+- plugins/registry.py: AudioStageRegistry mirroring DecoderRegistry (register/get/create/manifests/unregister/discover with openwebrx_plus.audio_stages group; failures logged+skipped).
+- plugins/supervisor.py: stage accounting (attach/detach/calls/slow/errors/last_error) surfaced as supervisor.audio_stages; reset clears stage state.
+- Session: DSPSettings.audio_stage (env OPENWEBRX_DSP__AUDIO_STAGE) selects a registered stage for AI modes ahead of DFN/numpy built-in selection; unknown/unconstructable names fall back logged; adapter close() detaches accounting when leaving AI mode.
+- REST: GET /api/plugins gains audio_stages[]; PLUGIN_SDK documents the new kind + skeleton.
+- Catches while fresh: 4 ruff import-order/B027 fixes (audio_stages import placement in three files, noqa on optional reset hook mirroring DecoderPlugin style).
+
+Stage Summary:
+- Server: 817 passed, 1 skipped (+7 audio-stage tests: registry pin, builtin processing, fake-entry-point discovery, crash passthrough + accounting, REST catalog, session selection + fallback). Ruff/mypy clean (103 files, Docker). Web unchanged (301).
+- Live on 192.168.1.13:8073: /api/plugins lists audio_stages=[spectral-subtraction] + supervisor.audio_stages key; simulated-user E2E 14/14.
+
+---
 Task ID: 82
 Agent: Muse Spark (build mode)
 Task: HTTPS + WebAuthn passkeys (auth completion).

@@ -89,6 +89,36 @@ Sources follow the older `SourceRegistry` pattern (ADR-004):
 `openwebrx_plus.sources` entry-point group. Runtime gain is supported
 by implementing `set_runtime_gain` (see `sources/base.py`).
 
+## Audio-stage plugins (slice-89)
+
+Second plugin kind: DSP blocks on the demodulated 8 kHz int16 PCM
+path, occupying the session's AI-mode slot. Subclass
+`AudioStagePlugin` (`plugins/audio_stages.py`), set `manifest`, and
+implement `process(pcm) -> int16`, plus optional `drain()` /
+`reset()` for streaming stages:
+
+```python
+from openwebrx_plus.plugins.audio_stages import AudioStageManifest, AudioStagePlugin
+
+class MyGate(AudioStagePlugin):
+    manifest = AudioStageManifest(
+        name="my-gate", version="1.0.0", label="My Gate",
+        description="Expander gate for SSB.",
+    )
+    def process(self, pcm):  # numpy int16 in -> int16 out
+        ...
+```
+
+External stages register under the `openwebrx_plus.audio_stages`
+entry-point group. Select one per deployment with
+`DSPSettings.audio_stage` (env `OPENWEBRX_DSP__AUDIO_STAGE=my-gate`);
+empty keeps the built-in selection (DeepFilterNet3 when promoted,
+else the numpy denoiser). Stages run behind
+`SupervisedStageAdapter`: a raising stage degrades to passthrough
+audio and is counted in `GET /api/plugins` → `supervisor.audio_stages`
+(never a dead stream). The built-in `spectral-subtraction` stage
+wraps the numpy Stage-2a denoiser.
+
 ## Testing your plugin
 
 House rule (AGENTS.md): fakes, not mocks. Stand up a fake peer that
@@ -101,8 +131,8 @@ dead plugin, however good its unit tests are.
 
 ## REST surface (for tooling/UI)
 
-- `GET /api/plugins` — unified catalog: decoder + source manifests
-  (with `api_version`) plus live supervisor status.
+- `GET /api/plugins` — unified catalog: decoder + audio-stage +
+  source manifests (with `api_version`) plus live supervisor status.
 - `GET /api/decoders` — decoder manifests only.
 - `POST /api/receivers/{id}/decoders {"name": ...}` — attach;
   `GET`/`DELETE` same path for status/detach.

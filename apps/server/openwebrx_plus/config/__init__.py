@@ -34,6 +34,10 @@ class DSPSettings(BaseModel):
     # this gates its promotion over the numpy denoiser (measured
     # trade-off — see sessions/receiver_session._deepfilternet_enabled).
     enable_deepfilternet: bool = False
+    # Slice-89: name of a registered audio-stage plugin to run in AI
+    # modes (e.g. "spectral-subtraction"); empty = built-in selection
+    # (DeepFilterNet3 when promoted above, else numpy denoiser).
+    audio_stage: str = ""
     enable_rnnoise_wasm: bool = True  # client-side, no server cost
     enable_demucs: bool = False  # offline only
 

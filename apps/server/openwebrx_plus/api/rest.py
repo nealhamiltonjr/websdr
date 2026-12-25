@@ -340,11 +340,13 @@ def create_app(settings: Settings) -> FastAPI:
         restart/state counters via their per-session status().
         """
         from ..plugins.base import PLUGIN_API_VERSION
+        from ..plugins.registry import audio_stage_registry
         from ..plugins.supervisor import get_supervisor
 
         return {
             "plugin_api_version": PLUGIN_API_VERSION,
             "decoders": [m.to_dict() for m in decoder_registry.manifests()],
+            "audio_stages": [m.to_dict() for m in audio_stage_registry.manifests()],
             "sources": [_source_manifest_dict(m) for m in SourceRegistry.all_manifests()],
             "supervisor": get_supervisor().status(),
         }

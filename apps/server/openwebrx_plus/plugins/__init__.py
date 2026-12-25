@@ -13,6 +13,12 @@ from .acars import AcarsDecoderPlugin  # noqa: F401  (registers itself)
 from .adsb import AdsbDecoderPlugin  # noqa: F401  (registers itself)
 from .ais import AisDecoderPlugin  # noqa: F401  (registers itself)
 from .atc import AtcDecoderPlugin  # noqa: F401  (registers itself)
+from .audio_stages import (  # noqa: F401  (slice-89: audio-stage plugin kind)
+    AudioStageManifest,
+    AudioStagePlugin,
+    SpectralSubtractionStage,
+    SupervisedStageAdapter,
+)
 from .ax25 import Ax25DecoderPlugin  # noqa: F401  (registers itself)
 from .base import (  # noqa: F401
     DecoderAlreadyAttached,
@@ -33,7 +39,12 @@ from .jt9 import Jt9DecoderPlugin  # noqa: F401  (registers itself)
 from .jt65 import Jt65DecoderPlugin  # noqa: F401  (registers itself)
 from .olivia import OliviaDecoderPlugin  # noqa: F401  (registers itself)
 from .psk31 import Psk31DecoderPlugin  # noqa: F401  (registers itself)
-from .registry import DecoderRegistry, decoder_registry  # noqa: F401
+from .registry import (  # noqa: F401
+    AudioStageRegistry,
+    DecoderRegistry,
+    audio_stage_registry,
+    decoder_registry,
+)
 from .rtty import RttyDecoderPlugin  # noqa: F401  (registers itself)
 from .sstv import SstvDecoderPlugin  # noqa: F401  (registers itself)
 from .subprocess import (  # noqa: F401
@@ -47,8 +58,18 @@ from .wspr import WsprDecoderPlugin  # noqa: F401  (registers itself)
 # External decoder plugins via entry points (slice-76; failures logged, not fatal).
 decoder_registry.discover()
 
+# Audio-stage plugins (slice-89): built-in spectral stage + external discovery.
+audio_stage_registry.register(SpectralSubtractionStage)
+audio_stage_registry.discover()
+
 __all__ = [
     "AcarsDecoderPlugin",
+    "AudioStageManifest",
+    "AudioStagePlugin",
+    "AudioStageRegistry",
+    "SpectralSubtractionStage",
+    "SupervisedStageAdapter",
+    "audio_stage_registry",
     "AdsbDecoderPlugin",
     "AisDecoderPlugin",
     "AtcDecoderPlugin",

@@ -348,6 +348,17 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   ADR-008 resource numbers). Base compose `version:` line removed
   (obsolete-key warnings). Validated with `docker compose config`
   (base + overlay) and a live redeploy.
+- [x] Audio-stage plugin kind 2026-12-25 (slice-89): second plugin
+  family after decoders — `AudioStagePlugin` ABC (int16 PCM in/out,
+  drain/reset), registry + `openwebrx_plus.audio_stages` entry-point
+  discovery, builtin `spectral-subtraction` stage, supervisor
+  accounting (attach/calls/slow/errors), crash isolation via
+  `SupervisedStageAdapter` (passthrough on exception). Session AI
+  modes select via `DSPSettings.audio_stage` (env
+  `OPENWEBRX_DSP__AUDIO_STAGE`) ahead of the DFN/numpy built-in
+  selection; unknown names fall back logged. `GET /api/plugins`
+  lists stages; PLUGIN_SDK documents the contract. Gates: server
+  817 passed, ruff/mypy clean, E2E 14/14 live.
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)

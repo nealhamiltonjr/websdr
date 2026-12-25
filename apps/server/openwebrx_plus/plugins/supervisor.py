@@ -38,6 +38,12 @@ class PluginSupervisor:
     _attachments: dict[str, list[_Attachment]] = field(default_factory=dict)
     _crashes: dict[str, int] = field(default_factory=dict)
     _last_error: dict[str, str] = field(default_factory=dict)
+    # Audio-stage accounting (slice-89): per-stage call/error counters.
+    _stage_attached: dict[str, list[str]] = field(default_factory=dict)
+    _stage_calls: dict[str, int] = field(default_factory=dict)
+    _stage_slow: dict[str, int] = field(default_factory=dict)
+    _stage_errors: dict[str, int] = field(default_factory=dict)
+    _stage_last_error: dict[str, str] = field(default_factory=dict)
 
     def note_attach(self, decoder: str, receiver_id: str) -> None:
         self._attachments.setdefault(decoder, []).append(
@@ -62,6 +68,34 @@ class PluginSupervisor:
     def note_crash(self, decoder: str, receiver_id: str, exc: BaseException) -> None:
         self._crashes[decoder] = self._crashes.get(decoder, 0) + 1
         self._last_error[decoder] = f"{receiver_id}: {type(exc).__name__}: {exc}"[:300]
+
+    # --- Audio stages (slice-89) -------------------------------------------
+
+    def note_stage_attach(self, stage: str, receiver_id: str) -> None:
+        attached = self._stage_attached.setdefault(stage, [])
+        if receiver_id not in attached:
+            attached.append(receiver_id)
+
+    def note_stage_detach(self, stage: str, receiver_id: str) -> None:
+        attached = self._stage_attached.get(stage)
+        if attached and receiver_id in attached:
+            attached.remove(receiver_id)
+
+    def note_stage_call(
+        self,
+        stage: str,
+        receiver_id: str,
+        duration_s: float,
+        exc: BaseException | None,
+    ) -> None:
+        self._stage_calls[stage] = self._stage_calls.get(stage, 0) + 1
+        if duration_s > SLOW_FEED_S:
+            self._stage_slow[stage] = self._stage_slow.get(stage, 0) + 1
+        if exc is not None:
+            self._stage_errors[stage] = self._stage_errors.get(stage, 0) + 1
+            self._stage_last_error[stage] = (
+                f"{receiver_id}: {type(exc).__name__}: {exc}"[:300]
+            )
 
     def status(self) -> dict[str, Any]:
         decoders: dict[str, Any] = {}
@@ -91,8 +125,18 @@ class PluginSupervisor:
                     "last_error": self._last_error.get(name),
                 },
             )
+        stages: dict[str, Any] = {}
+        for name in set(self._stage_attached) | set(self._stage_calls) | set(self._stage_errors):
+            stages[name] = {
+                "attached_to": list(self._stage_attached.get(name, [])),
+                "calls": self._stage_calls.get(name, 0),
+                "slow_calls": self._stage_slow.get(name, 0),
+                "errors": self._stage_errors.get(name, 0),
+                "last_error": self._stage_last_error.get(name),
+            }
         return {
             "decoders": decoders,
+            "audio_stages": stages,
             "total_attached": sum(len(v) for v in self._attachments.values()),
             "total_crashes": sum(self._crashes.values()),
             "slow_feed_threshold_ms": SLOW_FEED_S * 1000,
@@ -105,6 +149,11 @@ class PluginSupervisor:
         self._attachments.clear()
         self._crashes.clear()
         self._last_error.clear()
+        self._stage_attached.clear()
+        self._stage_calls.clear()
+        self._stage_slow.clear()
+        self._stage_errors.clear()
+        self._stage_last_error.clear()
         self._started_at = time.monotonic()
 
 
