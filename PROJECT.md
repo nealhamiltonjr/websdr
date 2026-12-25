@@ -19,7 +19,12 @@ A pre-alpha, browser-native amateur-radio SDR platform (modernized OpenWebRX+):
 - `packages/` — Zig DSP wrappers, vendored C DSP (csdr/pycsdr), Rust AI (DeepFilterNet), RNNoise WASM, shared schemas
 - `ADR/` — architecture decision records; `docs/` — handoff/status
 
-See `README.md`, `ARCHITECTURE.md`, and `AGENTS.md` in this directory.
+Inspirations (ideas/UX only — no code or assets copied): **OnAir SDR**
+(on-air.dev — 410-mode catalog, spectrum labels/identification, per-mode
+test signals, measurement tools) for breadth and presentation, and
+**DigiPi** (KM6LYW — integrated browser ham-digital suite: FT8/JS8Call,
+FLDigi family, APRS/packet) for digital-mode completeness. See
+`README.md`, `ARCHITECTURE.md`, and `AGENTS.md` in this directory.
 Note the AGENTS.md rules (e.g. never `uv sync` in `apps/server` — it evicts
 the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
 
