@@ -402,6 +402,15 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] SpyServer-compatible listener (M5) + link limits (M6-lite)
+  2026-12-25 (slice-110): our server now also speaks stock SpyServer
+  protocol (Hello/DeviceInfo/ClientSync/SetSetting/Ping, IQ formats
+  u8/i16/i24/f32, per-client decimation/subband chains) so SDR#,
+  SDRconnect-style clients, and our own SpyServerSource can connect
+  to the same capture. Link server gained max-clients/max-slices
+  enforcement (badp=5 lesson). Verified peer↔main loopback in both
+  directions (link slices + SpyServer protocol). Remaining M6:
+  mDNS discovery + QR pairing UX (documented in design).
 - [x] OWRX-Link quality/codecs + resume (M4) 2026-12-25
   (slice-109): per-client `quality=floor:N|bits:N` quantization
   (noise-relative step) and `coding=raw|samples|transform|auto`

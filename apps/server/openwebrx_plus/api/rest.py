@@ -266,6 +266,8 @@ def create_app(settings: Settings) -> FastAPI:
         # OWRX-Link capture server (slice-106; same closure pattern).
         if settings.link.enabled:
             app.state.link_task = _asyncio.create_task(link_server.run())
+        if settings.link.spyserver_enabled:
+            app.state.spyserver_task = _asyncio.create_task(spyserver_listener.run())
 
     # CORS — allow the Vite dev server (port 5173) to call us.
     if settings.tier == "dev":
@@ -540,7 +542,15 @@ def create_app(settings: Settings) -> FastAPI:
         link_server = getattr(app.state, "link_server", None)
         if link_server is not None:
             link_state["clients"] = link_server.clients_snapshot()
-        return {"receivers": receivers, "link": link_state}
+        spy_state: dict[str, Any] = {
+            "enabled": settings.link.spyserver_enabled,
+            "port": settings.link.spyserver_port,
+            "clients": [],
+        }
+        spy_listener = getattr(app.state, "spyserver_listener", None)
+        if spy_listener is not None:
+            spy_state["clients"] = spy_listener.clients_snapshot()
+        return {"receivers": receivers, "link": link_state, "spyserver": spy_state}
 
     @app.get("/api/hubs")
     async def list_hubs() -> dict[str, Any]:
@@ -814,8 +824,22 @@ def create_app(settings: Settings) -> FastAPI:
         port=settings.link.port,
         token=_os.environ.get(settings.link.token_env) or None,
         buffer_seconds=settings.link.buffer_seconds,
+        max_clients=settings.link.max_clients,
+        max_slices_per_client=settings.link.max_slices_per_client,
     )
     app.state.link_server = link_server
+
+    # SpyServer-compatible listener (slice-110, M5) on the same capture.
+    from ..link.spyserver_listener import SpyServerListener
+
+    spyserver_listener = SpyServerListener(
+        hub_getter=lambda: get_hub("rx-default"),
+        session_starter=_start_default_for_link,
+        host=settings.link.host,
+        port=settings.link.spyserver_port,
+        max_clients=settings.link.max_clients,
+    )
+    app.state.spyserver_listener = spyserver_listener
 
     @app.post("/api/satellites/jobs", status_code=201)
     async def create_satellite_job(req: SatelliteJobRequest) -> dict[str, Any]:

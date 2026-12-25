@@ -132,9 +132,19 @@ export interface LinkClientSnapshot {
   queued_frames: number;
 }
 
+export interface SpyClientSnapshot {
+  name: string;
+  control: boolean;
+  streaming: boolean;
+  iq_format: number;
+  decimation: number;
+  sent_frames: number;
+}
+
 export interface ConnectionsResponse {
   receivers: ReceiverConnectionEntry[];
   link: { enabled: boolean; port: number; clients: LinkClientSnapshot[] };
+  spyserver?: { enabled: boolean; port: number; clients: SpyClientSnapshot[] };
 }
 
 /** Body for POST /api/receivers. Mirrors the server's CreateReceiverRequest. */

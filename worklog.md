@@ -1984,6 +1984,21 @@ Stage Summary:
 - Live on 192.168.1.13:8073: quality-mode link spawn streaming (917 FFT frames in ~7 s), deleted cleanly; E2E 19/19 (slice-107 run). Next per design: M5 SpyServer-compatible listener, M6 pairing/discovery.
 
 ---
+Task ID: 110
+Agent: Muse Spark (build mode)
+Task: M5 SpyServer-compatible listener + link client/slice limits (M6-lite).
+
+Work Log:
+- link/spyserver_listener.py: stock SpyServer wire protocol server on the same hub — Hello validation (major=2), DeviceInfo (12×u32 from hub capture) + ClientSync (can_control for first client), SetSetting handling (mode/enabled/format/decimation/subband/device-center/gain-index/digital-gain; capture retune logged-not-applied in v1), Ping→Pong, IQ encode in negotiated format (u8/i16/i24/f32) with per-client VfoChain for decimation/subband. Streaming pump per client with direct drain backpressure (hub queues protect other subscribers).
+- Settings: link.spyserver_enabled/port + max_clients/max_slices_per_client; create_app constructs listener (startup task when enabled) and passes limits into LinkServer (max-clients refusal with Notice, per-client slice cap with warning Notice).
+- Observability: /api/connections spyserver section (enabled/port/clients snapshot); DebugPanel shows SpyServer listener clients.
+- Tests: listener streams to product SpyServerSource end-to-end; raw-wire DeviceInfo/ClientSync assertions (proto id, msg ids, hub rate, can_control). 851 server tests pass.
+
+Stage Summary:
+- Server: 851 passed, 1 skipped, ruff/mypy clean (110 files). Web: 312 passed, tsc/eslint clean.
+- Live two-container: peer spyserver listener enabled → main spawns spyserver receiver to peer:5555 → streaming (85 FFT frames); peer /api/connections shows the client (control, fmt4, decim0, 186 frames sent). E2E 19/19.
+
+---
 Task ID: 103
 Agent: Muse Spark (build mode)
 Task: Duplicate-endpoint guard in Quick-connect (one connection per server per IP).

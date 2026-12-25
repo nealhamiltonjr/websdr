@@ -75,6 +75,12 @@ class LinkSettings(BaseModel):
     port: int = 5556
     token_env: str = "OPENWEBRX_LINK_TOKEN"
     buffer_seconds: float = 5.0
+    # Slice-110 (M5): SpyServer-compatible listener for stock clients
+    # (SDR# etc.) against the same capture.
+    spyserver_enabled: bool = False
+    spyserver_port: int = 5555
+    max_clients: int = 4
+    max_slices_per_client: int = 8
 
 
 class FederationSettings(BaseModel):

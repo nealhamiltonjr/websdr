@@ -44,7 +44,10 @@ services:
     environment:
       - OPENWEBRX_LINK__ENABLED=1
       - OPENWEBRX_LINK__PORT=5556
+      - OPENWEBRX_LINK__SPYSERVER_ENABLED=1
+      - OPENWEBRX_LINK__SPYSERVER_PORT=5555
       - OPENWEBRX_DEFAULT_SOURCE_TYPE=file
     ports:
       - "18080:8073"
       - "15556:5556"
+      - "15557:5555"

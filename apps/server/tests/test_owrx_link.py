@@ -276,6 +276,66 @@ async def test_link_resume_from_cache() -> None:
         await destroy_hub("rx-link-resume")
 
 
+async def test_spyserver_listener_streams_to_product_client() -> None:
+    """Slice-110 (M5): our SpyServerSource streams from our listener."""
+    from openwebrx_plus.link.spyserver_listener import SpyServerListener
+    from openwebrx_plus.sources.spyserver import SpyServerSource
+
+    hub, _link_server, _port = await _start_link_hub("rx-spy-listener")
+    await _link_server.stop()
+    listener = SpyServerListener(hub_getter=lambda: hub, port=0)
+    port = await listener.start()
+    gen = None
+    try:
+        src = SpyServerSource(host="127.0.0.1", port=port, sample_rate=240_000, chunk_size=4096)
+        gen = src.spawn(center_freq=7_100_000, sample_rate=240_000)
+        chunk = await asyncio.wait_for(gen.__anext__(), timeout=10.0)
+        assert chunk.size == 4096
+        assert src.device_info is not None
+        assert src.device_info.maximum_sample_rate == 240_000
+        assert listener.client_count == 1
+    finally:
+        if gen is not None:
+            await gen.aclose()
+        await listener.stop()
+        await destroy_hub("rx-spy-listener")
+
+
+async def test_spyserver_listener_device_info_wire() -> None:
+    """Raw wire check: Hello -> DeviceInfo (msg 0) + ClientSync (msg 1)."""
+    from openwebrx_plus.link.spyserver_listener import SpyServerListener
+
+    hub, _link_server, _port = await _start_link_hub("rx-spy-wire")
+    await _link_server.stop()
+    listener = SpyServerListener(hub_getter=lambda: hub, port=0)
+    port = await listener.start()
+    try:
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        body = struct.pack("<I", (2 << 24) | 1922) + b"wire-test"
+        writer.write(struct.pack("<II", 0, len(body)) + body)
+        await writer.drain()
+
+        async def read_msg() -> tuple[int, int, bytes]:
+            header = await asyncio.wait_for(reader.readexactly(20), timeout=5.0)
+            proto, packed, stream, _seq, size = struct.unpack("<IIIII", header)
+            assert proto == (2 << 24) | 1922
+            payload = await reader.readexactly(size) if size else b""
+            return packed & 0xFFFF, stream, payload
+
+        msg_id, stream, dev_body = await read_msg()
+        assert (msg_id, stream) == (0, 0)
+        fields = struct.unpack("<12I", dev_body)
+        assert fields[2] == 240_000  # max sample rate = hub rate
+        msg_id2, stream2, sync_body = await read_msg()
+        assert (msg_id2, stream2) == (1, 0)
+        assert struct.unpack_from("<I", sync_body, 0)[0] == 1  # can_control
+        writer.close()
+        await writer.wait_closed()
+    finally:
+        await listener.stop()
+        await destroy_hub("rx-spy-wire")
+
+
 async def test_link_floor_control_first_client_wins() -> None:
     """Raw-protocol probe: first Hello gets control=1, second gets 0."""
     hub, server, port = await _start_link_hub("rx-link-floor")

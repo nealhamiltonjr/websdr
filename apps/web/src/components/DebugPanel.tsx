@@ -288,6 +288,21 @@ export function DebugPanel(props: DebugPanelProps): JSX.Element {
                     </div>
                   )}
                 </For>
+                <Show when={conns().spyserver?.enabled}>
+                  <div class="mt-1 text-slate-400">
+                    SpyServer listener :{conns().spyserver!.port} —{' '}
+                    {conns().spyserver!.clients.length} client(s)
+                    <For each={conns().spyserver!.clients}>
+                      {(c) => (
+                        <span class="ml-2 text-slate-300">
+                          {c.name}
+                          {c.control ? ' (control)' : ''} · {c.streaming ? 'streaming' : 'idle'} ·
+                          fmt{c.iq_format} decim{c.decimation}
+                        </span>
+                      )}
+                    </For>
+                  </div>
+                </Show>
                 <Show when={conns().link.enabled}>
                   <div class="mt-1 text-slate-400">
                     Link server :{conns().link.port} — {conns().link.clients.length}{' '}

@@ -85,6 +85,8 @@ class LinkServer:
         port: int = 5556,
         token: str | None = None,
         buffer_seconds: float = 5.0,
+        max_clients: int = 0,
+        max_slices_per_client: int = 8,
     ) -> None:
         self._hub_getter = hub_getter
         self._session_starter = session_starter
@@ -92,6 +94,8 @@ class LinkServer:
         self.port = port
         self._token = token
         self._buffer_seconds = buffer_seconds
+        self._max_clients = max_clients
+        self._max_slices = max_slices_per_client
         self._server: asyncio.AbstractServer | None = None
         self._clients: list[_ClientState] = []
         self._serve_task: asyncio.Task[None] | None = None
@@ -178,6 +182,13 @@ class LinkServer:
             writer.close()
             return
         client.name = (hello.get("name") or "unknown")[:64]
+        if self._max_clients > 0 and len(self._clients) >= self._max_clients:
+            log.warning("owrx-link refused: max clients reached", name=client.name)
+            await self._notice(
+                writer, "error", f"this server already has its {self._max_clients} clients"
+            )
+            writer.close()
+            return
         client.control = not any(c.control for c in self._clients)
         self._clients.append(client)
         log.info(
@@ -268,6 +279,18 @@ class LinkServer:
         resume_index: int = -1,
     ) -> None:
         """Create/replace one slice subscription (M3/M4)."""
+        if slice_id not in client.slices and len(client.slices) >= self._max_slices:
+            await self._send_frame(
+                client,
+                P.MSG_NOTICE,
+                P.encode_text(
+                    {
+                        "level": "warning",
+                        "text": f"slice {slice_id} rejected: max {self._max_slices} slices per client",
+                    }
+                ),
+            )
+            return
         old = client.slices.pop(slice_id, None)
         epoch = (old.epoch + 1) if old is not None else 0
         if old is not None and old.chain is not None:
