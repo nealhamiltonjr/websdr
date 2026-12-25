@@ -47,6 +47,8 @@ COPY packages/shared-types/package.json packages/shared-types/package.json
 RUN npm install -g pnpm@9 && pnpm install --frozen-lockfile
 COPY apps/web/ apps/web/
 COPY packages/shared-types/ packages/shared-types/
+RUN mkdir -p /build/apps/web/public/pkg && cd /tmp && npm pack @shiguredo/rnnoise-wasm@2025.1.5 >/dev/null && tar xzf shiguredo-rnnoise-wasm-2025.1.5.tgz && cp package/dist/rnnoise.js /build/apps/web/public/pkg/rnnoise_wasm.js
+RUN node --input-type=module -e "globalThis.window = globalThis; const { Rnnoise } = await import('./apps/web/public/pkg/rnnoise_wasm.js'); const rn = await Rnnoise.load(); const st = rn.createDenoiseState(); let vad = 0; for (let f = 0; f < 4; f++) { const x = new Float32Array(480).fill(1000); vad = st.processFrame(x); if (!Number.isFinite(vad)) throw new Error('rnnoise smoke failed'); } st.destroy(); console.log('rnnoise wasm smoke ok');"
 RUN pnpm --filter openwebrx-plus-web exec vite build --base=/app/
 
 # --- Stage 3: Runtime image ---

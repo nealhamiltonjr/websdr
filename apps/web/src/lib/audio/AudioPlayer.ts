@@ -255,7 +255,10 @@ export function createAudioPlayer(opts: AudioPlayerOptions = {}): AudioPlayer {
     // Create + insert the worklet node between source and gain.
     try {
       denoiseNode = new AudioWorkletNode(ctx, 'rnnoise-processor', {
-        processorOptions: { frameSize: 480 },
+        processorOptions: {
+          frameSize: 480,
+          rnnoisePath: `${import.meta.env.BASE_URL}pkg/rnnoise_wasm.js`,
+        },
       });
       denoiseNode.connect(gainNode);
       sinkNode = denoiseNode;

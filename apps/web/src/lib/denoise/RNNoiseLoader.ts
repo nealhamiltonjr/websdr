@@ -2,14 +2,13 @@
  * RNNoise WASM loader — Stage 2b of the AI cascade (ADR-002).
  *
  * Slice-19: ships the integration plumbing for client-side RNNoise
- * denoising without requiring the WASM binary to be built at dev time.
- * Operators build the binary separately (see
- * `packages/rnnoise-wasm/README.md` for the emcc recipe) and drop the
- * resulting `rnnoise_wasm.js` + `.wasm` into `apps/web/public/pkg/`.
- * When the binary is present, `loadRNNoiseModule()` returns a
- * `RNNoiseModule` instance backed by the WASM module; when absent,
- * it returns null — the AudioPlayer remains the default (no
- * client-side denoise).
+ * denoising. Slice-78: the Docker build now ships the WASM binary —
+ * the @shiguredo/rnnoise-wasm single-file dist is fetched via npm
+ * pack in the frontend-builder stage and placed at
+ * `apps/web/public/pkg/rnnoise_wasm.js` (see packages/rnnoise-wasm/
+ * README.md). When present, `loadRNNoiseModule()` returns a
+ * `RNNoiseModule`; when absent (dev without Docker build), it returns
+ * null — the AudioPlayer remains the default (no client denoise).
  *
  * This mirrors the slice-18 Rust-backed AIDenoiser pattern: opt-in
  * native acceleration with a graceful fallback to the existing
@@ -56,6 +55,50 @@ export interface RNNoiseModule {
   frame_size: number;
 }
 
+/** Minimal shape of the @shiguredo/rnnoise-wasm instance (slice-78:
+ *  the shipped build is that package's single-file dist, whose API is
+ *  `Rnnoise.load()` → `createDenoiseState()` with in-place
+ *  `processFrame` on i16-scale floats). */
+interface ShiguredoInstance {
+  frameSize: number;
+  createDenoiseState(): {
+    processFrame(frame: Float32Array): number;
+    destroy(): void;
+  };
+}
+
+/** Adapts a Shiguredo denoiser state to our Denoiser-class contract:
+ *  scales [-1,1] floats to RNNoise's int16-range convention and back.
+ *  One-frame algorithmic delay is inherent to RNNoise. */
+class ShiguredoDenoiser {
+  private state: ReturnType<ShiguredoInstance['createDenoiseState']>;
+
+  constructor(
+    private rn: ShiguredoInstance,
+    _sampleRate?: number,
+  ) {
+    this.state = rn.createDenoiseState();
+  }
+
+  process_frame(input: Float32Array): Float32Array {
+    const scaled = new Float32Array(input.length);
+    for (let i = 0; i < input.length; i++) scaled[i] = input[i] * 32768;
+    this.state.processFrame(scaled);
+    const out = new Float32Array(input.length);
+    for (let i = 0; i < input.length; i++) out[i] = scaled[i] / 32768;
+    return out;
+  }
+
+  reset(): void {
+    this.state.destroy();
+    this.state = this.rn.createDenoiseState();
+  }
+
+  free(): void {
+    this.state.destroy();
+  }
+}
+
 let cachedModule: RNNoiseModule | null | undefined = undefined;
 
 /**
@@ -91,7 +134,26 @@ export async function loadRNNoiseModule(): Promise<RNNoiseModule | null> {
     // Dynamic import — Vite serves the JS file from public/ verbatim.
     // The wasm-bindgen output exposes `Denoiser`, `frame_size` on the
     // module namespace.
-    const mod = (await import(/* @vite-ignore */ RNNOISE_PATH)) as unknown as RNNoiseModule;
+    const mod = (await import(/* @vite-ignore */ RNNOISE_PATH)) as unknown as RNNoiseModule & {
+      default?: unknown;
+    };
+    // Shiguredo build (slice-78, what Docker ships): Rnnoise.load() API.
+    const maybeRn = (mod as { Rnnoise?: { load?: unknown } }).Rnnoise;
+    if (maybeRn && typeof maybeRn.load === 'function') {
+      const rn = await (maybeRn.load as () => Promise<ShiguredoInstance>)();
+      const Adapter = class extends ShiguredoDenoiser {
+        constructor(sampleRate?: number) {
+          super(rn, sampleRate);
+        }
+      };
+      cachedModule = { Denoiser: Adapter, frame_size: rn.frameSize };
+      return cachedModule;
+    }
+    // wasm-bindgen --target web modules require an explicit init() call
+    // before any exported class can be constructed.
+    if (typeof mod.default === 'function') {
+      await (mod.default as () => Promise<unknown>)();
+    }
     if (typeof mod.Denoiser !== 'function') {
       cachedModule = null;
       return null;

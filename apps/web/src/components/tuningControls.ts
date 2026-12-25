@@ -39,7 +39,7 @@ export const DSP_MODE_OPTIONS: {
     value: 'cascade',
     label: 'cascade',
     available: true,
-    hint: 'classic conditioning + AI denoiser (full ADR-002 cascade)',
+    hint: 'cascade: classic conditioning + Stage-2a spectral subtraction (RNNoise client denoise is a separate toggle)',
   },
 ];
 

@@ -231,6 +231,16 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   over. Browser LoginGate handles token login + invite enrollment.
   Gates: server 792 passed, web 288 passed, ruff/mypy clean (Docker).
   Live: stack boots open (auth disabled, no tokens yet in the volume).
+- [x] RNNoise shipped + denoise evaluation 2026-12-25 (slice-78): Docker
+  frontend build fetches the prebuilt `@shiguredo/rnnoise-wasm` dist
+  (pinned, Apache-2.0) into `public/pkg/`, smoke-tests it in Node at
+  build time; loader + AudioWorklet adapted to its `Rnnoise.load()`
+  API (i16-scale in-place processFrame, adapter scales in/out).
+  Measured Stage-2a baseline (`scripts/eval_denoise.py`): spectral
+  subtraction helps only at ≥+5 dB input SNR (+3.8 dB at +5, ~0/negative
+  below) — honest labels kept; real DeepFilterNet remains future work
+  and must beat this baseline + RNNoise on the same corpus. Gates: web
+  288 passed + tsc/eslint, build smoke ok, live pkg 200 (4.8 MB).
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)

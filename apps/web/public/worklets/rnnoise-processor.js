@@ -55,6 +55,11 @@ class RNNoiseProcessor extends AudioWorkletProcessor {
         options.processorOptions.frameSize) ||
       RNNOISE_FRAME_SIZE;
     this._frameSize = frameSize;
+    const rnnoisePath =
+      options && options.processorOptions && typeof options.processorOptions.rnnoisePath === 'string'
+        ? options.processorOptions.rnnoisePath
+        : RNNOISE_PATH;
+    this._rnnoisePath = rnnoisePath;
     this._inputBuffer = new Float32Array(frameSize);
     // Output ring is 4x the frame size so we can absorb bursty process()
     // quanta without dropping. 4 × 480 = 1920 samples ≈ 40 ms headroom.
@@ -88,7 +93,26 @@ class RNNoiseProcessor extends AudioWorkletProcessor {
     if (this._loadAttempted) return;
     this._loadAttempted = true;
     try {
-      const mod = await import(RNNOISE_PATH);
+      const mod = await import(this._rnnoisePath || RNNOISE_PATH);
+      if (mod.Rnnoise && typeof mod.Rnnoise.load === 'function') {
+        // Shiguredo build (slice-78): load() + in-place processFrame on
+        // int16-scale floats; adapt scale in/out (one-frame delay inherent).
+        const rn = await mod.Rnnoise.load();
+        const state = rn.createDenoiseState();
+        this._denoiser = {
+          process_frame: (input) => {
+            const scaled = new Float32Array(input.length);
+            for (let i = 0; i < input.length; i++) scaled[i] = input[i] * 32768;
+            state.processFrame(scaled);
+            const out = new Float32Array(input.length);
+            for (let i = 0; i < input.length; i++) out[i] = scaled[i] / 32768;
+            return out;
+          },
+        };
+        this.port.postMessage({ type: 'ready', frameSize: this._frameSize });
+        return;
+      }
+      if (typeof mod.default === 'function') await mod.default();
       if (typeof mod.Denoiser !== 'function') {
         return;
       }

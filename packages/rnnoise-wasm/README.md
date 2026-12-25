@@ -1,12 +1,19 @@
 # rnnoise-wasm — client-side speech denoise in the browser (Stage 2b)
 
-Slice-19 status: the **integration plumbing** is shipped — the
-web app's `RNNoiseLoader` (`apps/web/src/lib/denoise/RNNoiseLoader.ts`)
-probes for the compiled WASM module at `/pkg/rnnoise_wasm.js` and
-gracefully falls back to "no client-side denoise" when the binary
-isn't deployed. **The actual WASM binary is NOT built in this repo**
-(sandbox has no `emcc`); operators who want client-side denoise build
-it themselves with the recipe below.
+Slice-78 status: **the WASM binary ships in the Docker image.** The
+frontend-builder stage fetches the prebuilt single-file dist from the
+`@shiguredo/rnnoise-wasm` npm package (pinned 2025.1.5, Apache-2.0;
+RNNoise itself is BSD-3-Clause) and places it at
+`apps/web/public/pkg/rnnoise_wasm.js`, smoke-testing it with Node
+before the Vite build. The loader (`RNNoiseLoader.ts`) and the
+AudioWorklet processor adapt its `Rnnoise.load()` /
+`createDenoiseState()` API (in-place `processFrame` on int16-scale
+floats, one-frame delay) to our `Denoiser` contract. When the binary
+is absent (dev checkout without a Docker build), the loader still
+falls back gracefully to no client-side denoise.
+
+Historical operator recipe (emcc/ sem manual builds) kept below for
+reference.
 
 ## What ships in this repo
 

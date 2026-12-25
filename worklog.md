@@ -1587,6 +1587,21 @@ Stage Summary:
 - Live on 192.168.1.13:8073: GET /api/plugins returns plugin_api_version=1 with full decoder/source catalog + supervisor block.
 
 ---
+Task ID: 78
+Agent: Muse Spark (build mode)
+Task: Ship RNNoise WASM in the image + denoise evaluation baseline (AI slice 1).
+
+Work Log:
+- Build: frontend-builder fetches @shiguredo/rnnoise-wasm@2025.1.5 via npm pack (single-file 4.8 MB dist, wasm inlined; Emscripten web/worker build), stages it at public/pkg/rnnoise_wasm.js, Node smoke-tests Rnnoise.load()+processFrame before the Vite build. (First attempt used a non-existent Rikorose/wasm-pack repo — clone 404'd; pivoted to the maintained npm package after empirical scale/delay probing: i16-range floats, one-frame delay.)
+- Loader + worklet adapted: Rnnoise.load() branch with scale adapter (x32768 in, /32768 out), wasm-bindgen init() retained for alternative builds; worklet path via processorOptions.rnnoisePath (BASE_URL-aware, was hardcoded /pkg/...).
+- packages/rnnoise-wasm/README rewritten (shipped build, licenses, historical recipe retained).
+- scripts/eval_denoise.py: synthetic weak-signal corpus SNR table for Stage-2a AIDenoiser — helps only at >=+5 dB in (+3.8 dB), ~0/negative below. Recorded as the baseline real models must beat. (Eval bug caught+fixed: streaming tail short by a partial frame — compare on common prefix.)
+
+Stage Summary:
+- Web: 288 passed + tsc + eslint (Docker). Server unchanged this slice (781 passed at slice-76/77 gates; eval script ruff-clean in Docker).
+- Live on 192.168.1.13:8073: /app/pkg/rnnoise_wasm.js HTTP 200 (4,827,304 B), worklet contains the Rnnoise branch, health ok.
+
+---
 Task ID: 77
 Agent: Muse Spark (build mode)
 Task: Auth v1 — invite/token enrollment + roles on LAN HTTP (passkeys deferred to HTTPS).
