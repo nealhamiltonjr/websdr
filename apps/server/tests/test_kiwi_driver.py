@@ -75,6 +75,9 @@ class FakeKiwiServer:
                 if isinstance(message, str):
                     self.messages.append(message)
                     if message.startswith("SET auth "):
+                        # Real servers announce sample_rate first (the
+                        # official client fires its setup burst on it).
+                        await ws.send(b"MSG sample_rate=12000")
                         await ws.send(b"MSG client_public_ip=127.0.0.1")
                         await ws.send(f"MSG badp={self.badp_value}".encode())
                     elif message.startswith("SET mod="):
@@ -137,15 +140,18 @@ class TestKiwiSdrSource:
             assert src.info.endpoint == f"127.0.0.1:{server.port}"
 
             await asyncio.sleep(0.25)  # let the recorder flush (flake-safe)
-            assert any(m.startswith("WHO am_I=openwebrx_plus") for m in server.messages)
-            # Real auth form: t= is the connection type, p=# = no password.
-            assert "SERVER DE CLIENT openwebrx.js SND" in server.messages
+            # Official-client sequence (slice-102): auth only on open —
+            # no greeting, no WHO — then the setup burst on sample_rate.
+            assert not any(m.startswith("WHO") for m in server.messages)
+            assert not any(m.startswith("SERVER DE CLIENT") for m in server.messages)
             assert "SET auth t=kiwi p=#" in server.messages
+            assert "SET squelch=0 max=0" in server.messages
+            assert any(m.startswith("SET ident_user=") for m in server.messages)
             # SND socket path carries the connection stamp.
             assert server.paths and server.paths[0].startswith("/ws/kiwi/") and server.paths[0].endswith("/SND")
             mod_msgs = [m for m in server.messages if m.startswith("SET mod=")]
             assert mod_msgs, server.messages
-            assert "freq=14207.000000" in mod_msgs[0]  # kHz, 6 decimals
+            assert "freq=14207.000" in mod_msgs[0]  # kHz, 3 decimals (official %.3f)
             assert "low_cut=-6000" in mod_msgs[0]  # full 12 kHz band
             assert "high_cut=6000" in mod_msgs[0]
             # The client confirms the server's announced audio_rate; it does
@@ -188,7 +194,7 @@ class TestKiwiSdrSource:
             await asyncio.sleep(0.25)
             mod_msgs = [m for m in server.messages if m.startswith("SET mod=")]
             assert mod_msgs
-            assert "freq=3570.000000" in mod_msgs[0]
+            assert "freq=3570.000" in mod_msgs[0]
             assert "low_cut=-2000" in mod_msgs[0]  # 4 kHz band centered
             assert "high_cut=2000" in mod_msgs[0]
             assert "SET AR OK in=8000 out=8000" in server.messages

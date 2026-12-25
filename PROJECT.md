@@ -402,6 +402,19 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Kiwi handshake fixed (official-client sequence) 2026-12-25
+  (slice-102): researched jks-prv/kiwiclient (KiwiSDR author's Python
+  client) — its SND setup differs from ours in load-bearing ways:
+  auth immediately on open (no greeting/WHO), and on the first
+  `MSG sample_rate` it fires squelch/gen/ident_user/mod=iq/agc/
+  keepalive, with `SET AR OK in=<audio_rate> out=44100`. Adopting
+  that sequence (out kept at our IQ rate 12000, verified equivalent)
+  makes all three v1.902 servers stream real IQ from this sandbox:
+  wrhnet.co.uk:8073, sdr.autreradioautreculture.com:8073 and
+  g3sdr.com:8079 (product probe + REST spawn: state=streaming,
+  fft/audio frames flowing). badp=5 decode from the same source:
+  "No multiple connections from the same IP address" (rate limit we
+  tripped while probing; fails fast with the code since slice-101).
 - [x] Debugger UX + worker window-crash fix 2026-12-25 (slice-101):
   user screenshot showed repeated "window is not defined" floods —
   OverlayRenderer.draw (runs inside the render worker) referenced

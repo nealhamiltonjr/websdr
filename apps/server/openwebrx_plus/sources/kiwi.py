@@ -26,17 +26,21 @@ negotiation; vanilla KiwiSDR servers speak the same flow):
   * ``GET /VER`` returns JSON with a ``ts`` connection stamp; the client
     then opens ``ws://host:port/ws/kiwi/<ts>/SND`` (millisecond fallback
     if ``/VER`` is unavailable, as the browser client does).
-  * On the SND socket: ``SERVER DE CLIENT openwebrx.js SND`` greeting
-    first (verified against the v1.902 browser client JS, slice-100),
-    then ``WHO am_I=<user>`` and ``SET auth t=kiwi p=<password-or-#>``.
-    The server replies with binary
-    ``MSG k=v`` frames (``badp=0`` = auth OK) — ``t=`` is the connection
-    *type*, not a timestamp (an early version of this client sent unix
-    time there and every real server dropped it with ``badp=1``).
-  * Only after ``badp=0``: ``SET mod=IQ low_cut=.. high_cut=.. freq=<kHz>``.
-    The server replies ``MSG audio_init=.. audio_rate=<in> ..`` and the
+  * On the SND socket the official python client (jks-prv/kiwiclient,
+    slice-102) sends ``SET auth t=kiwi p=<password-or-#>`` immediately —
+    no greeting, no WHO. ``t=`` is the connection *type*, not a
+    timestamp (an early version of this client sent unix time there and
+    every real server dropped it with ``badp=1``).
+  * On the first ``MSG sample_rate=..`` the client fires its setup
+    burst: ``SET squelch/genattn/gen``, ``SET ident_user=..``,
+    ``SET mod=iq low_cut=.. high_cut=.. freq=<kHz %.3f>``, default AGC,
+    keepalive. Omitting the burst made v1.902 servers drop us right
+    after ``MSG audio_init`` (slice-100/102 wire diagnosis).
+  * The server replies ``MSG audio_init=.. audio_rate=<in> ..`` and the
     client confirms ``SET AR OK in=<in> out=<our rate>``; audio/IQ then
     flows as binary frames (4-byte header + interleaved int16 LE I/Q).
+    ``badp`` codes (official client): 0=OK, 1=bad password/all
+    non-password channels busy, 5=no multiple connections from same IP.
   * ``SET keepalive`` every few seconds or the server drops the socket.
   * Runtime gain (from the Kiwi browser client's ``set_agc``):
     ``SET agc=0 manGain=<dB>`` / ``SET agc=1`` for auto.
@@ -67,9 +71,8 @@ from .base import SourceInfo
 log = structlog.get_logger(__name__)
 
 # --- Protocol literals (verified live 2026-12-25, see module docstring) ---
-_WHO_FMT = "WHO am_I={user}"
 _AUTH_FMT = "SET auth t=kiwi p={pwd}"  # t= is the connection TYPE, not a time
-_SET_MOD_IQ_FMT = "SET mod=IQ low_cut={low} high_cut={high} freq={freq_khz}"
+_SET_MOD_IQ_FMT = "SET mod=iq low_cut={low} high_cut={high} freq={freq_khz}"
 _SET_AR_CONFIRM_FMT = "SET AR OK in={in_rate} out={out_rate}"  # reply to MSG audio_rate=
 _AUDIO_HEADER_BYTES = 4  # u16 LE seq + flags + rx-channel
 _KEEPALIVE_S = 4.0
@@ -214,21 +217,27 @@ class KiwiSdrSource:
 
         keepalive: asyncio.Task[None] | None = None
         try:
-            # The browser client greets first (snd_send on ws-open); Kiwi
-            # servers key stream setup off this line (slice-100).
-            await connection.send("SERVER DE CLIENT openwebrx.js SND")
-            await connection.send(_WHO_FMT.format(user=self.user))
+            # Slice-102: mirror the official KiwiSDR python client
+            # (jks-prv/kiwiclient) — auth immediately on open (no greeting,
+            # no WHO), then the setup burst (squelch/gen/ident/mod/agc/
+            # keepalive) fires on the first MSG sample_rate. Skipping the
+            # burst made v1.902 servers drop us right after audio_init.
             from urllib.parse import quote
 
             pwd = quote(self.password, safe="") if self.password else "#"
             await connection.send(_AUTH_FMT.format(pwd=pwd))
-            # Wait for the auth verdict (MSG badp=0) before tuning — real
-            # servers set up identity/config during this window and close
-            # sockets that tune before authenticating.
-            await self._wait_for_auth(connection)
-            await connection.send(
-                _SET_MOD_IQ_FMT.format(low=low_cut, high=high_cut, freq_khz=f"{freq_khz:.6f}")
-            )
+            setup_messages = [
+                "SET squelch=0 max=0",
+                "SET genattn=0",
+                "SET gen=0 mix=-1",
+                f"SET ident_user={self.user[:16]}",
+                _SET_MOD_IQ_FMT.format(
+                    low=low_cut, high=high_cut, freq_khz=f"{freq_khz:.3f}"
+                ),
+                "SET agc=1 hang=0 thresh=-100 slope=6 decay=1000 manGain=50",
+                "SET keepalive",
+            ]
+            await self._wait_for_auth(connection, setup_messages)
             keepalive = asyncio.create_task(self._keepalive_loop(connection))
             log.info(
                 "kiwisdr streaming",
@@ -280,13 +289,28 @@ class KiwiSdrSource:
             return bytes(message).decode("utf-8", "replace")
         return None
 
-    async def _wait_for_auth(self, connection: Any) -> None:
+    async def _wait_for_auth(
+        self, connection: Any, setup_messages: list[str] | None = None
+    ) -> None:
         """Read MSG frames until ``badp=`` arrives (or a short timeout).
 
-        Anything else arriving meanwhile (identity/config chatter) is
-        handled normally; on timeout we proceed anyway — some servers
-        omit badp on the SND socket and the mod=IQ send will surface it.
+        The setup burst fires on the first ``sample_rate`` MSG (the
+        official client's trigger — it precedes badp in the server's
+        burst). Anything else arriving meanwhile is handled normally;
+        on timeout we proceed anyway — some servers omit badp on the
+        SND socket and the setup burst will surface it. Explicit
+        refusal (badp!=0) fails fast naming the code.
         """
+        setup_sent = False
+
+        async def _send_setup() -> None:
+            nonlocal setup_sent
+            if setup_sent or not setup_messages:
+                return
+            setup_sent = True
+            for msg in setup_messages:
+                await connection.send(msg)
+
         deadline = asyncio.get_running_loop().time() + _AUTH_TIMEOUT_S
         while asyncio.get_running_loop().time() < deadline:
             remaining = deadline - asyncio.get_running_loop().time()
@@ -294,10 +318,13 @@ class KiwiSdrSource:
                 message = await asyncio.wait_for(connection.recv(), timeout=remaining)
             except TimeoutError:
                 log.warning("kiwisdr auth timed out waiting for badp — proceeding")
+                await _send_setup()
                 return
             text = self._msg_text(message)
             if text is None:
                 continue  # pre-auth binary: discard
+            if "sample_rate=" in text:
+                await _send_setup()
             await self._handle_text(connection, text)
             if "badp=" in text:
                 # Explicit refusal (bad password, rate limit, ...): fail

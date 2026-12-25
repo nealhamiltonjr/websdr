@@ -1908,6 +1908,21 @@ Stage Summary:
 - Server: 834 passed, 1 skipped (+1 badp test), ruff/mypy clean. Web: 310 passed (+1), tsc/eslint clean (Docker). Live redeployed; E2E 18/18; health ok.
 
 ---
+Task ID: 102
+Agent: Muse Spark (build mode)
+Task: Fix Kiwi handshake to the official python-client sequence; verify all three v1.902 servers stream.
+
+Work Log:
+- Research (user-suggested): fetched jks-prv/kiwiclient (KiwiSDR author's Python client). Its SND setup: SET auth immediately on open (no greeting/WHO/dbug/browser); on first MSG sample_rate send squelch=0 max=0, genattn=0, gen=0 mix=-1, ident_user, mod=iq (lowercase, official passbands, freq %.3f), default AGC, keepalive; on audio_rate send SET AR OK in=<rate> out=44100. badp codes decoded from same source (5 = "No multiple connections from the same IP address" — the rate limit we tripped while probing).
+- Wire experiments (12 variants across g3sdr :8074/:8079, autre :8073, wrhnet :8073, kb1vwc, 82.71 badp=1 control): our pre-102 sequence (greeting/WHO/auth-after-badp/uppercase IQ/%.6f) allocated no channel (drop ~160 ms after audio_init); the official burst on sample_rate streams immediately (verified raw and as product spawn: BIN IQ frames within ~0.4 s).
+- Product kiwi.py rewritten to the official sequence: auth on open; setup burst fired from _wait_for_auth on first sample_rate (fallback: burst on auth timeout); mod=iq %.3f; ident_user=<user[:16]>; AR OK out=iq_sample_rate (verified equivalent to out=44100 on the wire). Module docstring updated with the sequence + badp code table.
+- Fake server updated to the real order (sample_rate before badp); tests pin: no greeting/WHO, auth form, squelch+ident present, mod=iq freq %.3f, /ws/kiwi/ path. 11 kiwi tests pass.
+
+Stage Summary:
+- Server: 834 passed, 1 skipped (full suite), ruff/mypy clean. Web unchanged (310).
+- Live on 192.168.1.13:8073: REST spawn kiwi g3sdr.com:8079 -> connection state=streaming (fft_frames=37, audio_frames=10 after 6 s), deleted cleanly; E2E 18/18. Product-source probes also streamed from sdr.autreradioautreculture.com:8073 and wrhnet.co.uk:8073 (mean|X| ~0.76 = live signals).
+
+---
 Task ID: 95
 Agent: Muse Spark (build mode)
 Task: Docs truth-up — STATUS "What's left" refresh + SDR passthrough decision closure.
