@@ -84,6 +84,7 @@ function SpectrumViz(props: VizProps): import('solid-js').JSX.Element {
             const db = renderer?.levelAt(hz);
             return db != null ? `${db.toFixed(1)} dB` : null;
           },
+          showPassband: () => userSettings()?.display.show_passband_overlay ?? true,
         })
       : null;
     onCleanup(() => {

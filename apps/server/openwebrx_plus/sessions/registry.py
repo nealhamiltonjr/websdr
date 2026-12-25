@@ -61,6 +61,7 @@ def create(
     source_kwargs: dict[str, Any] | None = None,
     fft_size: int = 1024,
     fft_fps: int = 10,
+    dsp_mode: str = "classic",
 ) -> ReceiverSession:
     """Create a new ReceiverSession and register it.
 
@@ -103,7 +104,31 @@ def create(
         mode=mode,
         fft_size=fft_size,
         fft_fps=fft_fps,
+        dsp_mode=dsp_mode,
     )
+    # User DSP defaults overlay (slice-80): persisted DSP defaults apply
+    # to new sessions until the operator changes them per-receiver.
+    # Squelch at/below -100 dBFS means "open" — leave None (no block).
+    try:
+        from ..config.user_settings import get_user_settings_service
+
+        _all = get_user_settings_service().get()
+        udp = _all.dsp
+        uau = _all.audio
+    except Exception:  # noqa: BLE001 — defaults overlay must never block spawn
+        udp = None
+        uau = None
+    if udp is not None:
+        session.dsp_params.agc_enabled = udp.default_agc_enabled
+        if uau is not None and uau.default_squelch_db > -100:
+            session.dsp_params.squelch_db = int(round(uau.default_squelch_db))
+        if udp.default_notch_enabled:
+            session.dsp_params.notch_enabled = True
+            session.dsp_params.notch_freq_hz = udp.default_notch_freq_hz
+            session.dsp_params.notch_q = udp.default_notch_q
+        if udp.default_noise_blanker_enabled:
+            session.dsp_params.noise_blanker_enabled = True
+            session.dsp_params.noise_blanker_threshold = udp.default_noise_blanker_threshold
     _sessions[rid] = session
     return session
 

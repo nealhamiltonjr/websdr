@@ -62,10 +62,13 @@ function useSharedWorker() {
     },
   });
 
-  // Adaptive jitter profile from persisted settings (slice-74).
+  // Adaptive jitter profile + master volume from persisted settings
+  // (slice-74/80; master_volume was previously stored but never applied).
   createEffect(() => {
-    const profile = userSettings()?.audio.connection_profile;
-    if (profile) audioPlayer.setJitterProfile(profile);
+    const audio = userSettings()?.audio;
+    if (!audio) return;
+    audioPlayer.setJitterProfile(audio.connection_profile);
+    audioPlayer.setVolume(audio.master_volume);
   });
 
   // Active receivers — starts with just rx-default, grows when the user

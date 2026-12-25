@@ -248,6 +248,17 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   ±3.1 kHz Doppler at 137.62 MHz — physically sane). Gates: server 795
   passed, ruff/mypy clean (Docker). Still ahead: satellite UI/scheduled
   recording/Doppler tuning, Rust-core spike, appliance packaging.
+- [x] Dead-settings audit pass 2026-12-25 (slice-80): remaining
+  persisted-but-unapplied settings wired — waterfall colormap (mount),
+  passband overlay toggle (live via crosshair), freq display unit
+  (TuningBar), master volume (live), and user DSP defaults now overlay
+  onto new sessions (dsp_mode via REST when unspecified, AGC/squelch/
+  notch/noise-blanker at registry create; NB threshold semantics fixed
+  0..1 → dB). Live-verified overlay via WS metadata. Still documented
+  dead: SourcesSettings defaults (source_type/rate/center) intentionally
+  not auto-applied (would change spawn semantics), preferred_output_device
+  / force_mono (AudioContext setSinkId work, deferred). Gates: server
+  796 passed, web 291 passed, ruff/mypy/eslint clean (Docker).
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)

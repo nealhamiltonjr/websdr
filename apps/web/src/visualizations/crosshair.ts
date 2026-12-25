@@ -37,6 +37,9 @@ export interface CrosshairOptions {
   formatLevel?: (hz: number) => string | null;
   /** Format the Hz value for the chip. */
   formatHz?: (hz: number) => string;
+  /** Whether to draw the tuned passband overlay (slice-80; default true).
+   *  May be a getter so persisted settings apply live. */
+  showPassband?: boolean | (() => boolean);
 }
 
 const fmtHzDefault = (hz: number): string => {
@@ -57,10 +60,12 @@ export function attachCrosshair(opts: CrosshairOptions): () => void {
   const apply = (localHz: number | null) => {
     if (disposed) return;
     const cursorHz = localHz ?? remoteCursorHz;
+    const showPb =
+      typeof opts.showPassband === 'function' ? opts.showPassband() : opts.showPassband !== false;
     renderer.setOverlays({
       cursorHz,
       tunedHz: meta ? meta.frequency : null,
-      passbandHz: meta ? passbandAround(meta.mode, meta.frequency) : null,
+      passbandHz: meta && showPb ? passbandAround(meta.mode, meta.frequency) : null,
     });
   };
 

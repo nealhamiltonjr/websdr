@@ -72,9 +72,10 @@ class DSPSettings(BaseModel):
     default_notch_enabled: bool = False
     default_notch_freq_hz: float = 0.0
     default_notch_q: float = Field(30.0, ge=1.0, le=200.0)
-    # Noise blanker defaults (slice-5.2)
+    # Noise blanker defaults (slice-5.2; threshold semantics fixed to
+    # slice-7 dB in slice-80 — was a stale 0..1 fraction)
     default_noise_blanker_enabled: bool = False
-    default_noise_blanker_threshold: float = Field(0.7, ge=0.0, le=1.0)
+    default_noise_blanker_threshold: float = Field(10.0, ge=0.0, le=30.0)
 
 
 class SourcesSettings(BaseModel):

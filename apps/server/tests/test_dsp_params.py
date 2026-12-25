@@ -556,3 +556,53 @@ def test_audio_chain_constructs_with_nfm_deemphasis() -> None:
         assert getattr(chain, "_nfm_deemph", None) is not None
     finally:
         chain.stop()
+
+
+def test_registry_applies_user_dsp_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Persisted DSP defaults overlay onto new registry sessions (slice-80)."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    reset_user_settings_service()
+    try:
+        from openwebrx_plus.config.user_settings import get_user_settings_service
+
+        svc = get_user_settings_service()
+
+        async def _seed() -> None:
+            await svc.update(
+                {
+                    "dsp": {
+                        "default_agc_enabled": False,
+                        "default_notch_enabled": True,
+                        "default_notch_freq_hz": 1200.0,
+                        "default_notch_q": 40.0,
+                        "default_noise_blanker_enabled": True,
+                        "default_noise_blanker_threshold": 12.0,
+                    },
+                    "audio": {"default_squelch_db": -50.0},
+                }
+            )
+
+        asyncio.run(_seed())
+        session = create_session(
+            receiver_id="rx-dsp-defaults",
+            center_freq=14_150_000,
+            sample_rate=250_000,
+            mode="USB",
+            source_type="simulated",
+            source_kwargs={"sample_rate": 250_000, "realtime": False},
+        )
+        try:
+            p = session.dsp_params
+            assert p.agc_enabled is False
+            assert p.squelch_db == -50
+            assert p.notch_enabled is True
+            assert p.notch_freq_hz == 1200.0
+            assert p.notch_q == 40.0
+            assert p.noise_blanker_enabled is True
+            assert p.noise_blanker_threshold == 12.0
+        finally:
+            asyncio.run(destroy_session("rx-dsp-defaults"))
+    finally:
+        reset_user_settings_service()

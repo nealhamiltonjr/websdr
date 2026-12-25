@@ -14,6 +14,7 @@
 
 import { onCleanup, onMount, Show, createSignal } from 'solid-js';
 import { receiverRegistry } from '../sessions/ReceiverSession';
+import { userSettings } from '../lib/userSettingsStore';
 import { WaterfallRenderer } from '../lib/webgl2/WaterfallRenderer';
 import { attachCrosshair } from './crosshair';
 import { registerViz, type VizProps } from './registry';
@@ -47,7 +48,15 @@ function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
 
   onMount(() => {
     if (!canvasRef) return;
-    const cfg = { ...DEFAULTS, ...((props.config ?? {}) as WaterfallConfig) };
+    const panelCfg = (props.config ?? {}) as WaterfallConfig;
+    const disp = userSettings()?.display;
+    // Persisted colormap sits under per-panel config (applied at mount;
+    // live colormap switching recreates the panel — documented in SDK).
+    const cfg = {
+      ...DEFAULTS,
+      ...(disp ? { colorMap: disp.waterfall_colormap } : {}),
+      ...panelCfg,
+    };
 
     // Slice-11: prefer the worker when the canvas can be transferred
     // (OffscreenCanvas support + Worker module construction succeed).
@@ -107,6 +116,7 @@ function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
             renderer: { getAxis: () => null } as unknown as WaterfallRenderer,
             session,
             vizId: `waterfall-${nextVizId++}`,
+            showPassband: () => userSettings()?.display.show_passband_overlay ?? true,
           })
         : null;
       onCleanup(() => detachCrosshair?.());
@@ -124,6 +134,7 @@ function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
             renderer,
             session,
             vizId: `waterfall-${nextVizId++}`,
+            showPassband: () => userSettings()?.display.show_passband_overlay ?? true,
           })
         : null;
       onCleanup(() => {

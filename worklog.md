@@ -1631,6 +1631,21 @@ Stage Summary:
 - Live on 192.168.1.13:8073: ISS example over London -> 53.9 deg max-elevation pass, Doppler +3090 Hz at AOS / -3056 Hz at LOS (137.62 MHz) — physically sane.
 
 ---
+Task ID: 80
+Agent: Muse Spark (build mode)
+Task: Final audit pass — wire the remaining dead persisted settings (waterfall colormap, passband overlay, freq unit, master volume, DSP defaults).
+
+Work Log:
+- Audit grep found the remaining dead class: waterfall_colormap, freq_display_unit, show_passband_overlay, master_volume, and all user DSP defaults were persisted but never consumed; SourcesSettings defaults + preferred_output_device/force_mono remain documented-dead (deferred with reasons in PROJECT.md).
+- WaterfallViz merges persisted colormap under per-panel config at mount; crosshair gains showPassband (bool-or-getter, live) wired from settings in both viz; TuningBar frequency readout honors freq_display_unit via new pure lib/formatFreq (+tests); master_volume applied live via settings effect in useSharedWorker.
+- Server: registry.create overlays user DSP defaults (AGC, squelch>-100, notch, noise blanker) onto new sessions; REST spawn applies persisted default_dsp_mode when dsp_mode unspecified (422 on invalid); NB threshold semantics fixed 0..1 -> dB (10.0 default, ge0/le30).
+- Catch while fresh: overlay initially read default_squelch_db from DSPSettings (it lives in AudioSettings) — AttributeError broke every spawn; caught by test_dsp_params, fixed + covered by registry overlay test.
+
+Stage Summary:
+- Server: 796 passed, 5 skipped (+1 overlay test). Web: 291 passed (+3 formatFreq tests) + tsc + eslint clean. Ruff/mypy clean (102 files, Docker).
+- Live on 192.168.1.13:8073: PUT dsp defaults (AGC off, squelch -50) -> spawn -> WS metadata dspParams shows agc_enabled=false, squelch_db=-50; cleanup + settings reset done.
+
+---
 Task ID: 73
 Agent: Muse Spark (build mode)
 Task: FFT configurability + calibration profiles (Phase 2 precision core).

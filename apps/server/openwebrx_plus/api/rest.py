@@ -113,6 +113,7 @@ class CreateReceiverRequest(BaseModel):
     source_kwargs: dict[str, Any] = {}  # passed through to Source factory
     fft_size: int = Field(default=1024, ge=256, le=65536)  # power of two (validated)
     fft_fps: int = Field(default=10, ge=1, le=60)
+    dsp_mode: str = "classic"
 
     @field_validator("fft_size")
     @classmethod
@@ -518,6 +519,23 @@ def create_app(settings: Settings) -> FastAPI:
                 detail=f"unknown source_type: {req.source_type!r}. "
                        "See GET /api/sources for available types.",
             )
+        # DSP mode: explicit request value wins; otherwise the persisted
+        # user DSP default applies (slice-80). Invalid values are a 422.
+        from ..sessions.receiver_session import DSP_MODES
+
+        effective_dsp_mode = req.dsp_mode
+        if "dsp_mode" not in req.model_fields_set:
+            try:
+                from ..config.user_settings import get_user_settings_service
+
+                effective_dsp_mode = get_user_settings_service().get().dsp.default_dsp_mode
+            except Exception:  # noqa: BLE001 — defaults overlay must never block spawn
+                pass
+        if effective_dsp_mode not in DSP_MODES:
+            raise HTTPException(
+                status_code=422,
+                detail=f"unknown dsp_mode {effective_dsp_mode!r} (expected one of {DSP_MODES})",
+            )
         try:
             session = create_session(
                 receiver_id=req.receiver_id,
@@ -528,6 +546,7 @@ def create_app(settings: Settings) -> FastAPI:
                 source_kwargs=req.source_kwargs,
                 fft_size=req.fft_size,
                 fft_fps=req.fft_fps,
+                dsp_mode=effective_dsp_mode,
             )
         except VfoValidationError as exc:
             # Rate-incompatible VFO slice — a plain bad request, not a

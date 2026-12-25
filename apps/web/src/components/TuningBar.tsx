@@ -19,6 +19,8 @@
 import { createSignal, createEffect, Show, For } from 'solid-js';
 import type { DSPMode, ReceiverMode } from '@openwebrx-plus/shared-types';
 import { DSP_MODE_OPTIONS, DEFAULT_GAIN_RANGE, formatGainDb } from './tuningControls';
+import { formatHz } from '../lib/formatFreq';
+import { userSettings } from '../lib/userSettingsStore';
 
 export interface TuningBarProps {
   /** Which receiver this bar edits (slice-4.5 — shown as a chip). */
@@ -107,17 +109,11 @@ const BAND_PRESETS: { label: string; freqHz: number; mode: ReceiverMode }[] = [
 const SLIDER_MIN_HZ = 0;
 const SLIDER_MAX_HZ = 2_000_000_000;
 
-function formatHz(hz: number): string {
-  if (hz >= 1_000_000_000) return `${(hz / 1e9).toFixed(6)} GHz`;
-  if (hz >= 1_000_000) return `${(hz / 1e6).toFixed(4)} MHz`;
-  if (hz >= 1_000) return `${(hz / 1e3).toFixed(3)} kHz`;
-  return `${hz.toFixed(0)} Hz`;
-}
-
 export function TuningBar(props: TuningBarProps) {
+  const unit = () => userSettings()?.display.freq_display_unit ?? 'mhz';
   // Local input state — tracks what the user typed, only commits on Enter /
   // blur to avoid sending a control message per keystroke.
-  const [inputValue, setInputValue] = createSignal(formatHz(props.frequency));
+  const [inputValue, setInputValue] = createSignal(formatHz(props.frequency, unit()));
   // Whether the numeric input currently has focus — while it does, metadata
   // echoes must NOT clobber what the user is typing (slice-4.5).
   const [inputFocused, setInputFocused] = createSignal(false);
@@ -129,7 +125,7 @@ export function TuningBar(props: TuningBarProps) {
     const f = props.frequency;
     const label = props.receiverLabel;
     if (!inputFocused()) {
-      setInputValue(formatHz(f));
+      setInputValue(formatHz(f, unit()));
     }
     void label; // receiver switches should also refresh the display
   });
@@ -151,7 +147,7 @@ export function TuningBar(props: TuningBarProps) {
       props.onSetFrequency(parsed);
     } else {
       // Reset to last known good value.
-      setInputValue(formatHz(props.frequency));
+      setInputValue(formatHz(props.frequency, unit()));
     }
   };
 
@@ -241,7 +237,7 @@ export function TuningBar(props: TuningBarProps) {
         {/* Live readout */}
         <Show when={props.frequency > 0}>
           <span class="font-mono text-xs text-base-400">
-            {formatHz(props.frequency)} · {props.mode}
+            {formatHz(props.frequency, unit())} · {props.mode}
           </span>
         </Show>
       </div>
