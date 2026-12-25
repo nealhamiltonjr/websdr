@@ -93,12 +93,22 @@ export interface DecoderStatus {
   [key: string]: unknown;
 }
 
+/** Live connection health from GET /api/receivers (slice-99). */
+export interface ConnectionStatusInfo {
+  state: 'streaming' | 'stale' | 'error' | 'idle' | string;
+  error: string | null;
+  last_frame_age_s: number | null;
+  fft_frames: number;
+  audio_frames: number;
+}
+
 export interface ReceiverInfo {
   receiver_id: string;
   center_freq: number;
   sample_rate: number;
   mode: string;
-  source: { type: string; label: string; sampleRate: number };
+  source: { type: string; label: string; sampleRate: number; endpoint?: string | null };
+  connection?: ConnectionStatusInfo | null;
 }
 
 /** Body for POST /api/receivers. Mirrors the server's CreateReceiverRequest. */
@@ -296,6 +306,12 @@ export const api = {
     ),
 
   listReceivers: () => request<ReceiverInfo[]>('/api/receivers'),
+
+  /** Classify a receiver homepage as kiwi | openwebrx | unknown (slice-99). */
+  probeReceiver: (url: string) =>
+    request<{ kind: string; title: string; final_url: string; error?: string }>(
+      `/api/sources/probe?url=${encodeURIComponent(url)}`,
+    ),
 
   spawnReceiver: (req: SpawnReceiverRequest) =>
     request<SpawnReceiverResponse>('/api/receivers', {

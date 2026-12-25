@@ -35,6 +35,8 @@ import {
 } from '../sessions/receiverTuning';
 import { createAudioPlayer } from '../lib/audio/AudioPlayer';
 import { reportClientEvent } from '../lib/debugBeacon';
+import type { ReceiverInfo } from '../lib/api';
+import { connectionDotClass } from '../lib/connectionStatus';
 import { userSettings } from '../lib/userSettingsStore';
 import type { DSPMode, ReceiverMetadata, ReceiverMode } from '@openwebrx-plus/shared-types';
 
@@ -74,6 +76,8 @@ function useSharedWorker() {
   // Active receivers — starts with just rx-default, grows when the user
   // spawns one through the AddReceiverModal.
   const [receiverIds, setReceiverIds] = createSignal<string[]>([SLICE_1_RECEIVER_ID]);
+  // Slice-99: polled receiver infos (source identity + connection health).
+  const [receiverInfos, setReceiverInfos] = createSignal<ReceiverInfo[]>([]);
   // AddReceiverModal visibility + the section it opens on ('+vfo' tab
   // shortcuts jump straight to the VFO panel).
   const [modal, setModal] = createSignal<{ open: boolean; section: Section }>({
@@ -133,7 +137,8 @@ function useSharedWorker() {
       try {
         const res = await fetch('/api/receivers');
         if (!res.ok) return;
-        const list = (await res.json()) as Array<{ receiver_id: string }>;
+        const list = (await res.json()) as ReceiverInfo[];
+        setReceiverInfos(Array.isArray(list) ? list : []);
         for (const r of Array.isArray(list) ? list : []) {
           adoptSpawned(r.receiver_id);
         }
@@ -141,6 +146,18 @@ function useSharedWorker() {
         console.warn('[main] failed to re-adopt receivers from the backend', e);
       }
     })();
+
+    // Slice-99: keep connection/source identity fresh for the tuning bar
+    // + receiver tabs (3 s poll; server is the truth for stream health).
+    const infosTimer = setInterval(async () => {
+      try {
+        const res = await fetch('/api/receivers');
+        if (res.ok) setReceiverInfos((await res.json()) as ReceiverInfo[]);
+      } catch {
+        /* transient — next poll retries */
+      }
+    }, 3000);
+    onCleanup(() => clearInterval(infosTimer));
 
     // Default receiver session is created lazily when the first FFT frame
     // arrives (via `receiverRegistry.getOrCreate(msg.receiverId)`).
@@ -458,6 +475,7 @@ function useSharedWorker() {
     selectReceiver,
     audioPlayer,
     receiverIds,
+    receiverInfos,
     modal,
     openModal,
     closeModal,
@@ -489,6 +507,7 @@ export function MainRoute() {
     selectReceiver,
     audioPlayer,
     receiverIds,
+    receiverInfos,
     modal,
     openModal,
     closeModal,
@@ -600,6 +619,9 @@ export function MainRoute() {
           the gain knob + DSP mode (slice-4.7). */}
       <TuningBar
         receiverLabel={tuning().activeId}
+        connection={receiverInfos().find((r) => r.receiver_id === tuning().activeId)?.connection ?? null}
+        sourceLabel={receiverInfos().find((r) => r.receiver_id === tuning().activeId)?.source.label}
+        sourceEndpoint={receiverInfos().find((r) => r.receiver_id === tuning().activeId)?.source.endpoint}
         frequency={active().frequency}
         mode={active().mode}
         gain={active().gain}
@@ -630,6 +652,14 @@ export function MainRoute() {
                     : 'Click to make this the active receiver (tuning + audio)'
                 }
               >
+                <Show when={receiverInfos().find((r) => r.receiver_id === rid)}>
+                  {(info) => (
+                    <span
+                      class={`mr-1 inline-block h-1.5 w-1.5 rounded-full ${connectionDotClass(info().connection?.state)}`}
+                      title={`${info().source.label}${info().connection?.error ? ` — ${info().connection!.error}` : ''}`}
+                    />
+                  )}
+                </Show>
                 <button
                   type="button"
                   class="cursor-pointer"

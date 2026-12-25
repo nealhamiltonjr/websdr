@@ -153,11 +153,34 @@ function QuickConnect(props: {
 }): JSX.Element {
   const [url, setUrl] = createSignal('');
   const [kind, setKind] = createSignal<'openwebrx_remote' | 'kiwi'>('openwebrx_remote');
+  const [notice, setNotice] = createSignal('');
+  const [probing, setProbing] = createSignal(false);
 
   const parsed = () => parseRemoteUrl(url(), kind());
 
-  const connect = () => {
-    const p = parsed();
+  const connect = async () => {
+    setNotice('');
+    // Slice-99: sniff the server software first — a KiwiSDR URL pasted
+    // into the OpenWebRX tab used to spawn a silently-dead pane.
+    let effectiveKind = kind();
+    setProbing(true);
+    try {
+      const probe = await api.probeReceiver(url());
+      if (probe.kind === 'kiwi' && effectiveKind !== 'kiwi') {
+        effectiveKind = 'kiwi';
+        setKind('kiwi');
+        setNotice('Detected a KiwiSDR at this URL — connecting as KiwiSDR.');
+      } else if (probe.kind === 'openwebrx' && effectiveKind !== 'openwebrx_remote') {
+        effectiveKind = 'openwebrx_remote';
+        setKind('openwebrx_remote');
+        setNotice('Detected an OpenWebRX server at this URL — connecting as OpenWebRX(+).');
+      }
+    } catch {
+      /* probe is advisory — fall through with the selected tab */
+    } finally {
+      setProbing(false);
+    }
+    const p = parseRemoteUrl(url(), effectiveKind);
     if (!p) return;
     const req: Parameters<typeof api.spawnReceiver>[0] = {
       source_type: p.sourceType,
@@ -206,10 +229,13 @@ function QuickConnect(props: {
         value={url()}
         onInput={(e) => setUrl((e.target as HTMLInputElement).value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') connect();
+          if (e.key === 'Enter') void connect();
         }}
         spellcheck={false}
       />
+      <Show when={notice()}>
+        <p class="font-mono text-[11px] text-amber-450">{notice()}</p>
+      </Show>
       <Show when={parsed()} keyed>
         {(p) => (
           <div class="rounded border border-base-800 bg-base-950 p-2 font-mono text-[11px] text-base-300">
@@ -237,10 +263,10 @@ function QuickConnect(props: {
         <button
           type="button"
           class="rounded bg-cyan-450/20 px-3 py-1.5 font-mono text-xs font-semibold text-cyan-450 hover:bg-cyan-450/30 disabled:opacity-50"
-          disabled={props.connecting || !parsed()}
-          onClick={connect}
+          disabled={props.connecting || probing() || !parsed()}
+          onClick={() => void connect()}
         >
-          {props.connecting ? 'connecting…' : 'connect'}
+          {props.connecting || probing() ? 'connecting…' : 'connect'}
         </button>
         <span class="font-mono text-[10px] text-base-500">
           spawns a receiver pane with remote waterfall + audio

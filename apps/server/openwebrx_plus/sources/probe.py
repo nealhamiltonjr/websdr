@@ -18,10 +18,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import html
+import re
 import struct
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
+import httpx
 import structlog
 
 log = structlog.get_logger(__name__)
@@ -214,3 +218,78 @@ async def detect_hardware(
         devices.extend(result)
     log.info("hardware detection complete", devices=[d.label for d in devices])
     return devices
+
+
+# --- Remote receiver URL probe (slice-99) -----------------------------------
+# Tell KiwiSDR from OpenWebRX by homepage markers, so Quick-connect can
+# auto-correct the tab: pasting a Kiwi URL into the OpenWebRX(+) tab used
+# to spawn an OpenWebRX-protocol client against a Kiwi server, which
+# accepted the WebSocket and then sent nothing — silently empty panels.
+
+_URL_PROBE_MAX_BYTES = 256_000
+_URL_PROBE_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
+
+
+def classify_receiver_html(text: str) -> str:
+    """Classify a receiver homepage: 'kiwi' | 'openwebrx' | 'unknown'."""
+    low = text.lower()
+    if "kiwisdr" in low or "kiwi-sdr" in low:
+        return "kiwi"
+    if "openwebrx" in low:
+        return "openwebrx"
+    return "unknown"
+
+
+def _probe_title(text: str) -> str:
+    match = _URL_PROBE_TITLE_RE.search(text)
+    if not match:
+        return ""
+    return html.unescape(match.group(1)).strip()[:120]
+
+
+async def probe_receiver_url(
+    url: str,
+    transport: httpx.AsyncBaseTransport | None = None,
+    timeout_s: float = 6.0,
+) -> dict[str, Any]:
+    """Fetch `url` (bounded) and classify the receiver software.
+
+    Never raises: failures come back as {"kind": "unknown", "error": ...}
+    so the UI can fall back to the operator's selected tab.
+    """
+    candidate = url.strip()
+    if "://" not in candidate:
+        candidate = f"http://{candidate}"
+    parts = urlsplit(candidate)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return {"kind": "unknown", "title": "", "final_url": url, "error": "unparseable URL"}
+    try:
+        async with httpx.AsyncClient(
+            transport=transport,
+            timeout=timeout_s,
+            follow_redirects=True,
+            headers={"User-Agent": "Mozilla/5.0 (OpenWebRX+ probe)"},
+        ) as client:
+            chunks: list[bytes] = []
+            total = 0
+            final_url = candidate
+            async with client.stream("GET", candidate) as response:
+                final_url = str(response.url)
+                async for chunk in response.aiter_bytes():
+                    total += len(chunk)
+                    if total > _URL_PROBE_MAX_BYTES:
+                        break
+                    chunks.append(chunk)
+    except httpx.HTTPError as exc:
+        return {
+            "kind": "unknown",
+            "title": "",
+            "final_url": candidate,
+            "error": f"{type(exc).__name__}: {exc}"[:200],
+        }
+    text = b"".join(chunks).decode("utf-8", errors="replace")
+    return {
+        "kind": classify_receiver_html(text),
+        "title": _probe_title(text),
+        "final_url": final_url,
+    }

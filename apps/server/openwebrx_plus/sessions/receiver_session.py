@@ -210,6 +210,11 @@ class ReceiverSession:
     # (including fps-throttled FFT frames we don't broadcast) so clients
     # can measure loss/gaps; sample_index advances by frame size.
     _fft_seq: int = field(default=0, init=False, repr=False)
+    # Connection health (slice-99): last frame timestamp (monotonic) +
+    # terminal stream error, surfaced via connection_status() so the UI
+    # can show live/stale/error instead of silently-empty panels.
+    _last_frame_at: float = field(default=0.0, init=False, repr=False)
+    _stream_error: str = field(default="", init=False, repr=False)
     _fft_sample_next: int = field(default=0, init=False, repr=False)
     _secondary_seq: int = field(default=0, init=False, repr=False)
     _secondary_sample_next: int = field(default=0, init=False, repr=False)
@@ -248,6 +253,35 @@ class ReceiverSession:
         from ..config.calibration import get_calibration_service
 
         return get_calibration_service().profile_for(self.source.info.type).to_dict()
+
+    def connection_status(self) -> dict[str, Any]:
+        """Live connection health for UI/REST (slice-99).
+
+        States: ``streaming`` (frames flowing), ``stale`` (task alive
+        but no frame for >5 s), ``error`` (stream died with an error),
+        ``idle`` (not started). ``error`` carries the terminal stream
+        exception text when present.
+        """
+        age: float | None = None
+        if self._last_frame_at > 0:
+            age = round(time.monotonic() - self._last_frame_at, 1)
+        task = self._stream_task
+        running = task is not None and not task.done()
+        if self._stream_error and (not running or (age is not None and age > 10.0)):
+            state = "error"
+        elif running and age is not None and age <= 5.0:
+            state = "streaming"
+        elif running:
+            state = "stale"
+        else:
+            state = "idle"
+        return {
+            "state": state,
+            "error": self._stream_error or None,
+            "last_frame_age_s": age,
+            "fft_frames": self._fft_seq,
+            "audio_frames": self._audio_seq,
+        }
 
     async def set_fft_params(
         self, fft_size: int | None = None, fft_fps: int | None = None
@@ -295,6 +329,8 @@ class ReceiverSession:
     async def start(self) -> None:
         if self._stream_task is not None:
             return
+        self._stream_error = ""
+        self._last_frame_at = 0.0
         # Display-stream source (ADR-006 federation client): the remote
         # receiver already computed the waterfall + demodulated the audio —
         # there is no IQ, so no pycsdr chains and no IqHub. Frames are
@@ -535,6 +571,7 @@ class ReceiverSession:
         assert hub is not None  # set in start()
         try:
             async for chunk in hub.stream():
+                self._last_frame_at = time.monotonic()
                 # Slice-7: apply IQ preprocessor (notch + NB) before
                 # feeding the pycsdr chains. The preprocessor is a pure-
                 # numpy filter that runs in the asyncio task; it returns
@@ -590,7 +627,13 @@ class ReceiverSession:
                                 pcm = self._ai_denoiser.feed(arr)
                             for wire in self._pack_audio_frames(pcm):
                                 await self._broadcast(wire)
+            # Loop ended without cancellation: the source/hub closed underneath
+            # us (e.g. remote server dropped the connection) — surface it as a
+            # stream error instead of a misleading idle (slice-99).
+            if not self._stream_error:
+                self._stream_error = "stream ended (source closed the connection)"
         except Exception as exc:
+            self._stream_error = f"{type(exc).__name__}: {exc}"[:300]
             log.exception("receiver stream error", receiver_id=self.receiver_id, error=str(exc))
 
     # ------------------------------------------------------------------
@@ -892,6 +935,7 @@ class ReceiverSession:
         try:
             stream = self.source.display_stream()  # type: ignore[attr-defined]
             async for frame in stream:
+                self._last_frame_at = time.monotonic()
                 if isinstance(frame, RemoteFftFrame):
                     if frame.center_freq:
                         self.center_freq = int(frame.center_freq)
@@ -953,7 +997,10 @@ class ReceiverSession:
                         }
                     )
                     await self._broadcast(payload)
+            if not self._stream_error:
+                self._stream_error = "stream ended (remote closed the connection)"
         except Exception as exc:
+            self._stream_error = f"{type(exc).__name__}: {exc}"[:300]
             log.exception(
                 "remote display stream error",
                 receiver_id=self.receiver_id,

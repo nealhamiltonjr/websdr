@@ -402,6 +402,21 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Connection visibility + receiver probe 2026-12-25 (slice-99):
+  user report — pasted a KiwiSDR URL into the OpenWebRX(+) tab; pane
+  spawned silently dead (no frames, no sound) with no way to tell.
+  Server: per-receiver `connection` status (streaming/stale/error/
+  idle + error text + frame counters) on GET /api/receivers, source
+  endpoint included; clean stream-close now records an error instead
+  of misleading idle. Probe endpoint GET /api/sources/probe
+  classifies kiwi vs openwebrx from homepage markers. Frontend:
+  TuningBar shows status dot + label + source identity + error,
+  receiver tabs carry dots (3 s poll), Quick-connect probes first
+  and auto-corrects the tab with a notice. Verified live: probe
+  identifies sdr.autreradioautreculture.com as kiwi; that Kiwi (v2)
+  still closes our v1 client within ~1 s — now surfaced as
+  error state instead of silent empty panels. Gates: server 833,
+  web 309, E2E 18/18.
 - [x] Worker-waterfall crosshair crash fix 2026-12-25 (slice-98):
   user-reported "n.setOverlays is not a function" on Quick-connect
   spawn — WaterfallViz's worker-mode stub renderer lacked

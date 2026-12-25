@@ -1862,6 +1862,22 @@ Stage Summary:
 - Web: 307 passed (+3), tsc/eslint clean (Docker web-test). Server unchanged (828) — server-side spawn to the reported URL verified working; the bug was frontend-only.
 
 ---
+Task ID: 99
+Agent: Muse Spark (build mode)
+Task: Connection visibility (status/dot/identity) + Kiwi-vs-OpenWebRX URL probe with tab auto-correction.
+
+Work Log:
+- Diagnosis of user screenshot: rx-a5891c3f7f1b is openwebrx_remote to sdr.autreradioautreculture.com:8073, but that host serves a KiwiSDR (kiwisdr.min.js) — OpenWebRX handshake to its /ws/ gets silence (8 s timeout, "dspcontrol dropped — not connected"). Panels empty, S0.0, no sound; UI gave zero feedback. Not caused by slice-98 (server-side WS timeout independent of frontend).
+- Server: ReceiverSession._last_frame_at/_stream_error tracking (stamped in _run + _run_display; clean loop-end now records "stream ended..." instead of misleading idle; cleared on start). connection_status() -> streaming/stale/error/idle + error + age + frame counters. GET /api/receivers gains connection{} + source.endpoint.
+- Probe: sources/probe.py appends classify_receiver_html + probe_receiver_url (bounded 256 KB/6 s fetch, never raises); GET /api/sources/probe?url= endpoint. (First attempt overwrote detect_hardware's module — caught immediately, restored via git checkout and merged instead.)
+- Frontend: api.ts ConnectionStatusInfo + probeReceiver; lib/connectionStatus.ts (dot/label/class) + tests; TuningBar shows dot + state label + source label/endpoint + error text; main.tsx polls /api/receivers every 3 s, passes info to TuningBar and dots receiver tabs; QuickConnect probes on connect and auto-switches tab type with an amber notice.
+- Live verification: probe identifies the user's URL as kind=kiwi; spawning it as kiwi negotiates then the KiwiSDR v2 server closes within ~1 s (known v1-client limitation) — now reported as connection.state=error with "stream ended (source closed the connection)" instead of silent empty panels.
+
+Stage Summary:
+- Server: 833 passed, 1 skipped (+5), ruff/mypy clean. Web: 309 passed (+2), tsc/eslint clean (Docker web-test CMD). E2E 18/18 (+probe step). Live stack redeployed healthy.
+- Known remaining: KiwiSDR v2 servers (modern TS client) vs our v1-protocol client — needs protocol work/HAR capture (same family as boomerthedog limitation); vanilla Kiwi v1 + OpenWebRX servers stream fine (hasenberg verified).
+
+---
 Task ID: 95
 Agent: Muse Spark (build mode)
 Task: Docs truth-up — STATUS "What's left" refresh + SDR passthrough decision closure.

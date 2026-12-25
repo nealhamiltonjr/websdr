@@ -152,6 +152,11 @@ async def main() -> int:
               and isinstance(tbody.get("examples"), int),
               f"(enabled={tbody.get('enabled')}, examples={tbody.get('examples')})")
 
+        r = await http.get("/api/sources/probe", params={"url": f"{BASE}/"})
+        check("receiver probe detects openwebrx", r.status_code == 200
+              and r.json().get("kind") == "openwebrx",
+              f"(kind={r.json().get('kind') if r.status_code == 200 else r.status_code})")
+
         r = await http.put("/api/settings", json={"display": {"theme": "light"}})
         r2 = await http.get("/api/settings")
         check("settings round-trip", r.status_code == 200

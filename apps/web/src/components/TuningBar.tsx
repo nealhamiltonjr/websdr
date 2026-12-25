@@ -19,6 +19,8 @@
 import { createSignal, createEffect, Show, For } from 'solid-js';
 import type { DSPMode, ReceiverMode } from '@openwebrx-plus/shared-types';
 import { DSP_MODE_OPTIONS, DEFAULT_GAIN_RANGE, formatGainDb } from './tuningControls';
+import type { ConnectionStatusInfo } from '../lib/api';
+import { connectionDotClass, connectionLabel } from '../lib/connectionStatus';
 import { formatHz } from '../lib/formatFreq';
 import { userSettings } from '../lib/userSettingsStore';
 
@@ -47,6 +49,12 @@ export interface TuningBarProps {
   onSetGain: (db: number | null) => void;
   /** Called when the user wants to change the DSP mode. */
   onSetDSPMode: (mode: DSPMode) => void;
+  /** Slice-99: live connection health of the active receiver. */
+  connection?: ConnectionStatusInfo | null;
+  /** Slice-99: human source identity, e.g. "OpenWebRX sdr.example:8073". */
+  sourceLabel?: string;
+  /** Slice-99: source endpoint detail (host:port / device), if any. */
+  sourceEndpoint?: string | null;
 }
 
 export const MODES: ReceiverMode[] = [
@@ -181,6 +189,33 @@ export function TuningBar(props: TuningBarProps) {
         >
           ⦿ {props.receiverLabel.slice(0, 14)}
         </span>
+
+        {/* Slice-99: which SDR is this + is it actually streaming? */}
+        <Show when={props.connection}>
+          {(conn) => (
+            <span
+              class="flex items-center gap-1.5 font-mono text-[11px] text-base-300"
+              title={conn().error ?? conn().state}
+            >
+              <span class={`inline-block h-2 w-2 rounded-full ${connectionDotClass(conn().state)}`} />
+              {connectionLabel(conn().state)}
+            </span>
+          )}
+        </Show>
+        <Show when={props.sourceLabel}>
+          <span class="truncate font-mono text-[11px] text-base-400" title={props.sourceEndpoint ?? props.sourceLabel}>
+            {props.sourceLabel}
+            <Show when={props.sourceEndpoint}>
+              {' · '}
+              {props.sourceEndpoint}
+            </Show>
+          </span>
+        </Show>
+        <Show when={props.connection?.error}>
+          <span class="truncate font-mono text-[11px] text-rose-450" title={props.connection!.error!}>
+            {props.connection!.error}
+          </span>
+        </Show>
 
         {/* Band preset dropdown */}
         <select

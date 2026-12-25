@@ -136,6 +136,8 @@ class ReceiverInfo(BaseModel):
     fft_fps: int = 10
     calibration: dict[str, Any] | None = None
     source: dict[str, Any]
+    # Slice-99: live connection health (state/error/frame counters).
+    connection: dict[str, Any] | None = None
 
 
 class CreateReceiverResponse(BaseModel):
@@ -298,6 +300,18 @@ def create_app(settings: Settings) -> FastAPI:
         this to render the source picker when spawning a new receiver.
         """
         return [_source_manifest_dict(m) for m in SourceRegistry.all_manifests()]
+
+    @app.get("/api/sources/probe")
+    async def probe_source(url: str) -> dict[str, Any]:
+        """Classify a receiver homepage (slice-99): kiwi | openwebrx | unknown.
+
+        Lets Quick-connect auto-correct the tab when the pasted URL is a
+        different receiver software than the selected one. Never raises:
+        unreachable/bad URLs come back kind=unknown with an error string.
+        """
+        from ..sources.probe import probe_receiver_url
+
+        return await probe_receiver_url(url)
 
     @app.get("/api/hardware")
     async def list_hardware() -> list[dict[str, Any]]:
@@ -493,7 +507,9 @@ def create_app(settings: Settings) -> FastAPI:
                     "type": s.source.info.type,
                     "label": s.source.info.label,
                     "sampleRate": s.source.info.sample_rate,
+                    "endpoint": s.source.info.endpoint,
                 },
+                connection=s.connection_status(),
             )
             for s in list_sessions()
         ]
