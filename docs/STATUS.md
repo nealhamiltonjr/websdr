@@ -142,21 +142,37 @@ openwebrx-plus/
 
 ## What's left
 
-### Next up (priority order — accumulated from slice exit notes)
+### Next up (priority order — refreshed slice-95; earlier items shipped)
 
-1. **SpyServer polish** — live bring-up verification of protocol literals; runtime tune forwarding (currently offset-demod like other IQ sources).
-2. **dump1090 real-binary bring-up** — stock builds speak SBS1-on-TCP, not stdout NDJSON: ship a thin SBS1→NDJSON wrapper (or target readsb) and verify on live 1090 MHz traffic; the fake pins the contract.
-3. **dump978 live-traffic bring-up** — the in-process demodulator v1 works on a noise-free synthetic fixture; real RF will need timing recovery + carrier offset compensation (the dump978 binary remains the production answer for live traffic).
-4. **DeepFilterNet module** (`packages/ai-rust`) — the in-process AIDenoiser (Stage 2a) is the v1 noise reducer; the real DeepFilterNet Rust module swaps in via the same `frame_size` + `process()` signature for higher-quality denoising on real signals.
-5. **In-browser Wasm variant of CW/PSK31/RTTY** — the server-side in-process CW decoder (slice-13) covers the protocol surface; the in-browser Wasm variant for offline / low-latency use lands in a later slice when the build pipeline is ready.
-6. **SDRangel client** — a substantial REST+WS API surface; the manifest scaffolding + manifest registration can land without the implementation if the UI needs to advertise it. Deferred from slice-14.
+Shipped since this list was written: DeepFilterNet3 (slice-85, opt-in),
+SDRangel client (slice-20/25/35), dump1090 SBS1→NDJSON bridge (slice-16),
+satellite UI + scheduled recording (slice-83/86), token-admin UI
+(slice-84), audio-stage plugins (slice-89), LLM teacher loop (slice-90/94),
+appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
 
-### Mid-term
+1. **Spectrum renderer thread-off** — the waterfall renders in a worker
+   (slice-11); the spectrum line plot still draws on the main thread.
+2. **Hardware bring-up** (needs devices on the host): RTL-SDR v3/v4 and
+   Airspy HF+ Discovery via the appliance overlay (slice-88), SDRplay
+   RSPduo driver (needs the SDRplay API library + hardware), live
+   SpyServer/SDRangel wire-literal verification, dump978 on real RF.
+3. **Real passkey ceremony** — transport verified live over TLS
+   (slice-92); needs a platform/security-key authenticator + trusted
+   cert/DNS name.
+4. **Kiwi-fork negotiation** (boomerthedog/owdjim close at audio_init)
+   — needs a real-browser session/HAR capture to isolate.
+5. **Student-model training** on the teacher dataset (slice-90/94) once
+   a corpus exists; DFN input conditioning (AGC/dither research,
+   slice-85 notes) before any DeepFilterNet promotion change.
 
-- **AI cascade (ADR-002)** — Stage 2a shipped (slice-10 in-process spectral-subtraction denoiser). Stage 2b (RNNoise WASM client-side) + Stage 3 (Demucs offline) remain open.
-- **Audio-band decoders** — FT8/WSJT-X + FLDIGI via virtual audio cable; PSK31/RTTY as in-browser Wasm; `DigiMessageListViz`. CW server-side is done (slice-13); CW in-browser Wasm variant remains.
-- **Federation polish** — HD-audio decode shipped (slice-14); SDRangel client shipped (slice-20/25 spectrum + slice-35 audio-over-UDP-sink + real set_mode()); secondary-FFT forwarding shipped (slice-22 "WRSF"); decoder-event forwarding shipped (slice-32 `RemoteDecoderEvent` wire type 0x05). Remaining: first-live-SDRangel-receiver wire-literal verification.
-- **Rendering thread-off** — the waterfall has it (slice-11); the spectrum renderer (a cheaper single-frame line plot) stays on the main thread.
+### Deferred by decision
+
+- **Zig/Wasm plugin runtimes** — in-process Python decoders cover all 18
+  protocols; revisit only with a concrete external-plugin need.
+- **Browser-extension offload** — optional by design (core never depends
+  on it); client decoders/RNNoise cover the v1 story.
+- **In-browser Wasm CW/PSK31/RTTY variants** — server-side decoders ship;
+  Wasm variants await a build-pipeline slot.
 
 ### Long-term (slice-5+ per ARCHITECTURE.md) — ALL SHIPPED
 

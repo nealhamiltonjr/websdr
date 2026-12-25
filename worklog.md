@@ -1821,6 +1821,18 @@ Stage Summary:
 - Server: 825 passed, 1 skipped (+2), ruff/mypy clean. Web: 304 passed + eslint clean (Docker). Live: teacher status serves dataset stats shape ({examples:0,by_decoder:{},...} on the empty live dataset).
 
 ---
+Task ID: 95
+Agent: Muse Spark (build mode)
+Task: Docs truth-up — STATUS "What's left" refresh + SDR passthrough decision closure.
+
+Work Log:
+- STATUS Next-up list rewritten to current reality: shipped items called out (DFN3 slice-85, SDRangel 20/25/35, dump1090 bridge 16, satellites 83/86, token-admin 84, audio stages 89, teacher 90/94, appliance 88, ADR-008 87); remaining work re-prioritized (spectrum thread-off, hardware bring-up, real passkey ceremony, Kiwi-fork HAR, student training/DFN conditioning) with deferred-by-decision items separated.
+- PROJECT: SDR-passthrough decision closed — base compose hardware-free default (file→simulated), appliance overlay is the hardware path (rtl_sdr + USB + udev).
+
+Stage Summary:
+- Docs-only slice; no code changes, gates unchanged (server 825, web 304).
+
+---
 Task ID: 82
 Agent: Muse Spark (build mode)
 Task: HTTPS + WebAuthn passkeys (auth completion).

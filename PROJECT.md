@@ -402,6 +402,9 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
-- [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
-  commented out in compose; currently file source, falling back to
-  simulated while the default IQ fixture is missing)
+- [x] SDR passthrough decision 2026-12-25 (slice-95): base compose
+  stays hardware-free by default (file fixture → simulated fallback,
+  safe first-run everywhere); the appliance overlay (slice-88) is the
+  hardware path — `rtl_sdr` default + `/dev/bus/usb` passthrough +
+  udev rules. No change to the base file's commented devices stanza
+  needed beyond the overlay.
