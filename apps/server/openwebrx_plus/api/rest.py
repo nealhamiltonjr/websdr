@@ -268,6 +268,8 @@ def create_app(settings: Settings) -> FastAPI:
             app.state.link_task = _asyncio.create_task(link_server.run())
         if settings.link.spyserver_enabled:
             app.state.spyserver_task = _asyncio.create_task(spyserver_listener.run())
+        if settings.link.enabled and settings.link.discovery_enabled:
+            app.state.link_discovery_task = _asyncio.create_task(link_discovery.run())
 
     # CORS — allow the Vite dev server (port 5173) to call us.
     if settings.tier == "dev":
@@ -537,6 +539,7 @@ def create_app(settings: Settings) -> FastAPI:
         link_state: dict[str, Any] = {
             "enabled": settings.link.enabled,
             "port": settings.link.port,
+            "discovery_port": getattr(app.state, "link_discovery_port", 0),
             "clients": [],
         }
         link_server = getattr(app.state, "link_server", None)
@@ -840,6 +843,49 @@ def create_app(settings: Settings) -> FastAPI:
         max_clients=settings.link.max_clients,
     )
     app.state.spyserver_listener = spyserver_listener
+
+    # UDP LAN discovery (slice-111, M6): metadata-only probe responder.
+    from ..link.discovery import DiscoveryResponder
+
+    def _link_peer_info() -> dict[str, object]:
+        import socket as _socket
+
+        hub = get_hub("rx-default")
+        return {
+            "name": "openwebrx-plus",
+            "hostname": _socket.gethostname(),
+            "link_port": settings.link.port,
+            "spyserver_port": settings.link.spyserver_port if settings.link.spyserver_enabled else 0,
+            "sample_rate": int(hub.sample_rate) if hub is not None else 0,
+            "center_freq": int(hub.center_freq) if hub is not None else 0,
+            "link_clients": len(link_server.clients_snapshot()),
+            "spyserver_clients": spyserver_listener.client_count,
+        }
+
+    discovery_port = settings.link.discovery_port or (settings.link.port + 1)
+    link_discovery = DiscoveryResponder(
+        _link_peer_info, host=settings.link.host, port=discovery_port
+    )
+    app.state.link_discovery = link_discovery
+    app.state.link_discovery_port = discovery_port if settings.link.discovery_enabled else 0
+
+    @app.get("/api/link/discover")
+    async def discover_link_peer(host: str, port: int | None = None) -> dict[str, Any]:
+        """Probe a LAN peer's OWRX-Link discovery port (slice-111).
+
+        Never raises: unreachable/foreign endpoints return
+        reachable=false with the probed address echoed.
+        """
+        from ..link.discovery import probe_peer
+
+        udp_port = port if port is not None else discovery_port
+        peer = await probe_peer(host, udp_port, timeout_s=2.0)
+        return {
+            "reachable": peer is not None,
+            "host": host,
+            "port": udp_port,
+            "peer": peer,
+        }
 
     @app.post("/api/satellites/jobs", status_code=201)
     async def create_satellite_job(req: SatelliteJobRequest) -> dict[str, Any]:

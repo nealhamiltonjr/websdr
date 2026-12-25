@@ -402,6 +402,13 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] OWRX-Link UDP discovery (M6) 2026-12-25 (slice-111): peers
+  answer `OWDX1` probes on link-port+1 with JSON summary (capture
+  rate/centre, link+SpyServer ports, client counts);
+  `GET /api/link/discover?host=` probes without raising (honest
+  reachable=false). DebugPanel link strip shows the discovery port.
+  Verified container-to-container (main discovered peer) plus
+  hostname-resolution unit test. Remaining polish: QR pairing UX.
 - [x] SpyServer-compatible listener (M5) + link limits (M6-lite)
   2026-12-25 (slice-110): our server now also speaks stock SpyServer
   protocol (Hello/DeviceInfo/ClientSync/SetSetting/Ping, IQ formats

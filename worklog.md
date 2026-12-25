@@ -1999,6 +1999,21 @@ Stage Summary:
 - Live two-container: peer spyserver listener enabled → main spawns spyserver receiver to peer:5555 → streaming (85 FFT frames); peer /api/connections shows the client (control, fmt4, decim0, 186 frames sent). E2E 19/19.
 
 ---
+Task ID: 111
+Agent: Muse Spark (build mode)
+Task: M6 — OWRX-Link UDP LAN discovery (responder + probe API).
+
+Work Log:
+- link/discovery.py: stdlib UDP responder (OWDX1 <nonce> → JSON summary with echoed nonce) and probe_peer client (resolves hostnames first — datagram sendto does not; prefers AF_INET since localhost may list ::1 first; all failures → None, never raises).
+- Settings link.discovery_enabled/discovery_port (0 = link+1); responder binds with the link server, info getter reads live hub rates + link/spyserver client counts. GET /api/link/discover?host=&port= returns reachable/peer honestly. /api/connections link section gains discovery_port; DebugPanel strip shows it.
+- War stories: datagram sockname extra-info key is "sockname" not "sock" (ephemeral port stayed 0); hostname sendto ValueError 500'd the endpoint live (caught by two-container verify, fixed + pinned by localhost unit test); ruff ASYNC109 forced timeout_s naming.
+- Tests: responder↔probe round-trip (numeric + hostname), silent-port None. Sim peer publishes 15558:5557/udp.
+
+Stage Summary:
+- Server: 853 passed, 1 skipped, ruff/mypy clean (111 files). Web: 312 passed, tsc clean.
+- Live: main GET /api/link/discover?host=peer → reachable=true with peer summary (link 5556, spyserver 5555); bogus host → reachable=false. E2E 19/19. M6 remaining: QR pairing UX only.
+
+---
 Task ID: 103
 Agent: Muse Spark (build mode)
 Task: Duplicate-endpoint guard in Quick-connect (one connection per server per IP).

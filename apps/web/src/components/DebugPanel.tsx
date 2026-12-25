@@ -305,8 +305,11 @@ export function DebugPanel(props: DebugPanelProps): JSX.Element {
                 </Show>
                 <Show when={conns().link.enabled}>
                   <div class="mt-1 text-slate-400">
-                    Link server :{conns().link.port} — {conns().link.clients.length}{' '}
-                    client(s)
+                    Link server :{conns().link.port}
+                    {conns().link.discovery_port
+                      ? ` · discovery UDP :${conns().link.discovery_port}`
+                      : ''}{' '}
+                    — {conns().link.clients.length} client(s)
                     <For each={conns().link.clients}>
                       {(c) => (
                         <span class="ml-2 text-slate-300">

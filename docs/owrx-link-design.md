@@ -3,8 +3,9 @@
 > **Status update (slice-109):** v1 (slice-106), multi-DDC slices
 > (slice-108), and quality/Rice/transform codecs + resume seeding
 > (slice-109) are implemented and loopback-verified. M5
-> (SpyServer-compatible listener) and M6 (pairing/discovery polish)
-> remain proposed below.
+> (SpyServer-compatible listener, slice-110), link limits, and UDP
+> discovery (slice-111) have shipped. Remaining proposed polish:
+> QR pairing UX.
 
 Design for the server-to-server link at the heart of the streaming
 engine: a Pi/NUC at the antenna runs this app; the house instance

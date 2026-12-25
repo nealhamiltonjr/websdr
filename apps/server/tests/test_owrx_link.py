@@ -9,6 +9,7 @@ two-container loopback simulation exercises.
 from __future__ import annotations
 
 import asyncio
+import socket
 import struct
 import sys
 from pathlib import Path
@@ -334,6 +335,41 @@ async def test_spyserver_listener_device_info_wire() -> None:
     finally:
         await listener.stop()
         await destroy_hub("rx-spy-wire")
+
+
+async def test_discovery_probe_roundtrip() -> None:
+    """Slice-111 (M6): UDP responder answers a probe with matching nonce."""
+    from openwebrx_plus.link.discovery import DiscoveryResponder, probe_peer
+
+    responder = DiscoveryResponder(
+        lambda: {"name": "test-peer", "link_port": 5556, "sample_rate": 240_000},
+        host="127.0.0.1",
+        port=0,
+    )
+    port = await responder.start()
+    try:
+        info = await probe_peer("127.0.0.1", port, timeout_s=2.0)
+        assert info is not None
+        assert info["name"] == "test-peer"
+        assert info["sample_rate"] == 240_000
+        assert info["nonce"]  # echoed probe nonce
+        # Hostname targets resolve before send (live peer repro, slice-111).
+        by_name = await probe_peer("localhost", port, timeout_s=2.0)
+        assert by_name is not None and by_name["name"] == "test-peer"
+    finally:
+        await responder.stop()
+
+
+async def test_discovery_probe_unreachable_returns_none() -> None:
+    """Probing a silent port times out cleanly to None (never raises)."""
+    from openwebrx_plus.link.discovery import probe_peer
+
+    # Bind-then-release to get a likely-free UDP port.
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("127.0.0.1", 0))
+    free_port = sock.getsockname()[1]
+    sock.close()
+    assert await probe_peer("127.0.0.1", free_port, timeout_s=0.3) is None
 
 
 async def test_link_floor_control_first_client_wins() -> None:

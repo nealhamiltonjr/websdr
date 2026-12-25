@@ -81,6 +81,10 @@ class LinkSettings(BaseModel):
     spyserver_port: int = 5555
     max_clients: int = 4
     max_slices_per_client: int = 8
+    # Slice-111 (M6): UDP LAN discovery responder (binds only when the
+    # link server is enabled). discovery_port 0 = link port + 1.
+    discovery_enabled: bool = True
+    discovery_port: int = 0
 
 
 class FederationSettings(BaseModel):

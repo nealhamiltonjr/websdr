@@ -143,7 +143,12 @@ export interface SpyClientSnapshot {
 
 export interface ConnectionsResponse {
   receivers: ReceiverConnectionEntry[];
-  link: { enabled: boolean; port: number; clients: LinkClientSnapshot[] };
+  link: {
+    enabled: boolean;
+    port: number;
+    discovery_port?: number;
+    clients: LinkClientSnapshot[];
+  };
   spyserver?: { enabled: boolean; port: number; clients: SpyClientSnapshot[] };
 }
 
