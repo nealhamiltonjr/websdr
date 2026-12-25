@@ -1631,6 +1631,21 @@ Stage Summary:
 - Live on 192.168.1.13:8073: ISS example over London -> 53.9 deg max-elevation pass, Doppler +3090 Hz at AOS / -3056 Hz at LOS (137.62 MHz) — physically sane.
 
 ---
+Task ID: 81
+Agent: Muse Spark (build mode)
+Task: Comprehensive audit + simulated-user E2E loop (repeat until clean).
+
+Work Log:
+- scripts/e2e_simulated_user.py: 14-step operator journey (health, catalogs, spawn parent+VFO, hubs, FT8 attach, live FFT resize, live Opus switch, satellite passes, settings round-trip, cleanup) with per-step PASS/FAIL + exit code.
+- Public-server E2E: hasenberg01.openwebrx.ch (vanilla OpenWebRX/HTTPS) streams FFT+audio through openwebrx_remote; sdrpt/remoteradio reject/stall upstream (honest errors in flight recorder); Kiwi forks (boomerthedog ZynqSDR, owdjim) accept corrected vanilla auth (badp=0) then close SND at audio_init — documented known limitation, needs a real-browser session capture to isolate.
+- Audit fix: persisted debug ring capacities were never applied (buffer built at import with hardcoded 1000/200) — DebugLogRingBuffer.resize() wired at startup from user settings (+test); stale TODO removed.
+- Audit sweeps: TODO/FIXME scan clean (1 stale doc reference, fixed); dead-settings inventory closed out in PROJECT.md (documented-deferred: SourcesSettings spawn defaults, preferred_output_device/force_mono).
+
+Stage Summary:
+- Server: 797 passed, 5 skipped. Web: 291 passed. Ruff/mypy/eslint/tsc clean (Docker).
+- E2E: 14/14 steps pass, twice consecutively on the redeployed final image; flight recorder clean (0 errors in final run). No further errors found in the audit loop.
+
+---
 Task ID: 80
 Agent: Muse Spark (build mode)
 Task: Final audit pass — wire the remaining dead persisted settings (waterfall colormap, passband overlay, freq unit, master volume, DSP defaults).

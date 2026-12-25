@@ -259,6 +259,20 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   not auto-applied (would change spawn semantics), preferred_output_device
   / force_mono (AudioContext setSinkId work, deferred). Gates: server
   796 passed, web 291 passed, ruff/mypy/eslint clean (Docker).
+- [x] Comprehensive audit + E2E loop 2026-12-25 (slice-81):
+  `scripts/e2e_simulated_user.py` (14 steps: health/catalogs/spawn/
+  VFO/FT8-attach/live FFT-resize/live Opus/satellite/settings/cleanup)
+  passes 14/14 live, twice consecutively after redeploy. Audit fixes:
+  debug ring capacities from persisted settings now actually applied
+  at startup (`DebugLogRingBuffer.resize`, +test); stale TODO removed.
+  Public-server E2E: hasenberg01.openwebrx.ch (vanilla OpenWebRX,
+  HTTPS) streams FFT+audio through our remote backend; Kiwi-fork
+  servers (boomerthedog ZynqSDR, owdjim) accept our corrected vanilla
+  auth then close at audio_init — documented known limitation.
+  Final gates: server 797 passed/5 skipped, web 291 passed, ruff/
+  mypy/eslint/tsc clean (all Docker). Remaining roadmap: passkeys
+  after HTTPS, DeepFilterNet real-model shipping, satellite UI +
+  scheduled recording, Rust-core spike, Pi/NUC appliance packaging.
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)

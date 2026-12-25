@@ -22,8 +22,9 @@ Design notes:
   single-threaded and structlog processors run synchronously.
 
 - Capacity defaults are sized for a typical debug session: 1000 events
-  in the all-logs buffer, 200 in the errors-only buffer. These can be
-  tuned via :class:`Settings.DebugSettings` (TODO slice-5.2).
+  in the all-logs buffer, 200 in the errors-only buffer. Persisted
+  DebugSettings capacities (user_settings.DebugSettings) are applied
+  at process start via :meth:`DebugLogRingBuffer.resize` (slice-81).
 
 This module is the backend half of the in-app debugger panel. The
 frontend half lives in ``apps/web/src/components/DebugPanel.tsx`` and
@@ -191,6 +192,24 @@ class DebugLogRingBuffer:
                 "all_current": len(self._all),
                 "errors_current": len(self._errors),
             }
+
+    def resize(self, capacity: int, error_capacity: int) -> None:
+        """Rebuild both deques at new capacities, keeping newest entries.
+
+        Entries dropped by shrinking count as dropped. Called once at
+        startup from persisted DebugSettings (slice-81).
+        """
+        capacity = max(1, capacity)
+        error_capacity = max(1, error_capacity)
+        if capacity == self._all.maxlen and error_capacity == self._errors.maxlen:
+            return
+        kept_all = list(self._all)[-capacity:]
+        kept_err = list(self._errors)[-error_capacity:]
+        self._total_dropped += (len(self._all) - len(kept_all)) + (
+            len(self._errors) - len(kept_err)
+        )
+        self._all = deque(kept_all, maxlen=capacity)
+        self._errors = deque(kept_err, maxlen=error_capacity)
 
     async def clear(self) -> None:
         """Drop all entries and reset counters."""

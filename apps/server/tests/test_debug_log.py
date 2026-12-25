@@ -219,3 +219,20 @@ def test_to_dict_round_trip_shape() -> None:
     assert d["message"] == "hello"
     assert d["fields"]["key"] == "value"
     assert d["fields"]["count"] == 42
+
+
+def test_resize_keeps_newest_and_counts_dropped() -> None:
+    buf = DebugLogRingBuffer(capacity=10, error_capacity=5)
+    for i in range(10):
+        buf.add(_entry("info", f"m-{i}"))
+    buf.add(_entry("error", "e-0"))
+    buf.resize(capacity=4, error_capacity=1)
+    entries = asyncio.run(buf.get_entries())
+    assert [e.message for e in entries] == ["e-0", "m-9", "m-8", "m-7"]
+    assert buf._all.maxlen == 4
+    assert buf._errors.maxlen == 1
+    # 1 dropped when the 11th add overflowed capacity=10, +6 more on shrink.
+    assert buf._total_dropped == 7
+    # No-op when capacities unchanged.
+    buf.resize(capacity=4, error_capacity=1)
+    assert buf._total_dropped == 7
