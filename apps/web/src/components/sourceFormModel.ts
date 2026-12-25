@@ -313,6 +313,26 @@ export const SOURCE_FORMS: Record<string, SourceFormSpec> = {
         hint: '-1 = auto-assign on the shared connection',
       },
       {
+        key: 'quality',
+        label: 'Quality',
+        kind: 'text',
+        placeholder: 'floor:12',
+        hint: 'Server-side quantization: floor:N dB below noise, or bits:N',
+      },
+      {
+        key: 'coding',
+        label: 'Coding',
+        kind: 'select',
+        default: '',
+        options: [
+          ['', 'Server default (raw)'],
+          ['auto', 'Auto (Rice vs transform)'],
+          ['samples', 'Rice samples'],
+          ['transform', 'Block transform'],
+          ['raw', 'Raw int16'],
+        ],
+      },
+      {
         key: 'token',
         label: 'Pairing token',
         kind: 'text',

@@ -1969,6 +1969,21 @@ Stage Summary:
 - Live two-container: wide (250k) + narrow (125k @ offset) receivers both streaming off ONE peer connection (peer snapshot slices [0,1], 0 drops, 9.3 MB sent in 6 s). E2E unchanged 19/19 (run at slice-107 gate).
 
 ---
+Task ID: 109
+Agent: Muse Spark (build mode)
+Task: M4 — adaptive quality quantization, Rice + transform codecs, resume-from-cache on OWRX-Link.
+
+Work Log:
+- protocol.py: Rice codec (256-value chunks, 5-bit k chosen per chunk by bit cost, unary<24 + 32-bit escape, bounds-checked decoder) and block-transform codec (single DFT piece = block, 1/sqrt(N) scaling, Rice over spectrum ints); encode_iq_block gains codec/step (codec 0 raw int16 unchanged); decode dispatches by header codec. Unit round-trips incl. outlier escape path and transform quantization bound.
+- Server: per-client quality (floor:N noise-relative step from per-block RMS, bits:N fixed step) + coding (raw/samples/transform/auto-picks-smaller) applied at emit; invalid values → warning Notice. State echoes applied quality/coding. Resume: passthrough slices seeded from hub.cached_since(resume) at pump start and on mid-stream subscribe (bounded by live edge, no duplicates); cache shortfall surfaces as Dropped gap before first block. DDC slices reject resume with a Notice (live-only in v1).
+- Client: quality/coding/resume_from params; shared manager auto-resumes from last seen index on resubscribe (retune path). Frontend catalog form gains Quality + Coding fields.
+- Live loopback: peer spawn with quality=floor:12 coding=auto streamed at ~0.65 Mbit/s (peer sent_bytes delta) vs ~8 Mbit/s raw; connection streaming with frames flowing.
+
+Stage Summary:
+- Server: 849 passed, 1 skipped (full suite), ruff/mypy clean (109 files; typing fix re-verified targeted). Web: 312 passed, tsc/eslint clean.
+- Live on 192.168.1.13:8073: quality-mode link spawn streaming (917 FFT frames in ~7 s), deleted cleanly; E2E 19/19 (slice-107 run). Next per design: M5 SpyServer-compatible listener, M6 pairing/discovery.
+
+---
 Task ID: 103
 Agent: Muse Spark (build mode)
 Task: Duplicate-endpoint guard in Quick-connect (one connection per server per IP).

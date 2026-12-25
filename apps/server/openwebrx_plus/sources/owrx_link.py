@@ -49,6 +49,7 @@ class _SharedLink:
         self._ping_task: asyncio.Task[None] | None = None
         self._queues: dict[int, asyncio.Queue[P.IqBlock | BaseException]] = {}
         self._state_waiters: dict[int, asyncio.Future[dict[str, str]]] = {}
+        self._last_index: dict[int, int] = {}
         self._states: dict[int, dict[str, str]] = {}
         self._closed = False
         self._ready = asyncio.Event()
@@ -111,13 +112,21 @@ class _SharedLink:
             # Other frames during negotiation are tolerated.
 
     async def subscribe(
-        self, slice_id: int, centre_hz: int, rate: int
+        self,
+        slice_id: int,
+        centre_hz: int,
+        rate: int,
+        quality: str = "",
+        coding: str = "",
+        resume_from: int = -1,
     ) -> tuple[int, asyncio.Queue[P.IqBlock | BaseException]]:
         """Register a slice; returns (slice_id, block queue).
 
         slice_id=-1 auto-assigns the lowest free id. The queue carries
         decoded IqBlocks (and raises stored exceptions on fatal notice
-        / disconnect).
+        / disconnect). ``resume_from`` (>=0) asks the server to replay
+        its cache tail from that sample index; when -1, an automatic
+        resume from the last index seen on this slice is used if any.
         """
         async with self._lock:
             if slice_id < 0:
@@ -131,32 +140,31 @@ class _SharedLink:
             assert writer is not None
             if slice_id == 0 and 0 in self._states:
                 # Whole-capture slice already has its State from connect.
-                writer.write(
-                    P.encode_frame(
-                        P.MSG_SET,
-                        P.encode_text(
-                            {"streaming": 1, "centre_hz": centre_hz, "name": self.user}
-                        ),
-                    )
-                )
+                streaming_set: dict[str, object] = {
+                    "streaming": 1,
+                    "centre_hz": centre_hz,
+                    "name": self.user,
+                }
+                if quality:
+                    streaming_set["quality"] = quality
+                if coding:
+                    streaming_set["coding"] = coding
+                writer.write(P.encode_frame(P.MSG_SET, P.encode_text(streaming_set)))
                 await writer.drain()
                 return slice_id, queue
             waiter: asyncio.Future[dict[str, str]] = asyncio.get_running_loop().create_future()
             self._state_waiters[slice_id] = waiter
-            writer.write(
-                P.encode_frame(
-                    P.MSG_SET,
-                    P.encode_text({"streaming": 1, "name": self.user}),
-                )
-            )
-            writer.write(
-                P.encode_frame(
-                    P.MSG_SET,
-                    P.encode_text(
-                        {"subscribe": f"{slice_id}:{centre_hz}:{rate}"}
-                    ),
-                )
-            )
+            first_set: dict[str, object] = {"streaming": 1, "name": self.user}
+            if quality:
+                first_set["quality"] = quality
+            if coding:
+                first_set["coding"] = coding
+            writer.write(P.encode_frame(P.MSG_SET, P.encode_text(first_set)))
+            resume = resume_from if resume_from >= 0 else self._last_index.get(slice_id, -1)
+            spec = f"{slice_id}:{centre_hz}:{rate}"
+            if resume >= 0:
+                spec += f":{resume}"
+            writer.write(P.encode_frame(P.MSG_SET, P.encode_text({"subscribe": spec})))
             await writer.drain()
         try:
             await asyncio.wait_for(waiter, timeout=self.connect_timeout)
@@ -222,6 +230,9 @@ class _SharedLink:
                     except ValueError as exc:
                         log.warning("owrx-link bad IQ block", error=str(exc))
                         continue
+                    self._last_index[block.slice_id] = int(
+                        block.index + block.samples.size
+                    )
                     q = self._queues.get(block.slice_id)
                     if q is None:
                         continue
@@ -330,6 +341,9 @@ class OwrXLinkSource:
     port: int = 5556
     sample_rate: int = 250_000
     slice_id: int = -1
+    quality: str = ""  # e.g. "floor:12" or "bits:12" (server-side shaping)
+    coding: str = ""  # "", "raw", "samples", "transform", "auto"
+    resume_from: int = -1  # sample index to resume from (-1 = live only)
     user: str = "openwebrx_plus"
     token: str = ""
     chunk_size: int = 4096
@@ -391,7 +405,12 @@ class OwrXLinkSource:
                 f"not {self.sample_rate} Hz — set source_kwargs.sample_rate to one of them"
             )
         slice_id, queue = await shared.subscribe(
-            self.slice_id, int(center_freq), self.sample_rate
+            self.slice_id,
+            int(center_freq),
+            self.sample_rate,
+            quality=self.quality,
+            coding=self.coding,
+            resume_from=self.resume_from,
         )
         self._shared = shared
         self._assigned_slice = slice_id
@@ -414,7 +433,11 @@ class OwrXLinkSource:
                         break
                     await shared.unsubscribe(slice_id)
                     slice_id, queue = await shared.subscribe(
-                        slice_id, int(hz), self.sample_rate
+                        slice_id,
+                        int(hz),
+                        self.sample_rate,
+                        quality=self.quality,
+                        coding=self.coding,
                     )
                     self._assigned_slice = slice_id
                     pending = []

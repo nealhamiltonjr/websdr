@@ -402,6 +402,14 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] OWRX-Link quality/codecs + resume (M4) 2026-12-25
+  (slice-109): per-client `quality=floor:N|bits:N` quantization
+  (noise-relative step) and `coding=raw|samples|transform|auto`
+  (Rice samples codec + block-DFT transform codec, both tested
+  round-trip) on the link; passthrough-slice resume from the hub
+  cache ring with Dropped gap signaling. Live loopback at
+  floor:12/auto ran ~0.65 Mbit/s vs 8 Mbit/s raw. Next per design:
+  M5 SpyServer-compatible listener, M6 pairing/discovery polish.
 - [x] OWRX-Link multi-DDC slices (M3) 2026-12-25 (slice-108): one
   link connection multiplexes many slices — server subscribes each
   slice to its own DDC chain (VfoChain) with per-slice State/epochs

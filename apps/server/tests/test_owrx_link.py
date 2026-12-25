@@ -58,6 +58,37 @@ def test_iq_block_roundtrip() -> None:
     np.testing.assert_allclose(block.samples, samples, atol=2 / 32768)
 
 
+def test_rice_codec_roundtrip_with_outliers() -> None:
+    """Codec 1 (Rice samples): exact at the quantization step, escape path exercised."""
+    rng = np.random.default_rng(11)
+    samples = (rng.standard_normal(4096) * 0.3).astype(np.float32)
+    samples[100] = 0.99  # outlier forces large unary/escape territory
+    iq = (samples[0::2] + 1j * samples[1::2]).astype(np.complex64)
+    step = 1.0 / 4096.0
+    frame = P.encode_iq_block(
+        index=0, time_ns=1, epoch=0, slice_id=0, samples=iq,
+        codec=P.CODEC_SAMPLES_RICE, step=step,
+    )
+    block = P.decode_iq_block(frame[P.HEADER_SIZE :])
+    assert block.codec == P.CODEC_SAMPLES_RICE
+    np.testing.assert_allclose(block.samples, iq, atol=step * 1.5)
+
+
+def test_transform_codec_roundtrip() -> None:
+    """Codec 2 (block DFT + Rice): quantization noise bounded by step."""
+    t = np.arange(1024) / 1024.0
+    iq = (0.5 * np.sin(2 * np.pi * 8 * t) + 0.1j * np.cos(2 * np.pi * 3 * t)).astype(np.complex64)
+    step = 1.0 / 4096.0
+    frame = P.encode_iq_block(
+        index=0, time_ns=1, epoch=0, slice_id=0, samples=iq,
+        codec=P.CODEC_TRANSFORM, step=step,
+    )
+    block = P.decode_iq_block(frame[P.HEADER_SIZE :])
+    assert block.codec == P.CODEC_TRANSFORM
+    err = float(np.sqrt(np.mean(np.abs(block.samples.astype(np.complex128) - iq) ** 2)))
+    assert err < 4 * step
+
+
 def test_dropped_frame_layout() -> None:
     payload = P.encode_dropped(first_index=100, count=50, epoch=1, slice_id=0)
     fields = struct.unpack(P.DROPPED_FMT, payload[P.HEADER_SIZE :])
@@ -156,6 +187,93 @@ async def test_shared_connection_two_slices_one_tcp() -> None:
         await server.stop()
         await destroy_hub("rx-link-multi")
     assert server.client_count == 0
+
+
+async def test_link_quality_floor_streams() -> None:
+    """Slice-109: quality=floor:12 + coding=auto still streams decodable IQ."""
+    hub, server, port = await _start_link_hub("rx-link-quality")
+    gen = None
+    try:
+        src = OwrXLinkSource(
+            host="127.0.0.1", port=port, sample_rate=240_000,
+            quality="floor:12", coding="auto", chunk_size=4096,
+        )
+        gen = src.spawn(center_freq=7_100_000, sample_rate=240_000)
+        chunk = await asyncio.wait_for(gen.__anext__(), timeout=10.0)
+        assert chunk.size == 4096
+        assert np.all(np.isfinite(chunk))
+    finally:
+        if gen is not None:
+            await gen.aclose()
+        await server.stop()
+        await destroy_hub("rx-link-quality")
+
+
+async def test_link_resume_from_cache() -> None:
+    """Slice-109 (M4): reconnecting with resume=<index> replays from cache."""
+    hub, server, port = await _start_link_hub("rx-link-resume")
+
+    async def raw_connect() -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(
+            P.encode_frame(
+                P.MSG_HELLO,
+                P.encode_text({"name": "resume-test", "proto_min": 1, "proto_max": 1, "caps": 0}),
+            )
+        )
+        await writer.drain()
+        # Drain Info + State.
+        seen = 0
+        while seen < 2:
+            msg_type, _f, _p = await asyncio.wait_for(P.read_frame(reader), timeout=10.0)
+            if msg_type in (P.MSG_INFO, P.MSG_STATE):
+                seen += 1
+        writer.write(
+            P.encode_frame(P.MSG_SET, P.encode_text({"streaming": 1, "name": "resume-test"}))
+        )
+        await writer.drain()
+        return reader, writer
+
+    try:
+        reader, writer = await raw_connect()
+        last_next = 0
+        while last_next < 32768:
+            msg_type, _f, payload = await asyncio.wait_for(P.read_frame(reader), timeout=10.0)
+            if msg_type == P.MSG_IQ:
+                block = P.decode_iq_block(payload)
+                last_next = int(block.index + block.samples.size)
+        writer.close()
+        await writer.wait_closed()
+
+        reader2, writer2 = await raw_connect()
+        try:
+            writer2.write(
+                P.encode_frame(
+                    P.MSG_SET,
+                    P.encode_text({"subscribe": f"0:7100000:240000:{last_next}"}),
+                )
+            )
+            await writer2.drain()
+            first_index: int | None = None
+            dropped: list[tuple[int, int]] = []
+            while first_index is None:
+                msg_type, _f, payload = await asyncio.wait_for(P.read_frame(reader2), timeout=10.0)
+                if msg_type == P.MSG_DROPPED:
+                    first, count, _epoch, _slice, _cause = struct.unpack(
+                        P.DROPPED_FMT, payload[: P.DROPPED_SIZE]
+                    )
+                    dropped.append((first, count))
+                elif msg_type == P.MSG_IQ:
+                    first_index = int(P.decode_iq_block(payload).index)
+            # Cache covered the gap: replay starts exactly at the resume
+            # index (or a Dropped explains any shortfall).
+            assert dropped or first_index == last_next, (dropped, first_index, last_next)
+        finally:
+            writer2.close()
+            await writer2.wait_closed()
+    finally:
+        await server.stop()
+        await destroy_hub("rx-link-resume")
 
 
 async def test_link_floor_control_first_client_wins() -> None:

@@ -1,5 +1,11 @@
 # OWRX-Link design — our own streaming/connection core (slice-104, Proposed)
 
+> **Status update (slice-109):** v1 (slice-106), multi-DDC slices
+> (slice-108), and quality/Rice/transform codecs + resume seeding
+> (slice-109) are implemented and loopback-verified. M5
+> (SpyServer-compatible listener) and M6 (pairing/discovery polish)
+> remain proposed below.
+
 Design for the server-to-server link at the heart of the streaming
 engine: a Pi/NUC at the antenna runs this app; the house instance
 connects to it over **one** multiplexed connection and receives

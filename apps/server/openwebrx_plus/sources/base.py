@@ -486,8 +486,9 @@ _BUILTIN_SOURCES: list[_BuiltinManifest] = [
             "connection streams decimated-or-full IQ from the peer's "
             "capture into local DSP. source_kwargs: "
             '{"host": "192.168.1.50", "port": 5556, "sample_rate": '
-            '250000, "token": "..."}. Rate must match the peer capture '
-            "rate advertised in Info (link v1 is single-slice)."
+            '250000, "token": "..."}. Multiple receivers to the same '
+            "peer share one connection as multiplexed slices "
+            "(slice-108); optional quality=/coding= shaping (slice-109)."
         ),
     ),
     _BuiltinManifest(

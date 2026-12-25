@@ -294,6 +294,10 @@ class IqHub:
     def cached_samples(self) -> int:
         return self._cache_samples
 
+    def cached_since(self, index: int) -> list[HubChunk]:
+        """Cache envelopes with sample index >= ``index`` (link resume, M4)."""
+        return [env for env in self._cache if env.index >= index]
+
     def subscriber_stats(self) -> list[dict[str, Any]]:
         """Per-subscriber queue/drop telemetry (slice-105) for /api/hubs."""
         return [

@@ -23,7 +23,7 @@ from typing import Any
 import numpy as np
 import structlog
 
-from ..sources.wideband import IqHub, VfoChain
+from ..sources.wideband import HubChunk, IqHub, VfoChain
 from . import protocol as P
 
 log = structlog.get_logger(__name__)
@@ -49,6 +49,8 @@ class _SliceState:
     block_time_ns: int = 0
     emitted: int = 0  # chain slices: per-slice emitted sample counter
     pending_drop: tuple[int, int] | None = None  # (first_index, count)
+    resume_index: int = -1  # passthrough resume point (-1 = live only)
+    seeded: bool = False
 
 
 @dataclass
@@ -67,6 +69,8 @@ class _ClientState:
     dropped_samples: int = 0
     dropped_events: int = 0
     sent_bytes: int = 0
+    quality: str = "bits:16"
+    coding: str = "raw"
     connected_at: float = field(default_factory=time.monotonic)
 
 
@@ -247,17 +251,23 @@ class LinkServer:
                     "centre_hz": sl.centre_hz,
                     "rate": sl.rate,
                     "control": 1 if client.control else 0,
-                    "quality": "bits:16",
-                    "coding": "raw",
+                    "quality": client.quality,
+                    "coding": client.coding,
                     "block_samples": sl.block_samples,
                 }
             ),
         )
 
     async def _subscribe_slice(
-        self, client: _ClientState, hub: IqHub, slice_id: int, centre_hz: int, rate: int
+        self,
+        client: _ClientState,
+        hub: IqHub,
+        slice_id: int,
+        centre_hz: int,
+        rate: int,
+        resume_index: int = -1,
     ) -> None:
-        """Create/replace one slice subscription (M3)."""
+        """Create/replace one slice subscription (M3/M4)."""
         old = client.slices.pop(slice_id, None)
         epoch = (old.epoch + 1) if old is not None else 0
         if old is not None and old.chain is not None:
@@ -285,6 +295,18 @@ class LinkServer:
                 if old is not None:
                     client.slices[slice_id] = old
                 return
+            if resume_index >= 0:
+                await self._send_frame(
+                    client,
+                    P.MSG_NOTICE,
+                    P.encode_text(
+                        {
+                            "level": "warning",
+                            "text": f"slice {slice_id}: resume unsupported for DDC slices in link v1; starting live",
+                        }
+                    ),
+                )
+                resume_index = -1
         sl = _SliceState(
             slice_id=slice_id,
             centre_hz=centre_hz,
@@ -292,6 +314,7 @@ class LinkServer:
             epoch=epoch,
             chain=chain,
             block_samples=self._block_samples(rate),
+            resume_index=resume_index,
         )
         client.slices[slice_id] = sl
         log.info(
@@ -350,6 +373,7 @@ class LinkServer:
                         parts = line[len("subscribe=") :].split(":")
                         try:
                             sid_i, centre_i, rate_i = (int(p) for p in parts[:3])
+                            resume_i = int(parts[3]) if len(parts) > 3 else -1
                         except ValueError:
                             await self._send_frame(
                                 client,
@@ -359,13 +383,51 @@ class LinkServer:
                                 ),
                             )
                             continue
-                        await self._subscribe_slice(client, hub, sid_i, centre_i, rate_i)
+                        await self._subscribe_slice(
+                            client, hub, sid_i, centre_i, rate_i, resume_i
+                        )
                     elif line.startswith("unsubscribe="):
                         try:
                             self._unsubscribe_slice(client, int(line[len("unsubscribe=") :]))
                         except ValueError:
                             continue
-                ignored = [k for k in ("centre_hz", "rate", "quality", "coding") if k in sets]
+                # Quality/coding (M4): per-client stream shaping, applied
+                # to slices created from now on (and live for existing ones).
+                if "quality" in sets:
+                    q = sets["quality"].strip().lower()
+                    ok = False
+                    try:
+                        if q.startswith("floor:"):
+                            ok = -6.0 <= float(q[6:]) <= 40.0
+                        elif q.startswith("bits:"):
+                            ok = 4 <= int(q[5:]) <= 24
+                    except ValueError:
+                        ok = False
+                    if ok:
+                        client.quality = q
+                        log.info("owrx-link quality set", name=client.name, quality=q)
+                    else:
+                        await self._send_frame(
+                            client,
+                            P.MSG_NOTICE,
+                            P.encode_text(
+                                {"level": "warning", "text": f"bad quality value: {q}"}
+                            ),
+                        )
+                if "coding" in sets:
+                    c = sets["coding"].strip().lower()
+                    if c in ("raw", "auto", "samples", "transform"):
+                        client.coding = c
+                        log.info("owrx-link coding set", name=client.name, coding=c)
+                    else:
+                        await self._send_frame(
+                            client,
+                            P.MSG_NOTICE,
+                            P.encode_text(
+                                {"level": "warning", "text": f"bad coding value: {c}"}
+                            ),
+                        )
+                ignored = [k for k in ("centre_hz", "rate") if k in sets]
                 if ignored:
                     await self._send_frame(
                         client,
@@ -440,53 +502,129 @@ class LinkServer:
                 )
                 sl.pending_drop = None
                 flags |= P.FLAG_GAP_BEFORE
-            frame = P.encode_iq_block(
-                index=index,
-                time_ns=time_ns,
-                epoch=sl.epoch,
-                slice_id=sl.slice_id,
-                samples=block,
-                flags=flags,
-            )
+            step, codec = _quantize(client, block)
+            if codec is None:  # auto: encode both, ship the smaller
+                f1 = P.encode_iq_block(
+                    index=index, time_ns=time_ns, epoch=sl.epoch,
+                    slice_id=sl.slice_id, samples=block, flags=flags,
+                    codec=P.CODEC_SAMPLES_RICE, step=step,
+                )
+                try:
+                    f2 = P.encode_iq_block(
+                        index=index, time_ns=time_ns, epoch=sl.epoch,
+                        slice_id=sl.slice_id, samples=block, flags=flags,
+                        codec=P.CODEC_TRANSFORM, step=step,
+                    )
+                    frame = f2 if len(f2) < len(f1) else f1
+                except ValueError:
+                    frame = f1
+            else:
+                frame = P.encode_iq_block(
+                    index=index,
+                    time_ns=time_ns,
+                    epoch=sl.epoch,
+                    slice_id=sl.slice_id,
+                    samples=block,
+                    flags=flags,
+                    codec=codec,
+                    step=step,
+                )
             client.queue.put_nowait((frame, index, int(block.size), sl.slice_id))
 
-        try:
-            async for env in hub.stream():
-                for sl in list(client.slices.values()):
-                    if sl.chain is None:
-                        if sl.pending_n == 0:
-                            sl.block_index = env.index
-                            sl.block_time_ns = env.time_ns
-                        sl.pending.append(env.samples)
-                        sl.pending_n += int(env.samples.size)
-                        while sl.pending_n >= sl.block_samples:
-                            joined = (
-                                sl.pending[0]
-                                if len(sl.pending) == 1
-                                else np.concatenate(sl.pending)
-                            )
-                            emit(
-                                sl,
-                                joined[: sl.block_samples],
-                                sl.block_index,
-                                sl.block_time_ns,
-                            )
-                            rest = joined[sl.block_samples :]
-                            sl.pending = [rest] if rest.size else []
-                            sl.pending_n = int(rest.size)
-                            sl.block_index += sl.block_samples
-                            if sl.pending_n:
-                                sl.block_time_ns = env.time_ns
-                                sl.block_index = env.index + (
-                                    int(env.samples.size) - sl.pending_n
-                                )
-                    else:
-                        sl.chain.feed(
-                            np.ascontiguousarray(env.samples, dtype=np.complex64).tobytes()
+        def _quantize(client: _ClientState, block: np.ndarray) -> tuple[float, int | None]:
+            """(step, codec) for one block; codec None = auto-select."""
+            q = client.quality
+            if q.startswith("floor:"):
+                n_db = float(q[6:])
+                power = float(np.mean(np.abs(block.astype(np.complex128)) ** 2)) if block.size else 0.0
+                sigma = (power / 2.0) ** 0.5  # per-component std
+                step = sigma * (10.0 ** (-n_db / 20.0)) if sigma > 0 else 1.0 / 32768.0
+            else:  # bits:N
+                step = 2.0 ** (1 - int(q[5:]))
+            coding = client.coding
+            if coding == "raw":
+                return step, P.CODEC_RAW_INT16
+            if coding == "samples":
+                return step, P.CODEC_SAMPLES_RICE
+            if coding == "transform":
+                return step, P.CODEC_TRANSFORM
+            return step, None  # auto
+
+        def process_env(env: HubChunk, only_slice: int | None = None) -> None:
+            for sl in list(client.slices.values()):
+                if only_slice is not None and sl.slice_id != only_slice:
+                    continue
+                if sl.chain is None:
+                    if sl.pending_n == 0:
+                        sl.block_index = env.index
+                        sl.block_time_ns = env.time_ns
+                    sl.pending.append(env.samples)
+                    sl.pending_n += int(env.samples.size)
+                    while sl.pending_n >= sl.block_samples:
+                        joined = (
+                            sl.pending[0]
+                            if len(sl.pending) == 1
+                            else np.concatenate(sl.pending)
                         )
-                        for frame in sl.chain.drain():
-                            emit(sl, frame, sl.emitted, env.time_ns)
-                            sl.emitted += int(frame.size)
+                        emit(
+                            sl,
+                            joined[: sl.block_samples],
+                            sl.block_index,
+                            sl.block_time_ns,
+                        )
+                        rest = joined[sl.block_samples :]
+                        sl.pending = [rest] if rest.size else []
+                        sl.pending_n = int(rest.size)
+                        sl.block_index += sl.block_samples
+                        if sl.pending_n:
+                            sl.block_time_ns = env.time_ns
+                            sl.block_index = env.index + (
+                                int(env.samples.size) - sl.pending_n
+                            )
+                else:
+                    sl.chain.feed(
+                        np.ascontiguousarray(env.samples, dtype=np.complex64).tobytes()
+                    )
+                    for frame in sl.chain.drain():
+                        emit(sl, frame, sl.emitted, env.time_ns)
+                        sl.emitted += int(frame.size)
+
+        def seed_slice(sl: _SliceState, bound_index: int) -> None:
+            """Replay hub-cache tail (< bound_index) into one passthrough slice."""
+            if sl.chain is not None or sl.resume_index < 0 or sl.seeded:
+                return
+            sl.seeded = True
+            cached = [c for c in hub.cached_since(sl.resume_index) if c.index < bound_index]
+            first_index = cached[0].index if cached else bound_index
+            if first_index > sl.resume_index:
+                gap = int(first_index - sl.resume_index)
+                sl.pending_drop = (sl.resume_index, gap)
+                client.dropped_samples += gap
+                client.dropped_events += 1
+            log.info(
+                "owrx-link resume seeding",
+                name=client.name,
+                slice=sl.slice_id,
+                from_index=sl.resume_index,
+                replayed=len(cached),
+            )
+            for cenv in cached:
+                process_env(cenv, only_slice=sl.slice_id)
+
+        try:
+            stream = hub.stream()
+            # Subscribe first (first anext), then seed passthrough slices
+            # with resume requests from cache strictly below the live edge.
+            first_env = await stream.__anext__()
+            for sl in list(client.slices.values()):
+                seed_slice(sl, first_env.index)
+            process_env(first_env)
+            async for env in stream:
+                for sl in list(client.slices.values()):
+                    seed_slice(sl, env.index)
+                process_env(env)
+        except StopAsyncIteration:
+            pass
         except asyncio.CancelledError:
             raise
         except Exception:
