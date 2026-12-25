@@ -1807,6 +1807,20 @@ Stage Summary:
 - Web: 304 passed (+3), tsc + eslint clean, vite build clean (Docker). Server unchanged (823). Live: redeployed, app 200, E2E 17/17.
 
 ---
+Task ID: 94
+Agent: Muse Spark (build mode)
+Task: Student-dataset pipeline — analytics, dedupe/export helpers, offline build script.
+
+Work Log:
+- ai_teacher: load_dataset_records (malformed lines skipped), dataset_stats (examples/by_decoder/by_mode/avg_latency_ms), dedupe_records (empty teacher/text dropped, exact text+context dupes dropped, order preserved). status() now embeds dataset stats (examples key retained for compat).
+- scripts/build_teacher_dataset.py: load -> dedupe -> sort by ts -> train.jsonl + before/after stats printout. Verified live in Docker on synthetic JSONL (3 raw -> 2 deduped, malformed tolerated).
+- Panel: by-decoder breakdown line from status.dataset.
+- Catch while fresh: stats test wrote ds.jsonl while _settings points at dataset.jsonl — fixed test path.
+
+Stage Summary:
+- Server: 825 passed, 1 skipped (+2), ruff/mypy clean. Web: 304 passed + eslint clean (Docker). Live: teacher status serves dataset stats shape ({examples:0,by_decoder:{},...} on the empty live dataset).
+
+---
 Task ID: 82
 Agent: Muse Spark (build mode)
 Task: HTTPS + WebAuthn passkeys (auth completion).

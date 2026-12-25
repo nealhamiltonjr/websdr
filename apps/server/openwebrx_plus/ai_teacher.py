@@ -102,6 +102,7 @@ class AITeacherService:
             return 0
 
     def status(self) -> dict[str, Any]:
+        stats = dataset_stats(load_dataset_records(self.dataset_path()))
         return {
             "enabled": bool(self._ai.teacher_enabled),
             "configured": self.configured,
@@ -109,7 +110,8 @@ class AITeacherService:
             "model": self._ai.teacher_model,
             "api_key_configured": self._api_key() is not None,
             "dataset_path": str(self.dataset_path()),
-            "examples": self.example_count(),
+            "examples": stats["examples"],
+            "dataset": stats,
         }
 
     # -- the actual teacher call -----------------------------------------
@@ -209,3 +211,74 @@ class AITeacherService:
         except OSError as exc:
             log.warning("ai teacher: dataset append failed", path=str(path), error=str(exc))
             return False
+
+
+# --- Dataset analytics + student-export helpers (slice-94) ------------------
+# The JSONL dataset is the teacher loop's accumulated corpus. These pure
+# helpers back the status endpoint's stats and the offline
+# scripts/build_teacher_dataset.py export (dedupe -> train.jsonl).
+
+
+def load_dataset_records(path: Path) -> list[dict[str, Any]]:
+    """Read the JSONL dataset; malformed lines are skipped, never fatal."""
+    records: list[dict[str, Any]] = []
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        return records
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            parsed = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(parsed, dict):
+            records.append(parsed)
+    return records
+
+
+def dataset_stats(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """Counts by decoder/mode/context plus mean teacher latency."""
+    by_decoder: dict[str, int] = {}
+    by_mode: dict[str, int] = {}
+    latencies: list[float] = []
+    for rec in records:
+        ctx = rec.get("context") or {}
+        if not isinstance(ctx, dict):
+            ctx = {}
+        decoder = str(ctx.get("decoder") or "(none)")
+        mode = str(ctx.get("mode") or "(none)")
+        by_decoder[decoder] = by_decoder.get(decoder, 0) + 1
+        by_mode[mode] = by_mode.get(mode, 0) + 1
+        lat = rec.get("latency_ms")
+        if isinstance(lat, (int, float)):
+            latencies.append(float(lat))
+    return {
+        "examples": len(records),
+        "by_decoder": dict(sorted(by_decoder.items())),
+        "by_mode": dict(sorted(by_mode.items())),
+        "avg_latency_ms": round(sum(latencies) / len(latencies), 1) if latencies else None,
+    }
+
+
+def dedupe_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop records with empty text/teacher and exact (text, context) dupes.
+
+    Order is preserved (first occurrence wins); callers sort by ts if
+    they need chronology.
+    """
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for rec in records:
+        text = str(rec.get("text") or "").strip()
+        teacher = str(rec.get("teacher") or "").strip()
+        if not text or not teacher:
+            continue
+        key = json.dumps([text, rec.get("context") or {}], sort_keys=True, ensure_ascii=False)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(rec)
+    return out

@@ -102,6 +102,44 @@ async def test_provider_failures_are_honest(tmp_path: Path, mode: str) -> None:
         await svc.analyze(text="hello")
 
 
+def test_dataset_stats_and_dedupe(tmp_path: Path) -> None:
+    from openwebrx_plus.ai_teacher import dataset_stats, dedupe_records, load_dataset_records
+
+    path = tmp_path / "ds.jsonl"
+    rows = [
+        {"text": "CQ1", "teacher": "Fix A", "context": {"decoder": "ft8", "mode": "FT8"}, "latency_ms": 100.0},
+        {"text": "CQ1", "teacher": "Fix A (dupe)", "context": {"decoder": "ft8", "mode": "FT8"}, "latency_ms": 120.0},
+        {"text": "hello", "teacher": "", "context": {"decoder": "cw"}, "latency_ms": 50.0},
+        {"text": "CQ2", "teacher": "Fix B", "context": {"decoder": "cw", "mode": "CW"}, "latency_ms": 300.0},
+    ]
+    path.write_text(
+        "\n".join(json.dumps(r) for r in rows) + "\n{malformed json\n",
+        encoding="utf-8",
+    )
+    records = load_dataset_records(path)
+    assert len(records) == 4  # malformed line skipped
+    stats = dataset_stats(records)
+    assert stats["examples"] == 4
+    assert stats["by_decoder"] == {"cw": 2, "ft8": 2}
+    assert stats["by_mode"] == {"(none)": 1, "CW": 1, "FT8": 2}
+    assert stats["avg_latency_ms"] == 142.5
+    clean = dedupe_records(records)
+    # Exact (text, context) dupe and empty-teacher record dropped.
+    assert [r["text"] for r in clean] == ["CQ1", "CQ2"]
+
+
+def test_status_includes_dataset_stats(tmp_path: Path) -> None:
+    path = tmp_path / "dataset.jsonl"  # matches _settings()'s teacher_dataset
+    path.write_text(
+        json.dumps({"text": "x", "teacher": "y", "context": {"decoder": "ft8"}}) + "\n",
+        encoding="utf-8",
+    )
+    svc = AITeacherService(_settings(tmp_path))
+    status = svc.status()
+    assert status["examples"] == 1
+    assert status["dataset"]["by_decoder"] == {"ft8": 1}
+
+
 def test_rest_status_and_503_when_disabled(tmp_path: Path) -> None:
     client = TestClient(create_app(Settings(tier="dev")))
     status = client.get("/api/ai/teacher/status")

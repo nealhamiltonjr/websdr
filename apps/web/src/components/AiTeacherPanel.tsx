@@ -18,6 +18,12 @@ interface TeacherStatus {
   api_key_configured: boolean;
   dataset_path: string;
   examples: number;
+  dataset?: {
+    examples: number;
+    by_decoder: Record<string, number>;
+    by_mode: Record<string, number>;
+    avg_latency_ms: number | null;
+  };
 }
 
 interface TeacherResult {
@@ -106,6 +112,12 @@ export function AiTeacherPanel(): JSX.Element {
               hint()
             )}{' '}
             · labeled examples recorded: {s().examples}
+            <Show when={s().dataset && Object.keys(s().dataset!.by_decoder).length > 0}>
+              {' · by decoder: '}
+              {Object.entries(s().dataset!.by_decoder)
+                .map(([k, v]) => `${k} ×${v}`)
+                .join(', ')}
+            </Show>
           </p>
         )}
       </Show>

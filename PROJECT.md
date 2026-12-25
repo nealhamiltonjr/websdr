@@ -395,6 +395,13 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   unregister/metadata live. PLUGIN_SDK documents the frontend viz
   plugin contract (`registerViz`, unimported = dead). Gates: web
   304 passed + tsc/eslint clean, vite build clean, E2E 17/17 live.
+- [x] Student-dataset pipeline 2026-12-25 (slice-94): teacher
+  dataset analytics (`dataset_stats` in status + panel by-decoder
+  line), pure `load_dataset_records`/`dedupe_records` helpers, and
+  `scripts/build_teacher_dataset.py` offline export (dedupe → sorted
+  train.jsonl + before/after stats; verified live on synthetic
+  JSONL in Docker). Gates: server 825 passed, web 304 passed,
+  ruff/mypy/eslint clean (Docker).
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)
