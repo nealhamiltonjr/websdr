@@ -52,6 +52,7 @@ class DisplaySettingsPatch(BaseModel):
 
 class AudioSettingsPatch(BaseModel):
     master_volume: float | None = None
+    connection_profile: str | None = None
     preferred_output_device: str | None = None
     default_squelch_db: float | None = None
     force_mono: bool | None = None

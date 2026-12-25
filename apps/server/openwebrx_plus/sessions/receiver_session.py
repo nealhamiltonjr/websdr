@@ -42,6 +42,7 @@ from ..config import Settings
 from ..dsp import AIDenoiser, AIDenoiserConfig, AudioChain, DSPParams, FftChain, IQPreprocessor
 from ..dsp.ai_denoise_rust import RustAIDenoiser
 from ..dsp.ai_denoise_rust import is_available as rust_denoiser_available
+from ..dsp.opus_codec import OpusEncoder
 from ..plugins.base import (
     DecoderAlreadyAttached,
     DecoderAttachContext,
@@ -82,11 +83,15 @@ SECONDARY_FFT_HEADER_VERSION = 2
 SECONDARY_FFT_HEADER_SIZE_BYTES = 56
 
 # Wire-format constants — MUST match packages/shared-types/src/audio.ts
-# v2 adds seq(u64) + sampleIndex(u64): "<IIIIQQ" = 32 bytes.
+# v2 adds seq(u64) + sampleIndex(u64); v3 (slice-74) adds codec(u32):
+# "<IIIIIQQ" = 36 bytes. frameCount always counts PCM samples (for Opus
+# frames the body is one packet; the count is the decoded sample count).
 AUDIO_HEADER_MAGIC = 0x41554449  # "AUDI"
-AUDIO_HEADER_VERSION = 2
-AUDIO_HEADER_SIZE_BYTES = 32
-AUDIO_PACK_FMT = "<IIIIQQ"  # magic version sampleRate frameCount seq sampleIndex
+AUDIO_HEADER_VERSION = 3
+AUDIO_HEADER_SIZE_BYTES = 36
+AUDIO_PACK_FMT = "<IIIIIQQ"  # magic version sampleRate frameCount codec seq sampleIndex
+AUDIO_CODEC_PCM = 0
+AUDIO_CODEC_OPUS = 1
 AUDIO_SAMPLE_RATE = 8000  # Hz, mono Int16 PCM
 
 # ADR-002 DSP+AI cascade — the four-mode control surface. raw + classic are
@@ -137,6 +142,7 @@ class ReceiverSession:
     dsp_params: DSPParams = field(default_factory=DSPParams)
     fft_size: int = 1024
     fft_fps: int = 10
+    audio_codec: str = "pcm"  # "pcm" | "opus" (slice-74, session-level)
     min_db: float = -100.0
     max_db: float = -20.0
     # WebSocket subscriber queues — each client gets its own queue. Binary
@@ -175,6 +181,7 @@ class ReceiverSession:
     _secondary_sample_next: int = field(default=0, init=False, repr=False)
     _audio_seq: int = field(default=0, init=False, repr=False)
     _audio_sample_next: int = field(default=0, init=False, repr=False)
+    _opus_encoder: OpusEncoder | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         # Stable hash of the receiver_id (32-bit, for wire format).
@@ -228,6 +235,27 @@ class ReceiverSession:
                 if self._fft_chain is not None:
                     old, self._fft_chain = self._fft_chain, self._build_fft_chain()
                     old.stop()
+        return True, "ok"
+
+    def set_audio_codec(self, codec: str) -> tuple[bool, str]:
+        """Switch session audio between PCM and Opus (slice-74).
+
+        Opus is encoded once per session and fanned out compressed;
+        failure to create the encoder (libopus missing) is an honest
+        refusal, leaving the session on PCM.
+        """
+        codec = codec.strip().lower()
+        if codec not in ("pcm", "opus"):
+            return False, f"audio codec must be 'pcm' or 'opus', got {codec!r}"
+        if codec == "opus" and self._opus_encoder is None:
+            try:
+                self._opus_encoder = OpusEncoder(AUDIO_SAMPLE_RATE)
+            except Exception as exc:  # noqa: BLE001 — surfaced as refusal reason
+                return False, f"opus unavailable: {exc}"
+        if codec == "pcm" and self._opus_encoder is not None:
+            self._opus_encoder.close()
+            self._opus_encoder = None
+        self.audio_codec = codec
         return True, "ok"
 
     async def start(self) -> None:
@@ -312,6 +340,11 @@ class ReceiverSession:
         # Slice-10: the AI denoiser is pure-numpy too — drop it so a
         # re-adopted receiver starts with a fresh noise-floor estimate.
         self._ai_denoiser = None
+        # Slice-74: release the Opus encoder; re-adopted sessions start on PCM.
+        if self._opus_encoder is not None:
+            self._opus_encoder.close()
+            self._opus_encoder = None
+        self.audio_codec = "pcm"
         # Destroying the hub stops the source once and sentinel-ends every
         # VFO tap sharing it (the hub owns the source lifecycle now).
         # Display-stream sessions never create a hub; destroy_hub is a no-op
@@ -509,16 +542,8 @@ class ReceiverSession:
                                 else:
                                     arr = np.asarray(pcm, dtype="<i2").copy()
                                 pcm = self._ai_denoiser.feed(arr)
-                            n_samples = (
-                                len(pcm) // 2 if isinstance(pcm, memoryview) else int(pcm.size)
-                            )
-                            await self._broadcast(
-                                self._pack_audio_frame(
-                                    pcm, AUDIO_SAMPLE_RATE, self._audio_seq, self._audio_sample_next
-                                )
-                            )
-                            self._audio_seq += 1
-                            self._audio_sample_next += n_samples
+                            for wire in self._pack_audio_frames(pcm):
+                                await self._broadcast(wire)
         except Exception as exc:
             log.exception("receiver stream error", receiver_id=self.receiver_id, error=str(exc))
 
@@ -924,34 +949,94 @@ class ReceiverSession:
 
     def _pack_audio_frame(
         self,
-        pcm: memoryview | np.ndarray,
+        pcm: memoryview | np.ndarray | bytes,
         sample_rate: int = AUDIO_SAMPLE_RATE,
         seq: int = 0,
         sample_index: int = 0,
+        codec: int = AUDIO_CODEC_PCM,
+        _body_is_packet: bool = False,
+        _frame_count: int | None = None,
     ) -> bytes:
-        """Pack one audio frame into the binary wire format.
+        """Pack one audio frame (protocol v3: PCM or Opus body).
 
         ``pcm`` is mono int16 samples — from the pycsdr demod chain at
         AUDIO_SAMPLE_RATE, or from a remote receiver at whatever rate the
         far side streams (the header carries it; the frontend AudioPlayer
-        resamples on playback). Accepts a buffer (pycsdr output) or an
-        int16 ndarray (remote frames).
+        resamples on playback). With codec=OPUS the body is one Opus
+        packet (frameCount still counts PCM samples); encoder failure
+        falls back to a PCM body for that frame.
         """
         if isinstance(pcm, np.ndarray):
             pcm_bytes = np.ascontiguousarray(pcm).astype("<i2", copy=False).tobytes()
         else:
             pcm_bytes = bytes(pcm)
-        frame_count = len(pcm_bytes) // 2
+        frame_count = _frame_count if _frame_count is not None else len(pcm_bytes) // 2
+        body = pcm_bytes
+        if _body_is_packet:
+            pass  # body already one Opus packet (see _pack_audio_frames)
+        elif codec == AUDIO_CODEC_OPUS and self._opus_encoder is not None:
+            try:
+                body = self._opus_encoder.encode(pcm_bytes)
+            except Exception:  # noqa: BLE001 — per-frame fallback, no stream break
+                log.warning("opus encode failed — sending PCM frame", exc_info=True)
+                codec = AUDIO_CODEC_PCM
+                body = pcm_bytes
         header = struct.pack(
             AUDIO_PACK_FMT,
             AUDIO_HEADER_MAGIC,
             AUDIO_HEADER_VERSION,
             sample_rate,
             frame_count,
+            int(codec),
             int(seq),
             int(sample_index),
         )
-        return header + pcm_bytes
+        return header + body
+
+    def _pack_audio_frames(self, pcm: memoryview | np.ndarray) -> list[bytes]:
+        """Pack one drained audio chunk into 0..n wire frames (slice-74).
+
+        PCM: exactly one frame. Opus: the encoder buffers arbitrary
+        AudioChain chunk sizes into 20 ms packets — zero frames out
+        until a full packet accumulates, then one frame per packet with
+        seq/sampleIndex advancing per packet. Counters are owned here.
+        """
+        if isinstance(pcm, np.ndarray):
+            pcm_bytes = np.ascontiguousarray(pcm).astype("<i2", copy=False).tobytes()
+        else:
+            pcm_bytes = bytes(pcm)
+        if self.audio_codec == "opus" and self._opus_encoder is not None:
+            try:
+                packets = self._opus_encoder.encode_buffered(pcm_bytes)
+            except Exception:  # noqa: BLE001 — fall through to one PCM frame
+                log.warning("opus encode failed — sending PCM frame", exc_info=True)
+                packets = []
+                return self._pack_audio_frames_pcm(pcm_bytes)
+            frames: list[bytes] = []
+            for packet in packets:
+                frames.append(
+                    self._pack_audio_frame(
+                        packet,
+                        AUDIO_SAMPLE_RATE,
+                        self._audio_seq,
+                        self._audio_sample_next,
+                        AUDIO_CODEC_OPUS,
+                        _body_is_packet=True,
+                        _frame_count=self._opus_encoder.frame_samples,
+                    )
+                )
+                self._audio_seq += 1
+                self._audio_sample_next += self._opus_encoder.frame_samples
+            return frames
+        return self._pack_audio_frames_pcm(pcm_bytes)
+
+    def _pack_audio_frames_pcm(self, pcm_bytes: bytes) -> list[bytes]:
+        frame = self._pack_audio_frame(
+            pcm_bytes, AUDIO_SAMPLE_RATE, self._audio_seq, self._audio_sample_next
+        )
+        self._audio_seq += 1
+        self._audio_sample_next += len(pcm_bytes) // 2
+        return [frame]
 
     async def _broadcast(self, frame: bytes | str) -> None:
         """Fan out to all subscribers. Drop frame if a queue is full."""

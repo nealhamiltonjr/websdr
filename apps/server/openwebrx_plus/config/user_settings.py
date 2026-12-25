@@ -46,6 +46,9 @@ class AudioSettings(BaseModel):
     """Audio output preferences."""
 
     master_volume: float = Field(0.8, ge=0.0, le=1.0)
+    # Jitter-buffer / congestion profile (slice-74): sizes the client's
+    # adaptive playout target for the link class.
+    connection_profile: Literal["lan", "internet", "lowbandwidth"] = "lan"
     # Default output device — empty string = system default
     preferred_output_device: str = ""
     # Squelch threshold in dBFS (default: open)

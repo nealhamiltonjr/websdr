@@ -1047,11 +1047,14 @@ async def test_session_display_path_end_to_end(fake_rx):
             # remote waterfall_levels win over session defaults
             assert min_db == -90.0 and max_db == -20.0
         elif frame[:4] == struct.pack("<I", AUDIO_HEADER_MAGIC):
-            (magic, version, rate, count, seq, sidx) = struct.unpack("<IIIIQQ", frame[:32])
-            assert magic == AUDIO_HEADER_MAGIC and version == 2
+            (magic, version, rate, count, codec, seq, sidx) = struct.unpack(
+                "<IIIIIQQ", frame[:36]
+            )
+            assert magic == AUDIO_HEADER_MAGIC and version == 3
+            assert codec == 0  # remote/display path always repacks as PCM
             assert rate == 12_000  # remote output rate carried in the header
             assert count == 480
-            assert len(frame) == 32 + 480 * 2
+            assert len(frame) == 36 + 480 * 2
             got_audio = True
 
     assert got_fft and got_audio

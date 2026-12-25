@@ -14,7 +14,7 @@
  *  to the active receiver.
  */
 
-import { createSignal, onMount, onCleanup, Show, For } from 'solid-js';
+import { createEffect, createSignal, onMount, onCleanup, Show, For } from 'solid-js';
 import { WorkspaceManager } from '../components/WorkspaceManager';
 import { TuningBar } from '../components/TuningBar';
 import { AddReceiverModal, type Section } from '../components/AddReceiverModal';
@@ -34,6 +34,8 @@ import {
   CONTROL_DEFAULTS,
 } from '../sessions/receiverTuning';
 import { createAudioPlayer } from '../lib/audio/AudioPlayer';
+import { reportClientEvent } from '../lib/debugBeacon';
+import { userSettings } from '../lib/userSettingsStore';
 import type { DSPMode, ReceiverMetadata, ReceiverMode } from '@openwebrx-plus/shared-types';
 
 const SLICE_1_RECEIVER_ID = 'rx-default';
@@ -47,7 +49,24 @@ function useSharedWorker() {
   let port: MessagePort | null = null;
 
   // Audio player — must be created in the SolidJS scope so it can use onCleanup.
-  const audioPlayer = createAudioPlayer();
+  // If Opus decode is unavailable in this browser, ask the server to fall
+  // back to PCM for the active session (slice-74).
+  const audioPlayer = createAudioPlayer({
+    onCodecUnavailable: () => {
+      port?.postMessage({
+        type: 'control',
+        receiverId: tuning().activeId,
+        command: 'setAudioCodec',
+        value: 'pcm',
+      });
+    },
+  });
+
+  // Adaptive jitter profile from persisted settings (slice-74).
+  createEffect(() => {
+    const profile = userSettings()?.audio.connection_profile;
+    if (profile) audioPlayer.setJitterProfile(profile);
+  });
 
   // Active receivers — starts with just rx-default, grows when the user
   // spawns one through the AddReceiverModal.
@@ -73,6 +92,7 @@ function useSharedWorker() {
   // Active receiver's FFT parameters (slice-73), echoed in metadata.
   const [activeFftSize, setActiveFftSize] = createSignal(1024);
   const [activeFftFps, setActiveFftFps] = createSignal(10);
+  const [activeAudioCodec, setActiveAudioCodec] = createSignal<'pcm' | 'opus'>('pcm');
 
   onMount(() => {
     const worker = new SharedWorker(
@@ -82,6 +102,23 @@ function useSharedWorker() {
 
     port = worker.port;
     port.start();
+
+    // Flight-recorder audio stats: report only when counters change.
+    let lastGaps = -1;
+    let lastUnderruns = -1;
+    const statsTimer = setInterval(() => {
+      const st = audioPlayer.getStats();
+      if (st.gaps !== lastGaps || st.underruns !== lastUnderruns) {
+        lastGaps = st.gaps;
+        lastUnderruns = st.underruns;
+        reportClientEvent(
+          'info',
+          'audio-stats',
+          `gaps=${st.gaps} underruns=${st.underruns} jitterMs=${st.jitterMs} targetMs=${st.targetLeadMs} profile=${st.profile}`,
+        );
+      }
+    }, 5000);
+    onCleanup(() => clearInterval(statsTimer));
 
     // Re-adopt receivers that still exist on the backend (spawned in a
     // previous page session). Without this, a reload would forget them and
@@ -132,7 +169,11 @@ function useSharedWorker() {
             // stream of every other receiver is ingested into its session
             // (popouts / future mixers can still use it) but not played.
             if (msg.receiverId === tuning().activeId) {
-              audioPlayer.enqueue(frame.samples, frame.sampleRate, frame.seq);
+              if (frame.codec === 'opus' && frame.packet) {
+                audioPlayer.enqueueOpus(frame.packet, frame.sampleRate, frame.seq);
+              } else {
+                audioPlayer.enqueue(frame.samples, frame.sampleRate, frame.seq);
+              }
             }
           } catch (e) {
             console.error('[main] failed to parse audio frame', e);
@@ -165,6 +206,7 @@ function useSharedWorker() {
               dspMode: env.dspMode as DSPMode | undefined,
               fftSize: (env as { fftSize?: number }).fftSize,
               fftFps: (env as { fftFps?: number }).fftFps,
+              audioCodec: (env as { audioCodec?: 'pcm' | 'opus' }).audioCodec,
               calibration: (env as { calibration?: ReceiverMetadata['calibration'] }).calibration,
               source: {
                 type: env.source.type as ReceiverMetadata['source']['type'],
@@ -201,6 +243,8 @@ function useSharedWorker() {
               const fftFpsRaw = (env as { fftFps?: number }).fftFps;
               if (fftSizeRaw) setActiveFftSize(fftSizeRaw);
               if (fftFpsRaw) setActiveFftFps(fftFpsRaw);
+              const codecRaw = (env as { audioCodec?: 'pcm' | 'opus' }).audioCodec;
+              if (codecRaw) setActiveAudioCodec(codecRaw);
             }
           } catch (e) {
             console.error('[main] failed to parse metadata', e);
@@ -348,6 +392,18 @@ function useSharedWorker() {
     if (patch.fft_fps) setActiveFftFps(patch.fft_fps);
   };
 
+  // Slice-74: session audio codec (pcm/opus) via the SharedWorker.
+  const sendSetAudioCodec = (codec: 'pcm' | 'opus') => {
+    const rxId = tuning().activeId;
+    port?.postMessage({
+      type: 'control',
+      receiverId: rxId,
+      command: 'setAudioCodec',
+      value: codec,
+    });
+    setActiveAudioCodec(codec);
+  };
+
   // Slice-4.5: select the receiver the TuningBar edits (tab click).
   const selectReceiver = (id: string) => {
     setTuning((m) => setActive(m, id));
@@ -415,6 +471,8 @@ function useSharedWorker() {
     activeFftSize,
     activeFftFps,
     sendSetFFTParams,
+    activeAudioCodec,
+    sendSetAudioCodec,
   };
 }
 
@@ -444,6 +502,8 @@ export function MainRoute() {
     activeFftSize,
     activeFftFps,
     sendSetFFTParams,
+    activeAudioCodec,
+    sendSetAudioCodec,
   } = useSharedWorker();
 
   // Active receiver's tuning — what the TuningBar shows/edits.
@@ -631,6 +691,8 @@ export function MainRoute() {
           fftSize={activeFftSize()}
           fftFps={activeFftFps()}
           onFFTParams={sendSetFFTParams}
+          audioCodec={activeAudioCodec()}
+          onAudioCodec={sendSetAudioCodec}
           onClose={() => setDspControlsOpen(false)}
         />
       </Show>

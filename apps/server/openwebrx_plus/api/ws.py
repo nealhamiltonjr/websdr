@@ -90,6 +90,7 @@ def register_websocket_routes(app: FastAPI) -> None:
                         tuple(sorted(dsp_params.items())),
                         session.fft_size,
                         session.fft_fps,
+                        session.audio_codec,
                         calibration.get("offset_db"),
                         calibration.get("measured"),
                     )
@@ -113,6 +114,7 @@ def register_websocket_routes(app: FastAPI) -> None:
                                     "dspParams": dsp_params,
                                 "fftSize": session.fft_size,
                                 "fftFps": session.fft_fps,
+                                "audioCodec": session.audio_codec,
                                 "calibration": calibration,
                                     "source": {
                                         "type": session.source.info.type,
@@ -232,6 +234,19 @@ def register_websocket_routes(app: FastAPI) -> None:
                                         "receiverId": receiver_id,
                                         "message": reason,
                                     }
+                                )
+                            )
+                    elif cmd == "setAudioCodec":
+                        codec_v = data.get("value")
+                        applied, reason = session.set_audio_codec(
+                            codec_v if isinstance(codec_v, str) else ""
+                        )
+                        if not applied:
+                            await websocket.send_text(
+                                json.dumps(
+                                    {"type": "error", "command": "setAudioCodec",
+                                     "receiverId": receiver_id,
+                                     "message": reason}
                                 )
                             )
                     elif cmd == "setFFTParams":

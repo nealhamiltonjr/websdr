@@ -300,8 +300,19 @@ export function parseAudioFrame(data: ArrayBuffer): AudioFrame {
 
   const sampleRate = view.getUint32(AUDIO_OFFSET.sampleRate, true);
   const frameCount = view.getUint32(AUDIO_OFFSET.frameCount, true);
+  const codecId = view.getUint32(AUDIO_OFFSET.codec, true);
   const seq = Number(view.getBigUint64(AUDIO_OFFSET.seq, true));
   const sampleIndex = Number(view.getBigUint64(AUDIO_OFFSET.sampleIndex, true));
+
+  if (codecId === 1) {
+    // Opus: body is one packet (copy it — the packet may outlive the
+    // transferred ArrayBuffer view the decoder consumes asynchronously).
+    const packet = new Uint8Array(data, AUDIO_HEADER_SIZE_BYTES).slice();
+    return { sampleRate, samples: new Int16Array(0), codec: 'opus', packet, seq, sampleIndex };
+  }
+  if (codecId !== 0) {
+    throw new Error(`[parseAudioFrame] unknown codec ${codecId}`);
+  }
 
   const expectedSize = AUDIO_HEADER_SIZE_BYTES + frameCount * 2;
   if (data.byteLength < expectedSize) {
@@ -313,5 +324,5 @@ export function parseAudioFrame(data: ArrayBuffer): AudioFrame {
   // Zero-copy slice into the underlying buffer.
   const samples = new Int16Array(data, AUDIO_HEADER_SIZE_BYTES, frameCount);
 
-  return { sampleRate, samples, seq, sampleIndex };
+  return { sampleRate, samples, codec: 'pcm', seq, sampleIndex };
 }

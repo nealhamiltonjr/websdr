@@ -131,6 +131,7 @@ export interface DisplaySettings {
 
 export interface AudioSettings {
   master_volume: number;
+  connection_profile: 'lan' | 'internet' | 'lowbandwidth';
   preferred_output_device: string;
   default_squelch_db: number;
   force_mono: boolean;

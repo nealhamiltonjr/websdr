@@ -53,7 +53,7 @@ RUN pnpm --filter openwebrx-plus-web exec vite build --base=/app/
 FROM python:3.12-slim-bookworm AS runtime
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libfftw3-double3 libfftw3-single3 libsamplerate0 libgomp1 \
+    libfftw3-double3 libfftw3-single3 libsamplerate0 libgomp1 libopus0 \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy the built libcsdr.

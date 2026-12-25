@@ -43,6 +43,10 @@ export interface DSPControlsProps {
   fftFps?: number;
   /** Callback: live FFT params via the SharedWorker (setFFTParams). */
   onFFTParams?: (patch: { fft_size?: number; fft_fps?: number }) => void;
+  /** Active receiver audio codec (slice-74), echoed in metadata. */
+  audioCodec?: string;
+  /** Callback: switch session audio codec (pcm/opus). */
+  onAudioCodec?: (codec: 'pcm' | 'opus') => void;
   /** Close the panel. */
   onClose: () => void;
 }
@@ -70,6 +74,7 @@ export function DSPControls(props: DSPControlsProps): JSX.Element {
   const [nbThreshold, setNbThreshold] = createSignal(10);
   const [fftSizeSel, setFftSizeSel] = createSignal(1024);
   const [fftFpsSel, setFftFpsSel] = createSignal(10);
+  const [codecSel, setCodecSel] = createSignal<'pcm' | 'opus'>('pcm');
 
   // Sync from props when the metadata frame updates the params.
   createEffect(() => {
@@ -95,6 +100,9 @@ export function DSPControls(props: DSPControlsProps): JSX.Element {
   createEffect(() => {
     if (props.fftSize) setFftSizeSel(props.fftSize);
     if (props.fftFps) setFftFpsSel(props.fftFps);
+    if (props.audioCodec === 'opus' || props.audioCodec === 'pcm') {
+      setCodecSel(props.audioCodec);
+    }
   });
 
   // Patch senders — each one sends just the changed field(s) so the
@@ -197,6 +205,20 @@ export function DSPControls(props: DSPControlsProps): JSX.Element {
                       props.onFFTParams?.({ fft_fps: v });
                     }}
                   />
+                </Field>
+                <Field label="Audio codec">
+                  <select
+                    class="w-full rounded bg-base-800 px-2 py-1 text-sm text-base-100"
+                    value={codecSel()}
+                    onChange={(e) => {
+                      const v = e.currentTarget.value as 'pcm' | 'opus';
+                      setCodecSel(v);
+                      props.onAudioCodec?.(v);
+                    }}
+                  >
+                    <option value="pcm">PCM (raw, lossless)</option>
+                    <option value="opus">Opus (~24 kbps)</option>
+                  </select>
                 </Field>
               </Section>
 

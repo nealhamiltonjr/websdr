@@ -26,6 +26,22 @@ import { loadRNNoiseModule } from '../denoise/RNNoiseLoader';
  *  prod "/app/" → /app/worklets/...). */
 const RNNOISE_WORKLET_URL = `${import.meta.env.BASE_URL}worklets/rnnoise-processor.js`;
 
+export type JitterProfile = 'lan' | 'internet' | 'lowbandwidth';
+
+export interface AudioPlayerStats {
+  gaps: number;
+  underruns: number;
+  jitterMs: number;
+  targetLeadMs: number;
+  profile: JitterProfile;
+}
+
+export interface AudioPlayerOptions {
+  /** Called when Opus decode is unavailable/fails so the app can ask the
+   *  server to fall back to PCM (slice-74). */
+  onCodecUnavailable?: () => void;
+}
+
 export interface AudioPlayer {
   /** Whether audio is currently muted. UI binding. */
   readonly muted: () => boolean;
@@ -45,6 +61,13 @@ export interface AudioPlayer {
    *  `seq` (protocol v2) enables gap detection → resync + flight-recorder
    *  warning instead of a silent click/glitch. */
   enqueue: (samples: Int16Array, sampleRate: number, seq?: number) => void;
+  /** Queue one Opus packet for WebCodecs decode. Returns false when decode
+   *  is unavailable (caller should fall back to PCM on the server). */
+  enqueueOpus: (packet: Uint8Array, sampleRate: number, seq?: number) => boolean;
+  /** Set the adaptive jitter-buffer profile (persisted connection_profile). */
+  setJitterProfile: (profile: JitterProfile) => void;
+  /** Playback health counters for the flight recorder / stream stats. */
+  getStats: () => AudioPlayerStats;
   /** Enable client-side RNNoise denoise. Loads the WASM module (slice-19
    *  loader), registers the worklet, inserts an AudioWorkletNode between
    *  source and gain. Returns false if the WASM isn't deployed (caller
@@ -55,7 +78,13 @@ export interface AudioPlayer {
   disableClientDenoise: () => void;
 }
 
-export function createAudioPlayer(): AudioPlayer {
+const JITTER_PROFILES: Record<JitterProfile, { base: number; max: number }> = {
+  lan: { base: 0.04, max: 0.08 },
+  internet: { base: 0.12, max: 0.3 },
+  lowbandwidth: { base: 0.2, max: 0.5 },
+};
+
+export function createAudioPlayer(opts: AudioPlayerOptions = {}): AudioPlayer {
   const [muted, setMuted] = createSignal(true);
   const [volume, setVolume] = createSignal(0.5);
   const [clientDenoiseEnabled, setClientDenoiseEnabled] = createSignal(false);
@@ -69,6 +98,35 @@ export function createAudioPlayer(): AudioPlayer {
   let nextStartTime = 0;
   let lastSeq = -1;
   let workletRegistered = false;
+  let jitterProfile: JitterProfile = 'lan';
+  let jitterEmaMs = 0;
+  let lastArrivalMs: number | null = null;
+  let gapCount = 0;
+  let underrunCount = 0;
+  let opusDecoder: { decode: (c: unknown) => void; configure: (c: unknown) => void } | null = null;
+  let opusFailed = false;
+
+  function leadSeconds(): number {
+    const p = JITTER_PROFILES[jitterProfile];
+    return Math.min(p.max, Math.max(p.base, p.base + (jitterEmaMs / 1000) * 2));
+  }
+
+  /** Returns true when a sequence gap was detected (caller resyncs). */
+  function noteSeq(seq?: number): boolean {
+    if (seq === undefined) return false;
+    if (lastSeq >= 0 && seq !== lastSeq + 1) {
+      gapCount++;
+      reportClientEvent('warning', 'audio', `audio seq gap: expected ${lastSeq + 1} got ${seq}`, {
+        expected: lastSeq + 1,
+        got: seq,
+      });
+      lastSeq = seq;
+      nextStartTime = 0;
+      return true;
+    }
+    lastSeq = seq;
+    return false;
+  }
   let workletRegistrationFailed = false;
 
   // Cleanup on scope disposal.
@@ -132,6 +190,12 @@ export function createAudioPlayer(): AudioPlayer {
       sinkNode = null;
       nextStartTime = 0;
       lastSeq = -1;
+      jitterEmaMs = 0;
+      lastArrivalMs = null;
+      gapCount = 0;
+      underrunCount = 0;
+      opusDecoder = null;
+      opusFailed = false;
       workletRegistered = false;
       workletRegistrationFailed = false;
     }
@@ -226,40 +290,128 @@ export function createAudioPlayer(): AudioPlayer {
     setClientDenoiseEnabled(false);
   }
 
+  function schedulePcm(f32: Float32Array<ArrayBuffer>, sampleRate: number): void {
+    if (!ctx || !sinkNode) return;
+    const buf = ctx.createBuffer(1 /* mono */, f32.length, sampleRate);
+    buf.copyToChannel(f32, 0);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(sinkNode);
+    // Schedule back-to-back with an adaptive lead (jitter buffer depth).
+    // Behind schedule → count an underrun and re-prime after the lead.
+    const now = ctx.currentTime;
+    if (nextStartTime === 0) {
+      nextStartTime = now + leadSeconds();
+    } else if (nextStartTime < now) {
+      if (nextStartTime < now - 0.05) underrunCount++;
+      nextStartTime = now + leadSeconds();
+    }
+    src.start(nextStartTime);
+    nextStartTime += buf.duration;
+  }
+
   function enqueue(samples: Int16Array, sampleRate: number, seq?: number) {
     if (!ctx || !sinkNode || muted()) return;
-    if (seq !== undefined) {
-      if (lastSeq >= 0 && seq !== lastSeq + 1) {
-        // Gap/dup/out-of-order: resync playout clock and report it so the
-        // loss is visible in the flight recorder instead of a silent glitch.
-        reportClientEvent('warning', 'audio', `audio seq gap: expected ${lastSeq + 1} got ${seq}`, {
-          expected: lastSeq + 1,
-          got: seq,
-        });
-        nextStartTime = 0;
-      }
-      lastSeq = seq;
+    const gapped = noteSeq(seq);
+    // Arrival jitter EMA (consecutive seq only; gaps reset the estimate).
+    const nowMs = performance.now();
+    if (!gapped && seq !== undefined && lastArrivalMs !== null) {
+      const expectedMs = (samples.length / sampleRate) * 1000;
+      const jitter = Math.abs(nowMs - lastArrivalMs - expectedMs);
+      jitterEmaMs = jitterEmaMs * 0.9 + jitter * 0.1;
     }
-    // Convert Int16 PCM to Float32 in [-1, 1].
+    lastArrivalMs = nowMs;
     const f32 = new Float32Array(samples.length);
     for (let i = 0; i < samples.length; i++) {
       f32[i] = samples[i] / 32768;
     }
-    const buf = ctx.createBuffer(1 /* mono */, f32.length, sampleRate);
-    buf.copyToChannel(f32, 0);
+    schedulePcm(f32, sampleRate);
+  }
 
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    src.connect(sinkNode);
-
-    // Schedule back-to-back. If we've fallen behind the listener's clock,
-    // reset to current time (drop pending frames).
-    const now = ctx.currentTime;
-    if (nextStartTime < now) {
-      nextStartTime = now + 0.02; // 20 ms lead to avoid underruns
+  function enqueueOpus(packet: Uint8Array, sampleRate: number, seq?: number): boolean {
+    if (!ctx || !sinkNode || muted()) return false;
+    noteSeq(seq);
+    if (opusFailed) return false;
+    const g = globalThis as unknown as Record<string, unknown>;
+    const DecoderCtor = g.AudioDecoder as
+      | (new (init: { output: (d: unknown) => void; error: (e: unknown) => void }) => {
+          configure: (c: unknown) => void;
+          decode: (c: unknown) => void;
+        })
+      | undefined;
+    const ChunkCtor = g.EncodedAudioChunk as
+      | (new (init: { type: string; timestamp: number; data: Uint8Array }) => unknown)
+      | undefined;
+    if (typeof DecoderCtor !== 'function' || typeof ChunkCtor !== 'function') {
+      opusFailed = true;
+      opts.onCodecUnavailable?.();
+      return false;
     }
-    src.start(nextStartTime);
-    nextStartTime += buf.duration;
+    try {
+      if (!opusDecoder) {
+        opusDecoder = new DecoderCtor({
+          output: (data: unknown) => {
+            const d = data as {
+              format: string | null;
+              sampleRate: number;
+              numberOfFrames: number;
+              copyTo: (dest: unknown, o: { planeIndex: number; format: string }) => void;
+              close: () => void;
+            };
+            try {
+              const frames = d.numberOfFrames;
+              const f32 = new Float32Array(frames);
+              if (d.format === 'f32-planar') {
+                d.copyTo(f32, { planeIndex: 0, format: 'f32-planar' });
+              } else {
+                const i16 = new Int16Array(frames);
+                d.copyTo(i16, { planeIndex: 0, format: 's16-planar' });
+                for (let i = 0; i < frames; i++) f32[i] = i16[i] / 32768;
+              }
+              schedulePcm(f32, d.sampleRate);
+            } catch {
+              // Format surprise — treat as codec unavailable (PCM fallback).
+              opusFailed = true;
+              opts.onCodecUnavailable?.();
+            } finally {
+              d.close();
+            }
+          },
+          error: (e: unknown) => {
+            reportClientEvent('error', 'opus', `AudioDecoder error: ${String(e)}`);
+            opusFailed = true;
+            opusDecoder = null;
+            opts.onCodecUnavailable?.();
+          },
+        });
+        opusDecoder.configure({ codec: 'opus', sampleRate, numberOfChannels: 1 });
+      }
+      opusDecoder.decode(
+        new ChunkCtor({ type: 'opus', timestamp: (seq ?? 0) * 20000, data: packet }),
+      );
+      return true;
+    } catch (e) {
+      reportClientEvent('error', 'opus', `enqueueOpus failed: ${String(e)}`);
+      opusFailed = true;
+      opts.onCodecUnavailable?.();
+      return false;
+    }
+  }
+
+  function setJitterProfile(profile: JitterProfile): void {
+    jitterProfile = profile;
+    nextStartTime = 0; // re-prime at the new lead on the next frame
+    lastArrivalMs = null;
+  }
+
+  function getStats(): AudioPlayerStats {
+    return {
+      gaps: gapCount,
+      underruns: underrunCount,
+      jitterMs: Math.round(jitterEmaMs * 10) / 10,
+      targetLeadMs: Math.round(leadSeconds() * 1000),
+      profile: jitterProfile,
+    };
   }
 
   return {
@@ -271,6 +423,9 @@ export function createAudioPlayer(): AudioPlayer {
     toggleMute,
     setVolume: setVol,
     enqueue,
+    enqueueOpus,
+    setJitterProfile,
+    getStats,
     enableClientDenoise,
     disableClientDenoise,
   };

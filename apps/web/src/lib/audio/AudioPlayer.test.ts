@@ -234,3 +234,47 @@ describe('AudioPlayer volume control', () => {
     expect(player.muted()).toBe(true);
   });
 });
+
+describe('AudioPlayer opus + jitter (slice-74)', () => {
+  let mock: MockAudioContext;
+
+  beforeEach(() => {
+    mock = createMockAudioContext();
+    installMockAudioContext(mock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('enqueueOpus falls back cleanly when WebCodecs is unavailable', async () => {
+    const onUnavailable = vi.fn();
+    const player = createAudioPlayer({ onCodecUnavailable: onUnavailable });
+    await player.enable();
+    // Node test env has no AudioDecoder global.
+    expect(player.enqueueOpus(new Uint8Array([1, 2, 3]), 8000, 0)).toBe(false);
+    expect(onUnavailable).toHaveBeenCalledTimes(1);
+  });
+
+  it('setJitterProfile changes the adaptive target lead', async () => {
+    const player = createAudioPlayer();
+    await player.enable();
+    expect(player.getStats().profile).toBe('lan');
+    expect(player.getStats().targetLeadMs).toBe(40);
+    player.setJitterProfile('internet');
+    expect(player.getStats().profile).toBe('internet');
+    expect(player.getStats().targetLeadMs).toBe(120);
+    player.setJitterProfile('lowbandwidth');
+    expect(player.getStats().targetLeadMs).toBe(200);
+  });
+
+  it('counts seq gaps in stats', async () => {
+    const player = createAudioPlayer();
+    await player.enable();
+    const samples = new Int16Array(80);
+    player.enqueue(samples, 8000, 5);
+    player.enqueue(samples, 8000, 6);
+    player.enqueue(samples, 8000, 9); // gap: 7, 8 missing
+    expect(player.getStats().gaps).toBe(1);
+  });
+});

@@ -53,6 +53,8 @@ export interface ReceiverMetadata {
   /** FFT size (bins) + broadcast fps for this receiver (slice-73). */
   fftSize?: number;
   fftFps?: number;
+  /** Session audio codec (slice-74): 'pcm' raw int16 or 'opus'. */
+  audioCodec?: 'pcm' | 'opus';
   /** Level calibration for this receiver's source type (slice-73).
    *  measured=true → bin dBFS + offsetDb estimates dBm; otherwise the
    *  offset is 0 and values must be shown as (uncalibrated) dBFS. */

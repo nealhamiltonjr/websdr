@@ -188,6 +188,19 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   calibration metadata reference=dBm. Gates: server 776 passed, web
   285 passed, ruff/mypy clean (Docker). Still ahead: Opus/jitter-buffer
   adaptation, hub/slice generalization, plugin supervisor/SDK, auth.
+- [x] Opus audio + adaptive jitter/congestion profiles 2026-12-25
+  (slice-74): session-level audio codec (PCM/Opus, WS `setAudioCodec`,
+  DSPControls select) — libopus ctypes encoder, buffered into 20 ms
+  packets (AudioChain chunks are arbitrary sizes; raw encode failed
+  live and was fixed same-slice), one encode fanned out to all
+  listeners, protocol v3 audio headers; browser decodes via WebCodecs
+  with automatic PCM fallback request. Adaptive jitter lead in
+  AudioPlayer by persisted connection_profile (lan 40 ms / internet
+  120 ms / lowbandwidth 200 ms base, EMA-adaptive to 2×), gap detection
+  via v2 seq, stats (gaps/underruns/jitter) to the flight recorder.
+  Live-verified: 249 Opus packets/5 s at ~94 B avg, 0 failures.
+  Gates: server 779 passed, web 288 passed, ruff/mypy clean (Docker).
+  Still ahead: hub/slice generalization, plugin supervisor/SDK, auth.
 - [ ] Decide SDR device passthrough for real hardware (USB/RTL-SDR still
   commented out in compose; currently file source, falling back to
   simulated while the default IQ fixture is missing)

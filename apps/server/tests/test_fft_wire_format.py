@@ -198,14 +198,15 @@ async def test_session_streams_fft_and_audio() -> None:
         assert bin_count == session.fft_size
         assert len(fft_frame) == 56 + bin_count * 2
 
-        # Audio frame (v2): 32-byte header + int16 PCM, seq/sampleIndex present.
-        (a_magic, a_version, a_rate, a_count, a_seq, a_sidx) = struct.unpack(
-            "<IIIIQQ", audio_frame[:32]
+        # Audio frame (v3): 36-byte header + int16 PCM, seq/sampleIndex present.
+        (a_magic, a_version, a_rate, a_count, a_codec, a_seq, a_sidx) = struct.unpack(
+            "<IIIIIQQ", audio_frame[:36]
         )
         assert a_magic == 0x41554449
-        assert a_version == AUDIO_HEADER_VERSION == 2
+        assert a_version == AUDIO_HEADER_VERSION == 3
         assert a_rate == AUDIO_SAMPLE_RATE
+        assert a_codec == 0  # PCM default
         assert a_seq >= 0 and a_sidx >= 0
-        assert len(audio_frame) == 32 + a_count * 2
+        assert len(audio_frame) == 36 + a_count * 2
     finally:
         await session.stop()

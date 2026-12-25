@@ -1543,6 +1543,21 @@ Stage Summary:
 - Live verification on 192.168.1.13:8073: FFT frames 2104 B (56+1024*2), audio seq gaps 0 over 4 s (126 frames), metadata-on-change intact.
 
 ---
+Task ID: 74
+Agent: Muse Spark (build mode)
+Task: Opus audio + adaptive jitter/congestion profiles (Phase 2 streaming completion).
+
+Work Log:
+- Server: dsp/opus_codec.py ctypes libopus encoder (24 kbps VOIP, buffered 20 ms frames); session audio_codec pcm/opus with honest refusal when libopus is unavailable; protocol v3 audio headers (codec field, frameCount = PCM samples); WS setAudioCodec; metadata echoes audioCodec. One encode fanned out to all subscribers; display/remote path stays PCM.
+- Client: WebCodecs Opus decode (feature-detected, failure -> beacon + server PCM fallback request), shared schedulePcm playout path, adaptive jitter lead by persisted connection_profile (lan/internet/lowbandwidth) with arrival-jitter EMA, seq-gap resync, stats (gaps/underruns/jitter/target) beacons when counters change. DSPControls codec select; Settings audio connection_profile.
+- Catch while fresh (live): AudioChain chunks (~27 samples) are invalid Opus frame sizes (-1 BAD_ARG on every frame, PCM fallback masked it in counts) — fixed with encoder-side buffering to 20 ms packets + session emit helper owning seq/sample counters per packet.
+- Tests: opus encoder + buffered accumulation + session packing/switch; AudioPlayer opus-unavailable fallback, jitter profiles, gap stats.
+
+Stage Summary:
+- Server: 779 passed, 5 skipped. Web: 288 passed + tsc + eslint clean. Ruff/mypy clean (98 files, Docker).
+- Live on 192.168.1.13:8073: setAudioCodec opus -> 249 packets/5 s at ~94 B avg (vs 356 B PCM/160 samples), 0 encode failures; test receiver deleted.
+
+---
 Task ID: 73
 Agent: Muse Spark (build mode)
 Task: FFT configurability + calibration profiles (Phase 2 precision core).

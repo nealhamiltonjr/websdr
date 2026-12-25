@@ -61,6 +61,11 @@ const FREQ_UNITS: UserSettings['display']['freq_display_unit'][] = [
   'mhz',
 ];
 const DSP_MODES: UserSettings['dsp']['default_dsp_mode'][] = ['raw', 'classic'];
+const CONNECTION_PROFILES: UserSettings['audio']['connection_profile'][] = [
+  'lan',
+  'internet',
+  'lowbandwidth',
+];
 
 export function SettingsPanel(props: SettingsPanelProps): JSX.Element {
   const [settings, { refetch, mutate }] = createResource<UserSettings>(
@@ -339,6 +344,13 @@ function AudioSection(
           max={1}
           step={0.01}
           onChange={(v) => props.onChange('master_volume', v)}
+        />
+      </Field>
+      <Field label="Connection profile (audio jitter buffer)">
+        <Select
+          value={props.audio.connection_profile}
+          options={CONNECTION_PROFILES}
+          onChange={(v) => props.onChange('connection_profile', v)}
         />
       </Field>
       <Field label="Preferred output device (empty = system default)">
