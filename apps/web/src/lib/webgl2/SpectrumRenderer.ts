@@ -153,7 +153,7 @@ export class SpectrumRenderer {
 
   resize(): void {
     const canvas = this.gl.canvas as HTMLCanvasElement;
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1;
     const w = Math.max(1, Math.floor(canvas.clientWidth * dpr));
     const h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
     if (canvas.width !== w || canvas.height !== h) {

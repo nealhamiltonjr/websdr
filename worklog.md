@@ -1891,6 +1891,21 @@ Work Log:
 Stage Summary:
 - Server: kiwi tests 10 passed; full suite unchanged (833) except kiwi.py greeting/path (test-pinned). Live stack redeployed healthy. Remaining: verify Kiwi streaming from a non-datacenter IP (user's NUC/browser) — if it still drops there, next step is a HAR capture from the real web client.
 - Addendum (user screenshot): native Kiwi web UI on g3sdr.com:8074 streams fine from the user's residential browser (waterfall/spectrum/audio after click-to-start) — confirming the drop is specific to this sandbox's shared egress IP, not our client or the server. Also :8074 itself is live from that IP despite the maintenance text in its config (that text refers to a specific antenna path). No IPv6 egress/AAAA path exists from the sandbox to bypass the NAT.
+- Correction (user, next message): the sandbox runs on the user's LAN sharing their ISP egress — same public IP as their browser. So the drop is NOT distinguishable by IP reputation vs the browser; it is our client's channel-allocation sequence vs the browser's, compounded by rate-limiting (badp=5 observed after heavy probing). Further probing intentionally stopped.
+
+---
+Task ID: 101
+Agent: Muse Spark (build mode)
+Task: Fix worker `window is not defined` flood + Debugger UX; Kiwi badp fast-fail.
+
+Work Log:
+- Root cause of flood in user screenshot: OverlayRenderer.draw() references bare `window.devicePixelRatio`; OverlayRenderer also runs inside the render worker (WaterfallRenderer in render-worker.ts) where `window` is undefined -> ReferenceError every frame, freezing worker waterfalls after the first frames and spamming client.window captures. Guarded with typeof window check in overlay.ts and SpectrumRenderer.ts (mirroring WaterfallRenderer.resize). This likely also explains thin/frozen waterfall strips in user screenshots.
+- DebugPanel: fullscreen Expand/Shrink toggle, default 92vh/max-w-6xl, table-fixed columns with wrapped message text, compact HH:MM:SS.mmm timestamps (lib/debugBeacon.formatLogTime + tests, full ISO in title), click-to-expand rows with full message + pretty-printed fields; expansion resets on refresh.
+- Kiwi: _wait_for_auth now raises RuntimeError naming the badp code on refusal (badp=5 observed = rate-limit after today's many probes; probing of the two user servers stopped). Fake-server test pins badp=5 fast-fail; timeout-without-badp still proceeds (some servers omit it).
+- Kiwi sequence experiments this session (wire scripts, ~12 variants): greeting/dbup/auth/mod/agc/browser/ident/AR OK(12000|48000)/EXT-first/WF-first/WF-closed/USB/IQ/no-mod/headers — all v1.902 servers drop SND ~160 ms after audio_init from here; bare sockets stay open. Diagnosis stands as recorded in slice-100 + correction above.
+
+Stage Summary:
+- Server: 834 passed, 1 skipped (+1 badp test), ruff/mypy clean. Web: 310 passed (+1), tsc/eslint clean (Docker). Live redeployed; E2E 18/18; health ok.
 
 ---
 Task ID: 95

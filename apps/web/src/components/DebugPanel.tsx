@@ -28,6 +28,7 @@ import {
   type LogEntry,
   type DebugLogStats,
 } from '../lib/api';
+import { formatLogTime } from '../lib/debugBeacon';
 
 export interface DebugPanelProps {
   onClose: () => void;
@@ -57,6 +58,9 @@ export function DebugPanel(props: DebugPanelProps): JSX.Element {
   const [error, setError] = createSignal<string | null>(null);
   const [autoRefresh, setAutoRefresh] = createSignal(true);
   const [loading, setLoading] = createSignal(false);
+  // Slice-101: fullscreen toggle + click-to-expand row detail.
+  const [fullscreen, setFullscreen] = createSignal(false);
+  const [expanded, setExpanded] = createSignal<number | null>(null);
 
   async function refresh() {
     setLoading(true);
@@ -76,10 +80,12 @@ export function DebugPanel(props: DebugPanelProps): JSX.Element {
         });
         setEntries(resp.entries);
         setStats(resp.stats);
+        setExpanded(null);
       } else {
         const resp = await api.getDebugErrors(PAGE_SIZE, offset());
         setEntries(resp.entries);
         setStats(resp.stats);
+        setExpanded(null);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Refresh failed');
@@ -147,7 +153,13 @@ export function DebugPanel(props: DebugPanelProps): JSX.Element {
 
   return (
     <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm">
-      <div class="flex h-[80vh] w-full max-w-4xl flex-col rounded-lg border border-slate-700 bg-slate-900 shadow-2xl">
+      <div
+        class={`flex flex-col border border-slate-700 bg-slate-900 shadow-2xl ${
+          fullscreen()
+            ? 'h-[100dvh] w-full max-w-none rounded-none'
+            : 'h-[92vh] w-full max-w-6xl rounded-lg'
+        }`}
+      >
         {/* Header */}
         <div class="flex items-center justify-between border-b border-slate-700 px-6 py-3">
           <h2 class="text-lg font-semibold text-slate-100">Debugger</h2>
@@ -173,6 +185,14 @@ export function DebugPanel(props: DebugPanelProps): JSX.Element {
               class="rounded border border-slate-600 px-2 py-1 text-xs text-slate-300 hover:bg-slate-700"
             >
               Export NDJSON
+            </button>
+            <button
+              type="button"
+              onClick={() => setFullscreen(!fullscreen())}
+              class="rounded border border-slate-600 px-2 py-1 text-xs text-slate-300 hover:bg-slate-700"
+              title={fullscreen() ? 'Shrink debugger' : 'Expand debugger to full screen'}
+            >
+              {fullscreen() ? 'Shrink' : 'Expand'}
             </button>
             <button
               type="button"
@@ -339,7 +359,13 @@ export function DebugPanel(props: DebugPanelProps): JSX.Element {
               </div>
             }
           >
-            <table class="w-full border-collapse">
+            <table class="w-full table-fixed border-collapse">
+              <colgroup>
+                <col style={{ width: '118px' }} />
+                <col style={{ width: '76px' }} />
+                <col style={{ width: '230px' }} />
+                <col />
+              </colgroup>
               <thead class="sticky top-0 bg-slate-900 text-slate-400">
                 <tr>
                   <th class="border-b border-slate-800 px-2 py-1 text-left">
@@ -352,36 +378,67 @@ export function DebugPanel(props: DebugPanelProps): JSX.Element {
                     Logger
                   </th>
                   <th class="border-b border-slate-800 px-2 py-1 text-left">
-                    Message
+                    Message (click a row to expand)
                   </th>
                 </tr>
               </thead>
               <tbody>
                 <For each={entries()}>
-                  {(entry) => (
-                    <tr class="hover:bg-slate-900">
-                      <td class="border-b border-slate-900 px-2 py-1 text-slate-500">
-                        {entry.timestamp}
-                      </td>
-                      <td
-                        class={`border-b border-slate-900 px-2 py-1 ${
-                          LEVEL_COLORS[entry.level] ?? 'text-slate-300'
-                        }`}
+                  {(entry, idx) => (
+                    <>
+                      <tr
+                        class="cursor-pointer hover:bg-slate-900"
+                        onClick={() =>
+                          setExpanded(expanded() === idx() ? null : idx())
+                        }
+                        title="Click to expand full message"
                       >
-                        {entry.level}
-                      </td>
-                      <td class="border-b border-slate-900 px-2 py-1 text-slate-400">
-                        {entry.logger}
-                      </td>
-                      <td class="border-b border-slate-900 px-2 py-1 text-slate-200">
-                        {entry.message}
-                        <Show when={Object.keys(entry.fields).length > 0}>
-                          <span class="ml-2 text-slate-500">
-                            {JSON.stringify(entry.fields)}
-                          </span>
-                        </Show>
-                      </td>
-                    </tr>
+                        <td
+                          class="border-b border-slate-900 px-2 py-1 text-slate-500"
+                          title={entry.timestamp}
+                        >
+                          {formatLogTime(entry.timestamp)}
+                        </td>
+                        <td
+                          class={`border-b border-slate-900 px-2 py-1 ${
+                            LEVEL_COLORS[entry.level] ?? 'text-slate-300'
+                          }`}
+                        >
+                          {entry.level}
+                        </td>
+                        <td class="break-all border-b border-slate-900 px-2 py-1 text-slate-400">
+                          {entry.logger}
+                        </td>
+                        <td class="whitespace-pre-wrap break-words border-b border-slate-900 px-2 py-1 text-slate-200">
+                          {entry.message}
+                          <Show when={Object.keys(entry.fields).length > 0}>
+                            <span class="ml-2 break-all text-slate-500">
+                              {JSON.stringify(entry.fields)}
+                            </span>
+                          </Show>
+                        </td>
+                      </tr>
+                      <Show when={expanded() === idx()}>
+                        <tr>
+                          <td
+                            colspan={4}
+                            class="border-b border-slate-800 bg-slate-900/70 px-3 py-2"
+                          >
+                            <div class="mb-1 text-[10px] uppercase tracking-wide text-slate-500">
+                              {entry.timestamp} · {entry.logger} · {entry.level}
+                            </div>
+                            <pre class="whitespace-pre-wrap break-all text-slate-100">
+                              {entry.message}
+                            </pre>
+                            <Show when={Object.keys(entry.fields).length > 0}>
+                              <pre class="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all text-slate-400">
+                                {JSON.stringify(entry.fields, null, 2)}
+                              </pre>
+                            </Show>
+                          </td>
+                        </tr>
+                      </Show>
+                    </>
                   )}
                 </For>
               </tbody>

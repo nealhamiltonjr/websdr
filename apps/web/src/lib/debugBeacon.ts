@@ -122,6 +122,15 @@ export function installDebugBeacon(): void {
   window.addEventListener('pagehide', flushClientDebug);
 }
 
+/** Compact local timestamp for log tables (slice-101): "HH:MM:SS.mmm".
+ *  Falls back to the raw ISO string when unparseable. */
+export function formatLogTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const pad = (n: number, w = 2) => String(n).padStart(w, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
+}
+
 /** Test helper: drop queued events and uninstall interval state. */
 export function resetDebugBeaconCache(): void {
   queue = [];

@@ -106,7 +106,11 @@ export class OverlayRenderer {
   draw(overlays: VizOverlays, axis: FreqAxis): void {
     const gl = this.gl;
     const canvas = gl.canvas as HTMLCanvasElement;
-    const dpr = window.devicePixelRatio || 1;
+    // This renderer also runs inside the render WORKER (slice-11), where
+    // `window` does not exist — an unguarded reference threw a
+    // ReferenceError on every frame (slice-101). Guard like
+    // WaterfallRenderer.resize does.
+    const dpr = (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1;
     const cssWidth = canvas.clientWidth || 1;
 
     // Quads are pushed in draw order (band → tuned → cursor); each entry is

@@ -42,7 +42,9 @@ class FakeKiwiServer:
         q_val: int = -20000,
         frame_samples: int = 256,
         proposal_rate: int = 12_000,
+        badp_value: str = "0",
     ) -> None:
+        self.badp_value = badp_value
         self.messages: list[str] = []
         self.paths: list[str] = []
         self.tuned = asyncio.Event()
@@ -74,7 +76,7 @@ class FakeKiwiServer:
                     self.messages.append(message)
                     if message.startswith("SET auth "):
                         await ws.send(b"MSG client_public_ip=127.0.0.1")
-                        await ws.send(b"MSG badp=0")
+                        await ws.send(f"MSG badp={self.badp_value}".encode())
                     elif message.startswith("SET mod="):
                         self.tuned.set()
                         await ws.send(
@@ -153,6 +155,18 @@ class TestKiwiSdrSource:
         finally:
             if gen is not None:
                 await gen.aclose()
+            await server.stop()
+
+    async def test_auth_refused_raises_with_badp_code(self) -> None:
+        """Slice-101: badp!=0 (e.g. 5 = rate-limited) fails fast, naming the code."""
+        server = FakeKiwiServer(badp_value="5")
+        await server.start()
+        try:
+            src = KiwiSdrSource(host="127.0.0.1", port=server.port, chunk_size=512)
+            gen = src.spawn(center_freq=7_100_000, sample_rate=12_000)
+            with pytest.raises(RuntimeError, match=r"badp=5"):
+                await asyncio.wait_for(gen.__anext__(), timeout=5.0)
+        finally:
             await server.stop()
 
     async def test_custom_rate_and_bandwidth(self) -> None:

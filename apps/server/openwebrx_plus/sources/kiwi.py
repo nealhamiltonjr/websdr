@@ -300,6 +300,15 @@ class KiwiSdrSource:
                 continue  # pre-auth binary: discard
             await self._handle_text(connection, text)
             if "badp=" in text:
+                # Explicit refusal (bad password, rate limit, ...): fail
+                # fast with the code instead of tuning into a dead socket
+                # (slice-101; observed badp=5 when servers rate-limit us).
+                value = text.split("badp=", 1)[1].split()[0].strip(",") if "badp=" in text else ""
+                if value not in ("0", ""):
+                    raise RuntimeError(
+                        f"kiwisdr auth refused (badp={value}) at {self.host}:{self.port} "
+                        "— server may require a password or be rate-limiting this IP"
+                    )
                 return
 
     async def _keepalive_loop(self, connection: Any) -> None:

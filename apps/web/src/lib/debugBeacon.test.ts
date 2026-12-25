@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { flushClientDebug, reportClientEvent, resetDebugBeaconCache } from './debugBeacon';
+import {
+  flushClientDebug,
+  formatLogTime,
+  reportClientEvent,
+  resetDebugBeaconCache,
+} from './debugBeacon';
 
 describe('debugBeacon', () => {
   afterEach(() => {
@@ -37,6 +42,12 @@ describe('debugBeacon', () => {
     const init = fetchMock.mock.calls[0][1] as RequestInit;
     expect(init.keepalive).toBe(true);
     expect(init.method).toBe('POST');
+  });
+
+  it('formats log timestamps compactly (slice-101)', () => {
+    const s = formatLogTime('2026-12-25T19:06:58.656997+00:00');
+    expect(s).toMatch(/^\d{2}:\d{2}:\d{2}\.\d{3}$/);
+    expect(formatLogTime('not-a-date')).toBe('not-a-date');
   });
 
   it('survives a failing fetch without throwing', () => {

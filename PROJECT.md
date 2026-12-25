@@ -402,6 +402,19 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Debugger UX + worker window-crash fix 2026-12-25 (slice-101):
+  user screenshot showed repeated "window is not defined" floods —
+  OverlayRenderer.draw (runs inside the render worker) referenced
+  bare `window.devicePixelRatio`, throwing every frame and freezing
+  worker waterfalls; guarded in overlay.ts + SpectrumRenderer.
+  DebugPanel: fullscreen toggle, 92vh/max-w-6xl default, wrapped
+  message text, compact timestamps, click-to-expand row detail
+  (full message + pretty fields). Kiwi auth refusal now fails fast
+  with the badp code (observed badp=5 rate-limit after heavy probing
+  of the two user servers — stopped probing them; sandbox shares the
+  user's LAN egress, so remaining drop cause is server-side
+  per-IP/channel policy vs repeated-probe history, unverifiable
+  further from here). Gates: server 834, web 310, E2E 18/18.
 - [x] Kiwi live diagnosis vs two user servers 2026-12-25 (slice-100):
   protocol fixes from the real v1.902 client JS — connect path is
   `/ws/kiwi/<ts>/SND` (we omitted `/ws/`) and the client must greet
