@@ -1836,6 +1836,18 @@ Stage Summary:
 - Server: 828 passed, 1 skipped (+3 persistence tests), ruff/mypy clean (Docker). Web unchanged (304). Live stack redeployed + restart-verified.
 
 ---
+Task ID: 97
+Agent: Muse Spark (build mode)
+Task: Handoff documentation truth-up (AI-HANDOFF + STATUS stale claims).
+
+Work Log:
+- AI-HANDOFF: snapshot line (2026-12-25, post slice-96, 828/304 gates); cascade summary (DFN3 shipped slice-85 opt-in, RNNoise shipped slice-78); AI-cascade table row limitations; ai-rust tree comment; Stage-1 deepfilternet description; §5.5 rewritten as shipped (deep-filter-rt, builder OOM lesson, gate); SDRangel fake row corrected (slice-25/35 shipped).
+- STATUS intro: 17->18 decoders (ATC named), Stage-1 scaffold claim replaced with DFN3 opt-in reality, 12->13 viz (DabServiceList), Rust-acceleration sentence updated to built-into-image + gate.
+
+Stage Summary:
+- Docs-only slice; no code changes, gates unchanged (server 828, web 304).
+
+---
 Task ID: 95
 Agent: Muse Spark (build mode)
 Task: Docs truth-up — STATUS "What's left" refresh + SDR passthrough decision closure.

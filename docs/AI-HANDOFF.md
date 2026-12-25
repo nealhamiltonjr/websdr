@@ -1,6 +1,6 @@
 # OpenWebRX+ — Complete Project Handoff (for an AI continuing this work)
 
-**Snapshot date:** 2026-08-29 · **State:** post slice-65 (roadmap complete — 18 decoders, QSL logging, IQ recording, propagation, QoS, deployment, mobile) · **All quality gates green** (769 server tests + 275 web tests)
+**Snapshot date:** 2026-12-25 · **State:** post slice-96 (18 decoders, QSL logging, IQ recording, propagation, QoS, deployment, mobile, DeepFilterNet3 shipped opt-in, RNNoise WASM shipped, satellites UI+scheduler, audio-stage plugins, LLM teacher loop, appliance packaging) · **All quality gates green** (828 server tests + 304 web tests, Docker)
 
 This document is the single entry point for an AI (or human) picking this
 project up cold. It explains what the project is, the tech stack, exactly
@@ -52,10 +52,13 @@ What makes it different from upstream OpenWebRX:
   FT8 contract stub) and subprocess C binaries (dump1090 with SBS1→NDJSON
   bridge).
 - **AI denoise cascade** (ADR-002) — Stage 2a (in-process numpy spectral
-  subtraction) shipped in slice-10; Stage 2b (RNNoise WASM client-side
-  loader) shipped in slice-19; Stage 1 (DeepFilterNet Rust scaffold)
-  shipped in slice-18 (model weights NOT shipped — operators build
-  separately).
+  subtraction) shipped in slice-10 and remains the AI-mode default;
+  Stage 2b (RNNoise WASM) shipped in the Docker image in slice-78
+  (pinned `@shiguredo/rnnoise-wasm` fetched at frontend-build time);
+  Stage 1 DeepFilterNet3 shipped in slice-85 (`deep-filter-rt` 0.2.0,
+  embedded weights, built+stripped into the runtime image) behind the
+  `DSPSettings.enable_deepfilternet` promotion gate (default off —
+  measured: wins at input SNR ≤0 dB, loses at ≥+5 dB; see worklog 85).
 - **Federation** (ADR-006) — act as a client to rtl_tcp, KiwiSDR,
   SpyServer, and other OpenWebRX instances; browse public receiver
   directories; SDRangel client manifest scaffolded (Tier C, slice-20).
@@ -74,7 +77,7 @@ federation).
 | Math | numpy (live paths), scipy (dev/offline ONLY — ADR-004 forbids it in live DSP) | |
 | Sources | ctypes/cffi drivers: RTL-SDR (USB), Airspy, SDRplay, SoapySDR; asyncio TCP/WS clients: rtl_tcp, KiwiSDR, SpyServer, OpenWebRX remote, SDRangel (manifest scaffold) | 12 registered backends |
 | Decoders | in-process numpy (ADS-B/Mode S incl. CRC-24, AIS, dump978 UAT, CW Morse, FT8 contract stub) + subprocess runner (dump1090 + SBS1→NDJSON bridge) | |
-| AI cascade | Stage 1 DeepFilterNet Rust module (`packages/ai-rust`), Stage 2a in-process numpy (`dsp/ai_denoise.py`), Stage 2b RNNoise WASM loader (`apps/web/src/lib/denoise/RNNoiseLoader.ts`) | DeepFilterNet weights NOT shipped; RNNoise WASM NOT shipped (operator-built) |
+| AI cascade | Stage 1 DeepFilterNet3 Rust (`packages/ai-rust`, slice-85), Stage 2a in-process numpy (`dsp/ai_denoise.py`), Stage 2b RNNoise WASM (`apps/web/src/lib/denoise/RNNoiseLoader.ts`, shipped slice-78), LLM teacher loop (`ai_teacher.py`, slice-90) | DFN3 promotion opt-in (slice-85 gate); Stage 3 Demucs not shipped; audio-stage plugins (slice-89) can also occupy the AI slot |
 | Frontend | **SolidJS + Vite + TypeScript** (`apps/web`), Tailwind v4 styling | `tsc --noEmit` clean |
 | Workspace UI | **dockview** (drag/dock/popout) via `dockview-solid` | |
 | Rendering | **WebGL2** custom renderers (waterfall history texture + colormap LUTs, spectrum line strips w/ peak-hold); **OffscreenCanvas + Web Worker** thread-off (slice-11, transparent main-thread fallback for Safari/iOS) | |
@@ -119,7 +122,7 @@ federation).
 │   └── workers/            sdr.shared-worker.ts, render-worker.ts
 ├── packages/
 │   ├── shared-types/       TS wire formats (real impl, exported to web)
-│   ├── ai-rust/            DeepFilterNet Rust scaffold (slice-18, spectral sub)
+│   ├── ai-rust/            DeepFilterNet3 via deep-filter-rt (slice-85; replaced slice-18 scaffold)
 │   ├── dsp-zig/            ADR-002 Zig DSP scaffold
 │   ├── rnnoise-wasm/       RNNoise WASM operator build recipe (README only)
 │   └── dsp-c/              ADR-002 C DSP scaffold
@@ -208,9 +211,15 @@ slice-32, origin/main `4260524`):
     between the source buffer and destination when "Client-side denoise"
     is enabled, with graceful fallback to AudioBufferSourceNode when the
     WASM module is unavailable.
-  - Stage 1 DeepFilterNet Rust scaffold (slice-18): `packages/ai-rust/src/
-    deepfilternet.rs` — real spectral subtraction v1 impl; the upstream
-    `deepfilter` crate + model weights are NOT shipped (operator-built)
+  - Stage 1 DeepFilterNet3 (slice-85): `packages/ai-rust/src/deepfilternet.rs`
+    wraps `deep-filter-rt` 0.2.0 (tract, embedded DFN3 weights, MIT OR
+    Apache-2.0 — see `packages/ai-rust/NOTICE.md`) with windowed-sinc
+    8↔48 kHz resampling behind the slice-18 C ABI (whole-frame contract).
+    catch_unwind at the FFI boundary: model panic → passthrough frame.
+    Promotion is gated by `DSPSettings.enable_deepfilternet` (default
+    off; numpy remains default) per the slice-85 measurements
+    (`scripts/eval_denoise.py`). AI modes can also run a registered
+    audio-stage plugin instead (`DSPSettings.audio_stage`, slice-89).
 - **MapLibre map view** for both aircraft and vessel tracks (slice-8):
   adaptive tile source (raster OSM → vector OSM → static fallback), offline
   graceful degradation, populates from the in-process ADS-B / AIS decoders
@@ -439,18 +448,18 @@ POST/PUT/DELETE handlers + a `start_audio_sender` method that opens a
 UDP socket to the source's local listener port and streams 4 chunks of
 int16 mono PCM (1 kHz tone, 800 samples/chunk).
 
-### 5.5 DeepFilterNet weights + upstream crate (closes slice-18 scaffold)
+### 5.5 DeepFilterNet weights + upstream crate — ✅ SHIPPED (slice-85)
 
-The slice-18 Rust module shipped a real spectral-subtraction v1 impl.
-To swap in real DeepFilterNet:
-
-1. Add `deepfilter` crate dependency to `packages/ai-rust/Cargo.toml`.
-2. Ship or document operator download of model weights (DF3 net ~3 MB).
-3. The `Denoiser::process_frame` body becomes a one-line swap:
-   `self.df_state.process_frame(samples, &self.model)`.
-
-Estimated effort: half a day for the code; weights licensing review
-adds a week or two depending on operator policy.
+Done via the `deep-filter-rt` 0.2.0 crate (maintained pure-Rust tract
+inference with the DFN3 model embedded — no separate weight download;
+MIT OR Apache-2.0, see `packages/ai-rust/NOTICE.md`). The Docker
+builder compiles it (`cargo test` + build + strip, `CARGO_BUILD_JOBS=2`;
+codegen-units=16/no-LTO after a measured OOM), and the runtime image
+carries the stripped cdylib at `/app/packages/ai-rust/target/release/`.
+Runtime params are radio-tuned (thresholds −20/30/20, 12 dB attenuation
+floor) because the speech-trained model otherwise zero-gates tones.
+Promotion stays opt-in (`enable_deepfilternet`); see worklog slice-85
+for the full measurement trail and conditioning follow-ups.
 
 ### 5.6 dump1090 binary / fixture improvements — ✅ SHIPPED (slice-31)
 
@@ -677,7 +686,7 @@ software stand-in, and the production code path is identical**.
 | KiwiSDR websocket | fake Kiwi server (handshake + ADPCM IQ pump) | `tests/test_kiwi_driver.py` |
 | SpyServer | FakeSpyServer — protocol v2 frames, HELLO/INFO/SYNC chatter, BYE refusal | `tests/test_spyserver_driver.py` |
 | Remote OpenWebRX | fake HTTP+WS upstream incl. ADPCM display streams | `tests/test_openwebrx_remote_driver.py` |
-| SDRangel | manifest scaffold only — no fake server yet (slice-20 stub) | `tests/test_sdrangel_driver.py` |
+| SDRangel | fake SDRangel server (REST manifest + WS spectrum + UDP audio sink, slice-25/35) | `tests/test_sdrangel_driver.py` |
 | dump1090 binary | `tests/fakes/fake_dump1090.py` — REAL Mode S demod, contract-exact NDJSON, deliberate crash/garbage/stall modes | `tests/test_subprocess_plugins.py` |
 | Browser user | agent-browser E2E scripts (screenshot + DOM assertions) | `scripts/verify_*_e2e.sh` (outside repo) |
 

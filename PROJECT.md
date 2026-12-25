@@ -402,6 +402,11 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Handoff docs truth-up 2026-12-25 (slice-97): AI-HANDOFF +
+  STATUS claims refreshed to current reality (DFN3 shipped opt-in
+  slice-85, RNNoise WASM shipped slice-78, 18 decoders, 13 viz,
+  SDRangel fake/driver shipped slice-25/35, snapshot counts
+  828/304). Docs-only.
 - [x] Satellite job persistence 2026-12-25 (slice-96): scheduler jobs
   now persist to `<recordings_dir>/satellite-jobs.json` (atomic
   tmp+replace; saved on create/delete and start/stop transitions;
