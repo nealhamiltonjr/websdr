@@ -2096,6 +2096,20 @@ Stage Summary:
 - No code changes (env-only); targeted suites green (ai_teacher/settings/recording/satellites/user_settings = 58 passed). Full suite unchanged at 863 (no code touched).
 
 ---
+Task ID: 119
+Agent: Muse Spark (build mode)
+Task: Student corrector wiring into decoder events + live-capture corpus attempts from boomerthedog.
+
+Work Log:
+- Captures (one polite connection per segment, ~39 s each before server-side close): FT8 20m quiet (6.6 dB peak prominence), FT8 40m signals present (25 dB peaks) but 0 decodes — our FT8 plugin assumes a single channelized signal at 1500 Hz baseline + slot/symbol alignment (no Costas sync), so wideband captures need a channelizer+sync stage (documented follow-up, not corpus-ready). CW 40m: one carrier at −3255 Hz but envelope steady (p10/p90 ≈ 0.111/0.136 — not keyed Morse). RTTY 40m: ITA2 garbage decodes, rejected by whole-word ham-token + vowel-ratio validity filter (0 records; filter prevents pseudo-label pollution).
+- Tooling shipped: scripts/capture_live_corpus.py (record/label/append phases, validity-gated pseudo-labels). Corpus unchanged (155 synthetic); model unchanged.
+- Wiring: student_model.correct_event() (kind/text gating, length cap, SNR gate, additive student_text/student_changed, original text untouched) + load_student_model(); AISettings.student_correction_enabled (default False); ReceiverSession._run_decoder applies it via mtime-cached loader. Live-verified loader in deployed image (env-enabled exec); conservative model leaves probe text unchanged (consistent with slice-117 neutrality).
+
+Stage Summary:
+- Server: 866 passed, 1 skipped, ruff/mypy clean. Web: 312 passed (unchanged). E2E 19/19.
+- Follow-ups: FT8 channelizer+sync for live labeling (or jt9-binary subprocess decoder), daytime captures, enable correction flag after corpus growth.
+
+---
 Task ID: 103
 Agent: Muse Spark (build mode)
 Task: Duplicate-endpoint guard in Quick-connect (one connection per server per IP).

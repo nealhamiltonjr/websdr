@@ -17,9 +17,11 @@ artifact is a plain JSON dict (``StudentModel.to_dict``).
 
 from __future__ import annotations
 
+import json
 import math
 import random
 import re
+from pathlib import Path
 from typing import Any
 
 _START = "\x02"
@@ -363,4 +365,49 @@ def train_student(
     return StudentModel(data)
 
 
-__all__ = ["StudentModel", "align_ops", "edit_distance", "train_student"]
+def load_student_model(path: Path) -> StudentModel | None:
+    """Load a trained artifact; None (never raises) if missing/corrupt."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return StudentModel.from_dict(data)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def correct_event(event: dict[str, Any], model: StudentModel | None) -> dict[str, Any]:
+    """Attach a student correction to a decoder event (slice-119 wiring).
+
+    Acts only on ``kind in ("message", "text")`` events with a short
+    ``text`` field (FT8 messages, CW/RTTY snapshots). The original
+    ``text`` is never modified; a changed correction adds
+    ``student_text``/``student_changed``. Numeric ``snr_db`` at/above
+    the model gate leaves the event untouched.
+    """
+    if model is None:
+        return event
+    if event.get("kind") not in ("message", "text"):
+        return event
+    text = event.get("text")
+    if not isinstance(text, str) or not text.strip() or len(text) > 160:
+        return event
+    snr = event.get("snr_db")
+    if (
+        isinstance(snr, (int, float))
+        and model.snr_gate is not None
+        and float(snr) >= model.snr_gate
+    ):
+        return event
+    corrected = model.correct(text)
+    if corrected == text:
+        return event
+    return {**event, "student_text": corrected, "student_changed": True}
+
+
+__all__ = [
+    "StudentModel",
+    "align_ops",
+    "correct_event",
+    "edit_distance",
+    "load_student_model",
+    "train_student",
+]

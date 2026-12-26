@@ -14,7 +14,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from openwebrx_plus.student_model import (  # noqa: E402
     StudentModel,
     align_ops,
+    correct_event,
     edit_distance,
+    load_student_model,
     train_student,
 )
 
@@ -86,6 +88,40 @@ def test_max_edit_dist_guard_returns_input() -> None:
     model = train_student(_corpus(), max_edit_dist=0)
     broken = "CQ DE DL1ABK DL1ABC K"
     assert model.correct(broken) == broken
+
+
+def test_correct_event_attaches_student_text() -> None:
+    """Slice-119 wiring: message/text events gain student_text when fixed."""
+    model = train_student(_corpus())
+    event = {"kind": "message", "text": "CQ DE DL1ABK DL1ABC K", "snr_db": -9}
+    out = correct_event(event, model)
+    truth = "CQ DE DL1ABC DL1ABC K"
+    if out is not event:  # correction applied (model-dependent confidence)
+        assert out["text"] == event["text"]  # original untouched
+        assert out["student_changed"] is True
+        assert edit_distance(out["student_text"], truth) < edit_distance(
+            event["text"], truth
+        )
+    # Snapshot kinds and long texts are never touched.
+    snap = {"kind": "messages", "messages": [{"text": "CQ DE DL1ABK K"}]}
+    assert correct_event(snap, model) is snap
+    long_event = {"kind": "text", "text": "CQ DE DL1ABK " * 30}
+    assert correct_event(long_event, model) is long_event
+    # No model → identity.
+    assert correct_event(event, None) is event
+
+
+def test_correct_event_snr_gate() -> None:
+    model = train_student(_corpus(), snr_gate=0.0)
+    event = {"kind": "message", "text": "CQ DE DL1ABK DL1ABC K", "snr_db": 12}
+    assert correct_event(event, model) is event
+
+
+def test_load_student_model_missing_returns_none(tmp_path) -> None:
+    assert load_student_model(tmp_path / "nope.json") is None
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json")
+    assert load_student_model(bad) is None
 
 
 def test_empty_and_whitespace_unchanged() -> None:

@@ -59,6 +59,10 @@ class AISettings(BaseModel):
     # Empty -> <recordings_dir>/ai-teacher-dataset.jsonl (the local
     # training-example corpus the teacher loop accumulates).
     teacher_dataset: str = ""
+    # Slice-119: attach local student corrections to decoder events
+    # (student_text field) when a trained model exists at
+    # <recordings_dir>/student-model.json. Off by default.
+    student_correction_enabled: bool = False
 
 
 class LinkSettings(BaseModel):

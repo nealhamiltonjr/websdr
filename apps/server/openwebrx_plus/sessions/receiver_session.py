@@ -33,7 +33,7 @@ import struct
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import structlog
@@ -63,6 +63,7 @@ from ..sources.base import (
 )
 from ..sources.file_source import FileSource
 from ..sources.wideband import IqHub, destroy_hub, get_or_create_hub
+from ..student_model import StudentModel, correct_event, load_student_model
 
 log = structlog.get_logger(__name__)
 
@@ -530,6 +531,7 @@ class ReceiverSession:
         hub = self._hub
         assert hub is not None
         supervisor = get_supervisor()
+        student = _student_model_for_correction()
         try:
             async for env in hub.stream():
                 chunk = env.samples
@@ -537,6 +539,8 @@ class ReceiverSession:
                 events = plugin.feed_iq(chunk)
                 supervisor.note_feed(name, self.receiver_id, time.perf_counter() - t0)
                 for event in events:
+                    if student is not None:
+                        event = correct_event(event, student)
                     payload = json.dumps(
                         {
                             "type": "decoder",
@@ -1168,6 +1172,36 @@ class ReceiverSession:
         for q in list(self._subscribers):
             with contextlib.suppress(asyncio.QueueFull):
                 q.put_nowait(frame)
+
+
+_student_cache: dict[str, Any] = {"key": None, "model": None}
+
+
+def _student_model_for_correction() -> StudentModel | None:
+    """Cached student model for decoder-event correction (slice-119).
+
+    Returns None unless ai.student_correction_enabled is set and a
+    readable model exists at <recordings_dir>/student-model.json.
+    Reloads when the artifact's mtime changes.
+    """
+    try:
+        settings = Settings()
+    except Exception:  # noqa: BLE001 — correction is best-effort
+        return None
+    if not settings.ai.student_correction_enabled:
+        return None
+    path = Path(settings.recordings_dir) / "student-model.json"
+    try:
+        key = (str(path), path.stat().st_mtime)
+    except OSError:
+        log.warning("student correction enabled but model missing", path=str(path))
+        return None
+    if _student_cache["key"] != key:
+        _student_cache["model"] = load_student_model(path)
+        _student_cache["key"] = key
+        if _student_cache["model"] is None:
+            log.warning("student model unreadable", path=str(path))
+    return cast(StudentModel | None, _student_cache["model"])
 
 
 def _default_fixture_path(settings: Settings | None) -> Path:

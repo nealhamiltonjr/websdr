@@ -402,6 +402,12 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Student wiring + live-capture attempts 2026-12-26 (slice-119):
+  corrector wired into decoder events (flag-gated, additive
+  `student_text`); boomerthedog live captures (FT8/CW/RTTY segments)
+  yielded 0 usable records — FT8 plugin needs channelization+Costas
+  sync, CW carrier steady, RTTY decodes rejected as garbage.
+  Capture/label tooling shipped for future attempts.
 - [x] Recordings persistence fix 2026-12-26 (slice-118): compose
   env pins recordings_dir/database_url into the recordings volume
   (relative defaults resolved container-locally and were wiped on
