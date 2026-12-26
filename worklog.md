@@ -2228,6 +2228,20 @@ Work Log:
 - Changes: _pack_fft_frame target = min + 30% of range (median sits low, peaks pop); offset clamp ±80→±120 dB (hot 80 m band measured −61 vs −76 target under old clamp); waterfall_colormap defaults turbo→viridis (server user-settings + WaterfallViz DEFAULTS; persisted user settings keep their choice until reset/changed in Settings).
 - Live check: heppen @3.8 MHz median-of-medians −61 dB after 8 s (EMA converging from 0 offset; clamp widened for hot bands).
 
+---
+Task ID: 129
+Agent: Muse Spark (build mode)
+Task: Remove passband overlay block; fix tuned-line width fallback in worker.
+
+Work Log:
+- User screenshots: rx-default panels render beautifully; Heppen panels show a solid orange passband block (22% of width at 12 kHz span) obscuring spectrum/waterfall centers. Root causes: (1) passband quad at narrow spans dominates the panel (alpha-blended amber over bright waterfall bins reads solid); reference clients draw only a thin tuned marker. (2) OverlayRenderer cssWidth fell back to 1 in the worker (OffscreenCanvas has no clientWidth), making tuned-line width math wrong.
+- Fixes: passband quad removed (VizOverlays.passbandHz retained as no-op compat field); cssWidth fallback chain clientWidth → canvas.width → 1.
+- Server data re-verified healthy via WS tap on the user's live session (median −52.3 dB pre-128-target, peaks +22 dB; hashes OK) — presentation-layer defect only.
+
+Stage Summary:
+- Web: 316 passed, tsc/eslint clean (Docker). Server unchanged (883).
+- Visual confirmation pending user respawn (redeploy disconnected prior session) + viridis colormap selection in Settings for the reference look.
+
 Stage Summary:
 - Server: 883 passed, 1 skipped, ruff/mypy clean. Web: 316 passed (unchanged count), tsc clean.
 - Visual confirmation pending user retest (hard reload for new JS).

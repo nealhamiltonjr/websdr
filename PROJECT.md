@@ -402,6 +402,9 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Passband overlay removed 2026-12-26 (slice-129): solid orange
+  block at narrow spans gone (thin tuned marker only, like reference
+  clients); tuned-line width fallback fixed for worker canvases.
 - [x] Reference-look presentation pass 2026-12-26 (slice-128):
   FFT normalization target min+30% (dark floor, signals pop),
   viridis default colormap, ±120 dB offset clamp.

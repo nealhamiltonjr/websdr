@@ -207,6 +207,9 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-128: normalization target lowered to min+30% of range
    (dark floor, peaks pop — reference-client look) + viridis
    colormap default; offset clamp widened to ±120 dB.
+   Slice-129: passband overlay quad removed (22%-wide solid block
+   at Kiwi spans; reference clients show only the tuned marker) +
+   tuned-line width fallback fixed for worker OffscreenCanvas.
 5. **Student model** — trained + evaluated (slice-117): char-LM +
    edit-channel corrector (`student_model.py`, endpoint
    `POST /api/ai/student/correct`). Honest verdict at 155 records:

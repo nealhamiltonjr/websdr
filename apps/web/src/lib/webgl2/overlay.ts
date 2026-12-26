@@ -48,7 +48,6 @@ void main() {
 // Theme colors (rgb from the editorial-dark tokens; alpha per element).
 const CURSOR_RGBA: ReadonlyArray<number> = [0.133, 0.827, 0.933, 0.85]; // cyan-450
 const TUNED_RGBA: ReadonlyArray<number> = [0.961, 0.620, 0.043, 1.0]; // amber-450
-const BAND_RGBA: ReadonlyArray<number> = [0.961, 0.620, 0.043, 0.14]; // amber-450, faint
 
 /** Line widths in CSS pixels (scaled by DPR at draw time). */
 const CURSOR_LINE_PX = 1;
@@ -111,7 +110,10 @@ export class OverlayRenderer {
     // ReferenceError on every frame (slice-101). Guard like
     // WaterfallRenderer.resize does.
     const dpr = (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1;
-    const cssWidth = canvas.clientWidth || 1;
+    // OffscreenCanvas (worker) has no clientWidth — fall back to the
+    // backing-store width (slice-129: the =1 fallback made the tuned
+    // line quad ~75% of the canvas wide in the worker).
+    const cssWidth = canvas.clientWidth || canvas.width || 1;
 
     // Quads are pushed in draw order (band → tuned → cursor); each entry is
     // [vertexCount, color] for a sequential bufferSubData + drawArrays.
@@ -128,15 +130,11 @@ export class OverlayRenderer {
       quads.push({ n: 6, color });
     };
 
-    // 1) Passband band (under the lines).
-    if (overlays.passbandHz) {
-      const [lo, hi] = overlays.passbandHz;
-      pushQuad(
-        fractionAtFreq(axis, lo) * 2 - 1,
-        fractionAtFreq(axis, hi) * 2 - 1,
-        BAND_RGBA,
-      );
-    }
+    // 1) Passband band — removed (slice-129): at narrow spans (Kiwi
+    // 12 kHz) the band covered ~22% of the panel as a solid block;
+    // reference clients show only the thin tuned marker. The
+    // passbandHz field remains in VizOverlays for compat/no-op.
+    void overlays.passbandHz;
     // 2) Tuned marker (amber).
     if (overlays.tunedHz != null) {
       const x = fractionAtFreq(axis, overlays.tunedHz) * 2 - 1;
