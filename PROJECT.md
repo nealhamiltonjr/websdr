@@ -402,6 +402,11 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Waterfall render starvation fix 2026-12-26 (slice-127):
+  history texture pre-filled from first frame (was ~100 s of blue
+  zero-rows) + render-worker renders synchronously instead of
+  RAF-hopping (worker RAF throttled → near-empty history while
+  frames flowed). Server data/routing verified healthy via WS tap.
 - [x] FFT auto-level + hash enforcement + audio tap 2026-12-26
   (slice-126): session EMA normalization puts every source's bins
   mid-display-range (Kiwi median −16.7 → −51.7 dB); FNV-1a

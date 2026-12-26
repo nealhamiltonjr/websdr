@@ -199,7 +199,11 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    verified per frame in the worker (misrouted frames dropped),
    server-side debug audio tap (WAV of sent PCM; analysis shows
    clean continuous audio — remaining pops are browser jitter /
-   real static crashes).
+   real static crashes). Slice-127 (frontend render starvation):
+   waterfall history pre-filled from first frame + render-worker
+   renders synchronously (worker RAF throttling starved history
+   updates — panels showed near-empty blue textures while data
+   flowed; server-side levels/routing verified healthy).
 5. **Student model** — trained + evaluated (slice-117): char-LM +
    edit-channel corrector (`student_model.py`, endpoint
    `POST /api/ai/student/correct`). Honest verdict at 155 records:

@@ -2203,6 +2203,20 @@ Work Log:
 Stage Summary:
 - Server: 883 passed, 1 skipped, ruff/mypy clean. Web: 316 passed (tsc clean).
 - Live: heppen streaming post-fix with normalized levels; tap verified end-to-end.
+
+---
+Task ID: 127
+Agent: Muse Spark (build mode)
+Task: Waterfall render starvation — history prefill + synchronous worker rendering.
+
+Work Log:
+- User still saw no scopes after slice-126 (Heppen waterfall ~15% colored strip, rest blue; spectrum trace low-contrast) though audio/voice worked. WS-tap forensics on the live session: server frames healthy (median −52.3 dB, peaks +22 dB over median, FNV hashes OK) — rendering-side defect.
+- Root causes: (1) WaterfallRenderer history texture starts zeroed and fills 1 row/render at ~10 fps → ~100 s of deep-blue rows on every new/reloaded panel (both receivers showed it). (2) RenderHost double-RAF hop (host RAF → renderer.pushFrame → renderer RAF) — worker RAF throttles for offscreen canvases, starving updates.
+- Fixes: pre-fill entire history buffer with the first frame on (re)creation; RenderHost.pushFrame now calls renderer.pushFrame + renderNow() synchronously (no RAF in worker path); WaterfallRenderer.renderNow() added.
+
+Stage Summary:
+- Web: 316 passed, tsc/eslint clean (Docker). Server unchanged (883).
+- Live verification is visual — user retest after respawn (redeploy disconnected the prior session).
 - Bundle for Claude: /tmp/opencode/heppen-bundle.zip (README with both attempts, full logs, /status+/VER captures, kiwi.py + tests + probe + diff).
 
 Stage Summary:

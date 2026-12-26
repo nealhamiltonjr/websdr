@@ -308,6 +308,13 @@ export class WaterfallRenderer {
     this.schedule();
   }
 
+  /** Synchronous render (slice-127: the render-worker path calls this
+   *  directly — worker RAF can be throttled for offscreen canvases,
+   *  which starved waterfall history updates). */
+  renderNow(): void {
+    this.render();
+  }
+
   /** Schedule one RAF pass (deduped — fast mousemoves coalesce). */
   private schedule(): void {
     if (this.rafId == null) {
@@ -326,7 +333,9 @@ export class WaterfallRenderer {
       this.axis = { centerHz: frame.centerFreq, sampleRateHz: frame.sampleRate };
 
       // Resize history buffer if binCount changed (e.g., on first frame).
+      let freshBuffer = false;
       if (this.binCount !== frame.bins.length) {
+        freshBuffer = true;
         this.binCount = frame.bins.length;
         this.historyBuffer = new Uint8Array(this.cfg.historyRows * this.binCount * 4);
         // (Re)create history texture.
@@ -367,6 +376,16 @@ export class WaterfallRenderer {
         row0[i * 4 + 1] = v;
         row0[i * 4 + 2] = v;
         row0[i * 4 + 3] = 255;
+      }
+
+      // Slice-127: replicate the first frame across the whole history
+      // so a fresh panel shows a full waterfall immediately instead
+      // of ~100 s of zero-filled (deep-blue) rows filling in.
+      if (freshBuffer) {
+        const firstRow = row0.slice();
+        for (let r = 1; r < this.cfg.historyRows; r++) {
+          this.historyBuffer.set(firstRow, r * rowBytes);
+        }
       }
 
       // Upload the entire history buffer to the texture.

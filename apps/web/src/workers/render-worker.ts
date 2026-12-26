@@ -10,7 +10,7 @@
  *                                    └ RenderHost.subscribe
  *      └ worker.postMessage({fft})
  *                                    ├ RenderHost.pushFrame
- *                                    └ RAF → render → present
+ *                                    └ pushFrame + renderNow → present
  *      └ worker.postMessage({resize})
  *                                    └ renderer.resize()
  *      └ worker.postMessage({dispose})
@@ -36,7 +36,6 @@
 import type { VizOverlays } from '../lib/webgl2/overlay';
 import { WaterfallRenderer } from '../lib/webgl2/WaterfallRenderer';
 import type { WaterfallRendererConfig } from '../lib/webgl2/WaterfallRenderer';
-import type { FFTFrame } from '../sessions/ReceiverSession';
 
 // ---------------------------------------------------------------------------
 // Wire protocol — the message types both threads agree on.
@@ -60,8 +59,6 @@ export type RenderWorkerCommand = RenderWorkerMessage & {
 
 class RenderHost {
   private renderer: WaterfallRenderer | null = null;
-  private pendingFrame: FFTFrame | null = null;
-  private rafId: number | null = null;
 
   init(canvas: OffscreenCanvas, config: WaterfallRendererConfig): void {
     if (this.renderer) {
@@ -79,7 +76,10 @@ class RenderHost {
     // and sampleRate; the other fields (receiverId, timestamp, minDb,
     // maxDb) are stamped to sentinel values since the worker doesn't
     // need them for rendering.
-    this.pendingFrame = {
+    // Slice-127: render synchronously instead of RAF-hopping — worker
+    // RAF can be throttled for offscreen canvases, which starved
+    // waterfall updates (history stuck near-empty while frames flowed).
+    this.renderer.pushFrame({
       receiverId: 'worker',
       timestamp: 0,
       bins,
@@ -89,18 +89,8 @@ class RenderHost {
       sampleIndex: 0,
       minDb: 0,
       maxDb: 0,
-    };
-    if (this.rafId === null) {
-      // Worker-global requestAnimationFrame is available when the OffscreenCanvas
-      // is "visible" (it isn't in headless tests, so guard against that).
-      const raf = (self as unknown as { requestAnimationFrame?: (cb: () => void) => number }).requestAnimationFrame;
-      if (raf) {
-        this.rafId = raf(() => this.render());
-      } else {
-        // Fall back to a setTimeout pump (tests / non-visible contexts).
-        setTimeout(() => this.render(), 16);
-      }
-    }
+    });
+    this.renderer.renderNow();
   }
 
   setOverlays(overlays: VizOverlays): void {
@@ -118,23 +108,8 @@ class RenderHost {
   }
 
   dispose(): void {
-    if (this.rafId !== null) {
-      const caf = (self as unknown as { cancelAnimationFrame?: (id: number) => void }).cancelAnimationFrame;
-      caf?.(this.rafId);
-      this.rafId = null;
-    }
     this.renderer?.dispose();
     this.renderer = null;
-    this.pendingFrame = null;
-  }
-
-  private render(): void {
-    this.rafId = null;
-    const frame = this.pendingFrame;
-    this.pendingFrame = null;
-    if (frame && this.renderer) {
-      this.renderer.pushFrame(frame);
-    }
   }
 }
 
