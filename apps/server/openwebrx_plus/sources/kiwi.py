@@ -271,7 +271,9 @@ class KiwiSdrSource:
     password: str | None = None
     iq_sample_rate: int = 12_000
     iq_bandwidth: int = 0
-    chunk_size: int = 4096
+    # Slice-130: 1024 samples (~12 chunks/s at 12 kHz) so the FFT/
+    # waterfall scrolls at the session's 10 fps cap; 4096 gave ~3/s.
+    chunk_size: int = 1024
     connect_timeout: float = 10.0
     # Slice-123: stock-dialect W/F companion socket (see
     # _wf_companion_loop). A/B-verified unneeded on heppen.be (4 min

@@ -2245,6 +2245,21 @@ Stage Summary:
 Stage Summary:
 - Server: 883 passed, 1 skipped, ruff/mypy clean. Web: 316 passed (unchanged count), tsc clean.
 - Visual confirmation pending user retest (hard reload for new JS).
+
+---
+Task ID: 130
+Agent: Muse Spark (build mode)
+Task: Kiwi chunk rate + dark prefill; headless-browser visual verification.
+
+Work Log:
+- User asked for live visual proof against a TRXdeck reference screenshot. Built a Playwright/Chromium container (websdr-shot, /tmp/opencode/shot) driving the real UI: spawn heppen via Quick Connect, band-preset 80m, screenshots + console capture.
+- First visual pass: spectrum fixed (trace + thin marker, no orange block), but waterfall showed replicated first-frame orange stripes (slice-127 prefill artifact: pre-normalization hot first frame replicated for ~100 s). Fix: uniform dark fill (t≈0.05) instead of replication.
+- Second pass: dark purple (viridis low-end) history with live strip at top, but scroll only ~3 rows/s — Kiwi default chunk_size=4096 at 12 kHz = ~3 chunks/s caps FFT rate. Chunk default 1024 (~12/s, session fps cap 10 governs).
+- Third pass (current): clean dark waterfall with structured live rows scrolling in, spectrum trace low with peaks, thin amber tuned line, no orange block — matches reference look. Turbo-vs-viridis: persisted settings were turbo; set live colormap to viridis via API for the check.
+
+Stage Summary:
+- Server: kiwi suite green (24), full suite 883 (slice-128 run; chunk change covered by kiwi suite). Web: 316 passed, tsc clean.
+- Test receivers cleaned up (container redeploys + explicit deletes); Heppen channel freed.
 - Bundle for Claude: /tmp/opencode/heppen-bundle.zip (README with both attempts, full logs, /status+/VER captures, kiwi.py + tests + probe + diff).
 
 Stage Summary:

@@ -210,6 +210,9 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-129: passband overlay quad removed (22%-wide solid block
    at Kiwi spans; reference clients show only the tuned marker) +
    tuned-line width fallback fixed for worker OffscreenCanvas.
+   Slice-130: Kiwi default chunk 4096→1024 (scroll at full ~10 fps
+   instead of ~3) + waterfall prefill darkened to t≈0.05; verified
+   visually via headless Chromium (clean live waterfall/spectrum).
 5. **Student model** — trained + evaluated (slice-117): char-LM +
    edit-channel corrector (`student_model.py`, endpoint
    `POST /api/ai/student/correct`). Honest verdict at 155 records:
