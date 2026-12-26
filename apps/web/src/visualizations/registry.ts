@@ -37,6 +37,9 @@ export interface VizManifest {
   defaultWidth: number;
   /** Default height when added to a Dockview panel (in px). */
   defaultHeight: number;
+  /** Slice-135 auto-scale layout: minimum panel size (px). */
+  minWidth?: number;
+  minHeight?: number;
   /** Whether this viz is "live" (high-frequency updates) or "static". */
   live: boolean;
   component: VizComponent;

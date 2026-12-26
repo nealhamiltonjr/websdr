@@ -122,6 +122,8 @@ registerViz({
   icon: 'mountain',
   defaultWidth: 640,
   defaultHeight: 320,
+  minWidth: 480,
+  minHeight: 240,
   live: true,
   component: AudioTerrainViz,
 });

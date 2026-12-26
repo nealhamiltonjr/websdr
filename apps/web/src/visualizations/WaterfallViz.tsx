@@ -195,6 +195,8 @@ registerViz({
   icon: 'waves',
   defaultWidth: 800,
   defaultHeight: 400,
+  minWidth: 480,
+  minHeight: 240,
   live: true,
   component: WaterfallViz,
 });

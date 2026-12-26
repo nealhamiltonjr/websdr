@@ -30,6 +30,7 @@ import type {
   IWatermarkPanelProps,
 } from 'dockview-core';
 import { getViz } from '../visualizations/builtins';
+import { computePanelSizes } from '../lib/autoScaleLayout';
 import { VizPanel } from './workspace/VizPanel';
 import { GroupActions } from './workspace/GroupActions';
 import {
@@ -81,6 +82,7 @@ export interface WorkspaceManagerProps {
 
 export function WorkspaceManager(props: WorkspaceManagerProps) {
   let api: DockviewApi | undefined;
+  let wrapperEl: HTMLDivElement | undefined;
   const [panelCount, setPanelCount] = createSignal(0);
   const [groupCount, setGroupCount] = createSignal(0);
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -102,6 +104,70 @@ export function WorkspaceManager(props: WorkspaceManagerProps) {
     if (!api) return;
     setPanelCount(api.panels.length);
     setGroupCount(api.groups.length);
+  };
+
+  /** Slice-135 auto-scale: enforce readable panel sizes.
+   *
+   *  Full mode (spawn): preferred sizes from the sizing engine.
+   *  Mins-only mode (restore/resize): raise any panel below its
+   *  manifest minimum, leave user-arranged sizes otherwise intact.
+   *  Successive spawns otherwise split space into unreadable strips. */
+  const applyAutoScale = (minsOnly = false) => {
+    if (!api || !wrapperEl) return;
+    const dockApi = api;
+    const cw = wrapperEl.clientWidth;
+    const ch = wrapperEl.clientHeight;
+    if (cw < 10 || ch < 10) return;
+    const specs = dockApi.panels.map((panel) => {
+      const params = panel.params as VizPanelParams | undefined;
+      const m = params ? getViz(params.vizType) : undefined;
+      const prefW = m?.defaultWidth ?? 480;
+      const prefH = m?.defaultHeight ?? 280;
+      return {
+        id: panel.id,
+        minWidth: m?.minWidth ?? Math.round(prefW * 0.6),
+        minHeight: m?.minHeight ?? Math.round(prefH * 0.6),
+        preferredWidth: prefW,
+        preferredHeight: prefH,
+      };
+    });
+    if (specs.length === 0) return;
+    const targets = computePanelSizes(cw, ch, specs);
+    const specById = new Map(specs.map((s) => [s.id, s]));
+    for (const panel of dockApi.panels) {
+      const spec = specById.get(panel.id);
+      const target = targets.get(panel.id);
+      if (!spec || !target) continue;
+      const sizeApi = panel.api as unknown as {
+        width?: number;
+        height?: number;
+        setSize?: (s: { width?: number; height?: number }) => void;
+      };
+      try {
+        if (minsOnly) {
+          const width =
+            sizeApi.width !== undefined && sizeApi.width < spec.minWidth
+              ? spec.minWidth
+              : undefined;
+          const height =
+            sizeApi.height !== undefined && sizeApi.height < spec.minHeight
+              ? spec.minHeight
+              : undefined;
+          if (width !== undefined || height !== undefined) {
+            sizeApi.setSize?.({ width, height });
+          }
+        } else if (
+          sizeApi.width === undefined ||
+          Math.abs(sizeApi.width - target.width) > 8 ||
+          sizeApi.height === undefined ||
+          Math.abs(sizeApi.height - target.height) > 8
+        ) {
+          sizeApi.setSize?.({ width: target.width, height: target.height });
+        }
+      } catch (e) {
+        console.warn('[workspace] auto-scale setSize failed', e);
+      }
+    }
   };
 
   /** Dock the default panel set for one receiver. The receiver's first
@@ -134,6 +200,10 @@ export function WorkspaceManager(props: WorkspaceManagerProps) {
       }
       api.addPanel(options);
     }
+    // Slice-134/135: auto-scale the new receiver's panels to sane
+    // sizes (successive spawns otherwise split remaining space into
+    // unreadable strips despite live data).
+    applyAutoScale();
   };
 
   /** Dead receivers lose their panels; panel-less receivers gain defaults. */
@@ -179,6 +249,7 @@ export function WorkspaceManager(props: WorkspaceManagerProps) {
     }
 
     reconcile();
+    applyAutoScale(true); // restored layout: enforce minimums only
 
     api.onDidLayoutChange(() => persist());
     api.onDidAddPanel(refreshCounts);
@@ -198,6 +269,19 @@ export function WorkspaceManager(props: WorkspaceManagerProps) {
   onMount(() => {
     workspaceContext.receiverIds = () => props.receiverIds();
     workspaceContext.restoreDefaults = () => reconcile();
+    // Slice-135: container resize → enforce panel minimums.
+    if (wrapperEl && typeof ResizeObserver !== 'undefined') {
+      let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+      const ro = new ResizeObserver(() => {
+        if (resizeTimer) clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => applyAutoScale(true), 150);
+      });
+      ro.observe(wrapperEl);
+      onCleanup(() => {
+        ro.disconnect();
+        if (resizeTimer) clearTimeout(resizeTimer);
+      });
+    }
   });
 
   onCleanup(() => {
@@ -207,7 +291,12 @@ export function WorkspaceManager(props: WorkspaceManagerProps) {
   });
 
   return (
-    <div class="flex h-full w-full flex-col bg-base-900">
+    <div
+      ref={(el) => {
+        wrapperEl = el;
+      }}
+      class="flex h-full w-full flex-col bg-base-900"
+    >
       {/* The dockable workspace */}
       <main class="min-h-0 flex-1">
         <div class="dockview-theme-abyss owrx-dockview h-full w-full">

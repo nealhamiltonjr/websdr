@@ -220,6 +220,9 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-133: Audio Terrain 3D viz (post-demod audio spectrum
    surface, orbit/zoom) as a per-receiver panel option alongside
    2D waterfall/spectrum — headless-verified on heppen.be.
+   Slice-134: core auto-scale layout (computePanelSizes engine +
+   manifest min sizes; enforced on spawn and container resize —
+   panels no longer degenerate into unreadable strips).
    Slice-131: waterfall fill-fraction UV (young panels fill height)
    + AutoRanger display ranges in both renderers (reference-client
    contrast); headless-verified full-height structured waterfall.

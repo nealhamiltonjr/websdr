@@ -2291,6 +2291,20 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 134
+Agent: Muse Spark (build mode)
+Task: Core auto-scale layout — panels auto-fit windows (spawn + resize), no manual splitter management.
+
+Work Log:
+- User direction: "create auto scale as a core plugin — everything should auto scale in our windows." Built as core layout module (not a viz): lib/autoScaleLayout.ts pure engine (per-axis preferred-fit with proportional shrink + iterative min-clamp water-filling), unit-tested.
+- Manifests gain optional minWidth/minHeight (waterfall 480×240, spectrum 480×120, terrain 480×240); engine defaults min = 60% of preferred.
+- WorkspaceManager: applyAutoScale() full-fit on addDefaultPanels (spawn), mins-only on layout restore + debounced ResizeObserver on container resize — user-arranged sizes respected above minimums, floors enforced everywhere. (Supersedes an earlier same-slice hardcoded 640×360 attempt; tsc narrowing error in first cut fixed by capturing the api reference.)
+- Verified headless: fresh spawn → Heppen panels dock at readable sizes (waterfall ~380 px block vs prior thin strip), terrain fills its strip; test receiver deleted after.
+
+Stage Summary:
+- Web: 340 passed (32 files, +5 autoScaleLayout tests), tsc/eslint clean. Server unchanged (883).
+
+---
 Task ID: 130
 Agent: Muse Spark (build mode)
 Task: Kiwi chunk rate + dark prefill; headless-browser visual verification.

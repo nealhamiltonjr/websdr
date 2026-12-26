@@ -119,6 +119,8 @@ registerViz({
   icon: 'activity',
   defaultWidth: 800,
   defaultHeight: 200,
+  minWidth: 480,
+  minHeight: 120,
   live: true,
   component: SpectrumViz,
 });

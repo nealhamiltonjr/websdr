@@ -402,6 +402,10 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Auto-scale layout core 2026-12-26 (slice-134): pure sizing
+  engine (preferred/min water-filling) + manifest min sizes,
+  applied on spawn and container resize — panels auto-fit windows
+  instead of manual splitter management. Headless-verified.
 - [x] Audio Terrain 3D viz 2026-12-26 (slice-133): per-receiver
   panel option (2D, 3D, or both) — post-demod audio spectrum
   surface, orbit/zoom camera, pure-FFT history core. Headless-
