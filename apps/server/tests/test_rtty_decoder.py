@@ -206,6 +206,27 @@ def test_rtty_demod_round_trip_single_char():
     assert 14 in codes, f"expected code 14 in decoded codes, got {codes}"
 
 
+def test_rtty_receiver_chunked_feed_matches_whole():
+    """Slice-115: arbitrary chunk boundaries must not corrupt decode.
+
+    The production session feeds the plugin in AudioChain-sized chunks
+    (1024/4096 samples — not multiples of samples-per-bit). The old
+    feed() discarded the partial trailing window and realigned per
+    call, garbling chunked streams.
+    """
+    codes = [14, 23, 4, 9, 1, 4, 3, 18, 14]  # "CQ DE ALC" in letters mode
+    audio = _synthesize_rtty_audio(codes)
+    whole = RttyReceiver().feed(audio)
+    for chunk in (1000, 1024, 4096, 176, 333):
+        rx = RttyReceiver()
+        got: list[int] = []
+        for i in range(0, audio.size, chunk):
+            got.extend(rx.feed(audio[i : i + chunk]))
+        # Trailing idle flush so a final partial window completes.
+        got.extend(rx.feed(np.zeros(400, dtype=np.int16)))
+        assert got[: len(whole)] == whole, (chunk, got, whole)
+
+
 def test_rtty_demod_round_trip_multiple_chars():
     """Synthesize 'CQ' (codes 14, 23) and verify both decode."""
     rx = RttyReceiver()

@@ -203,6 +203,27 @@ def test_cw_demod_round_trip_recovers_text() -> None:
     assert "SOS" in text or "S" in text
 
 
+def test_cw_receiver_chunked_feed_matches_whole() -> None:
+    """Slice-115: production-sized chunks (1024) starting mid-tone must
+    decode like a whole-buffer feed. The old first-batch-median noise
+    floor poisoned itself to tone level on tone-dominated first
+    chunks, leaving the receiver deaf."""
+    audio = _synth_cw_audio("CQ DE DL1ABC K", sr=DEFAULT_SAMPLE_RATE)
+    silence = np.zeros(DEFAULT_SAMPLE_RATE, dtype="<i2")
+    audio = np.concatenate([audio, silence])  # no leading silence pad
+
+    whole_rx = CwReceiver(sample_rate=DEFAULT_SAMPLE_RATE)
+    whole_rx.feed(audio)
+    whole_rx.flush()
+    assert "CQ" in whole_rx.text
+
+    chunked_rx = CwReceiver(sample_rate=DEFAULT_SAMPLE_RATE)
+    for i in range(0, audio.size, 1024):
+        chunked_rx.feed(audio[i : i + 1024])
+    chunked_rx.flush()
+    assert chunked_rx.text == whole_rx.text
+
+
 def test_cw_demod_sample_rate_guard() -> None:
     """Invalid sample rates raise."""
     with pytest.raises(ValueError, match="positive sample_rate"):

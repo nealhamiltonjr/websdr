@@ -111,12 +111,27 @@ class CwReceiver:
         powers = self._goertzel_blocks(block_view)
         self._envelope.extend(powers.tolist())
 
-        # Adaptive noise floor + threshold (initialize on first batch).
+        # Buffer the tail for the next call.
+        if processed < samples.size:
+            self._leftover = samples[processed:].astype("<i2").tobytes()
+
+        # Adaptive noise floor + threshold. Deferred init (slice-115):
+        # the floor is estimated from the 10th percentile of the first
+        # ~0.5 s of buffered envelope — keying gaps dominate that
+        # percentile. The old first-batch median poisoned the floor to
+        # tone level whenever the first chunk (e.g. a 1024-sample
+        # production feed landing mid-dah) was tone-dominated, leaving
+        # the receiver permanently deaf.
         if self._noise_floor == 0.0:
-            # Initial noise floor = median of the first batch's powers (silence
-            # or low signal dominates the median).
-            self._noise_floor = max(float(np.median(powers)), 1.0)
+            if len(self._envelope) < 50:  # <0.5 s at 10 ms blocks: wait
+                return ""
+            self._noise_floor = max(
+                float(np.percentile(self._envelope, 10)), 1.0
+            )
             self._on_threshold = self._noise_floor * (10 ** (_THRESHOLD_MARGIN_DB / 10.0))
+            track = self._envelope  # backlog joins the EMA pass below
+        else:
+            track = powers.tolist()
 
         # Hysteresis threshold — compute once per batch (the noise floor
         # EMA doesn't change fast enough within a batch to matter).
@@ -129,7 +144,7 @@ class CwReceiver:
         # then exceeds the (now-raised) threshold and false-transitions
         # to off mid-tone. Tracking noise during silence is the right
         # discipline — the same one agc-free receivers use.
-        for p in powers:
+        for p in track:
             if p < off_thr:
                 self._noise_floor = (
                     (1.0 - _NOISE_ADAPT_RATE) * self._noise_floor
@@ -137,12 +152,9 @@ class CwReceiver:
                 )
                 self._on_threshold = self._noise_floor * (10 ** (_THRESHOLD_MARGIN_DB / 10.0))
 
-        # Buffer the tail for the next call.
-        if processed < samples.size:
-            self._leftover = samples[processed:].astype("<i2").tobytes()
-
-        # Threshold-slice the envelope into on/off intervals.
-        return self._emit_intervals(len(powers))
+        # Threshold-slice all not-yet-emitted envelope (the backlog on
+        # the init call, just this batch in steady state).
+        return self._emit_intervals(len(self._envelope) - self._block_idx)
 
     @property
     def text(self) -> str:

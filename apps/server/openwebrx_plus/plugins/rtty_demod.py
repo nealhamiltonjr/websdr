@@ -57,6 +57,7 @@ class RttyReceiver:
     _spb: int = 0  # samples per bit
     _goertzel_mark: float = 0.0
     _goertzel_space: float = 0.0
+    _pending: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.float32))
     _bit_buffer: list[int] = field(default_factory=list)
     _in_frame: bool = False
     _bit_count: int = 0
@@ -102,8 +103,14 @@ class RttyReceiver:
             return []
         if pcm.dtype != np.int16:
             pcm = pcm.astype(np.int16)
-        # Convert to float32 in [-1, 1] for the Goertzel filter.
-        audio = pcm.astype(np.float32) / 32768.0
+        # Convert to float32 in [-1, 1] for the Goertzel filter, prefixed
+        # by the partial bit-window left over from the previous call —
+        # bit alignment must persist across arbitrary chunk boundaries
+        # (slice-115; the old code discarded the tail and realigned per
+        # call, corrupting any chunked feed whose size was not a
+        # multiple of samples-per-bit).
+        fresh = pcm.astype(np.float32) / 32768.0
+        audio = np.concatenate([self._pending, fresh]) if self._pending.size else fresh
 
         codes: list[int] = []
         i = 0
@@ -143,10 +150,12 @@ class RttyReceiver:
             self._last_bit = bit
             i += self._spb
 
+        self._pending = audio[i:] if i < n else np.zeros(0, dtype=np.float32)
         return codes
 
     def reset(self) -> None:
         """Clear all streaming state (bit buffer, frame state)."""
+        self._pending = np.zeros(0, dtype=np.float32)
         self._bit_buffer.clear()
         self._in_frame = False
         self._bit_count = 0
