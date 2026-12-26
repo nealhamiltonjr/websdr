@@ -56,6 +56,10 @@ export function PopoutRoute(): import('solid-js').JSX.Element {
             mode: string;
             source: { type: string; label: string; sampleRate: number; endpoint?: string };
           };
+          if (!env.source) {
+            console.warn('[popout] metadata without source — skipped');
+            return;
+          }
           const meta: ReceiverMetadata = {
             receiverId: env.receiverId,
             frequency: env.frequency,

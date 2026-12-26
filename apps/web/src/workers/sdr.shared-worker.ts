@@ -84,6 +84,12 @@ function expectedHashFor(receiverId: string): number {
 // kept streaming) — reopen with backoff while anyone listens.
 const reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const reconnectAttempts = new Map<string, number>();
+/** Slice-142: terminal close codes — retrying can never succeed.
+ *  4401 = receiver-not-found (server) or auth rejected. Without this,
+ *  onopen reset the backoff each cycle and a stale subscription to a
+ *  deleted receiver retried every ~1 s forever, spamming beacons. */
+const TERMINAL_CLOSE_CODES = new Set([4401]);
+const terminalReceivers = new Set<string>();
 
 /** Best-effort flight-recorder beacon from worker scope (main-thread
  *  beacon in lib/debugBeacon.ts cannot see worker errors). */
@@ -133,6 +139,10 @@ function subscribe(receiverId: string, port: MessagePort): void {
     subs = new Set();
     subscriptions.set(receiverId, subs);
     openSocket(receiverId);
+  } else if (terminalReceivers.has(receiverId)) {
+    // Slice-142: explicit resubscribe revives a terminal receiver.
+    terminalReceivers.delete(receiverId);
+    openSocket(receiverId);
   }
   subs.add(port);
 }
@@ -144,6 +154,7 @@ function unsubscribe(receiverId: string, port: MessagePort): void {
   if (subs.size === 0) {
     closeSocket(receiverId);
     subscriptions.delete(receiverId);
+    terminalReceivers.delete(receiverId);
   }
 }
 
@@ -167,14 +178,23 @@ function openSocket(receiverId: string): void {
   ws.onclose = (ev) => {
     sockets.delete(receiverId);
     const subs = subscriptions.get(receiverId);
-    const willReconnect = !!subs && subs.size > 0;
-    beacon('warning', `WS closed for ${receiverId} (reconnecting=${willReconnect})`, {
-      receiverId,
-      code: ev.code,
-      reason: ev.reason,
-    });
+    const terminal = TERMINAL_CLOSE_CODES.has(ev.code);
+    const willReconnect = !terminal && !!subs && subs.size > 0;
+    beacon(
+      'warning',
+      `WS closed for ${receiverId} (reconnecting=${willReconnect}${terminal ? ', terminal' : ''})`,
+      {
+        receiverId,
+        code: ev.code,
+        reason: ev.reason,
+      },
+    );
     fanout(receiverId, { type: 'close', receiverId, code: ev.code, reason: ev.reason });
-    if (willReconnect) scheduleReconnect(receiverId);
+    if (terminal) {
+      terminalReceivers.add(receiverId);
+    } else if (willReconnect) {
+      scheduleReconnect(receiverId);
+    }
   };
   ws.onerror = (ev) => {
     console.error(`[SharedWorker] WS error for ${receiverId}:`, ev);
@@ -188,6 +208,11 @@ function openSocket(receiverId: string): void {
         const json = JSON.parse(ev.data);
         if (json && json.type === 'decoder') {
           fanout(receiverId, { type: 'decoder', receiverId, data: json });
+        } else if (json && json.type === 'error') {
+          // Slice-141: server error frames (invalid JSON / bad command)
+          // are NOT metadata — forwarding them as such made main.tsx
+          // dereference env.source and beacon a parse error.
+          fanout(receiverId, { type: 'error', receiverId, data: json });
         } else {
           fanout(receiverId, { type: 'metadata', receiverId, data: json });
         }

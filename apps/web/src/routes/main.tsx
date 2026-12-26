@@ -242,6 +242,15 @@ function useSharedWorker() {
           }
           break;
         }
+        case 'error': {
+          // Slice-141: server-originated error frame (was misrouted
+          // as metadata by the worker — now dispatched distinctly).
+          console.error(
+            `[rx ${msg.receiverId}] server error:`,
+            (msg.data as { message?: string })?.message ?? msg.data,
+          );
+          break;
+        }
         case 'metadata': {
           try {
             const env = msg.data as {
@@ -260,6 +269,12 @@ function useSharedWorker() {
                 supportsAgc?: boolean;
               };
             };
+            // Slice-141: defensive — a source-less envelope (future
+            // partial metadata kinds) must not throw mid-dispatch.
+            if (!env.source) {
+              console.warn('[main] metadata without source — skipped');
+              break;
+            }
             const meta: ReceiverMetadata = {
               receiverId: env.receiverId,
               frequency: env.frequency,
