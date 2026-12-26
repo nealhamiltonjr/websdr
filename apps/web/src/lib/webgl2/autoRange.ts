@@ -13,6 +13,14 @@
  *  visible on Kiwi-class sources once slice-144 removed the
  *  server-side bin shift. Width comes from the p5..p99 spread
  *  clamped to [45, 90] dB, EMA glide 0.08/frame.
+ *
+ *  Slice-147 (TRXdeck comparison): 15% was still too high and
+ *  45 dB too wide — the noise grain stayed visible across the
+ *  whole fall and voice-level signals (+10–15 dB over the median)
+ *  sat at dim teal (~40% LUT). Median now anchors at 8% and the
+ *  width clamp tightens to [35, 80] dB: the lower noise tail
+ *  clamps near-black, +15 dB signals land at ~50% LUT and strong
+ *  carriers saturate bright — the reference-client look.
  */
 
 export interface DbRange {
@@ -41,11 +49,11 @@ export class AutoRanger {
     const p5 = sorted[Math.floor(0.05 * (n - 1))];
     const median = sorted[Math.floor(0.5 * (n - 1))];
     const p99 = sorted[Math.floor(0.99 * (n - 1))];
-    // Median-anchored (slice-145): width from the p5..p99 spread
-    // (+8 dB headroom, clamped [45, 90]), window placed so the
-    // median — the noise level — sits at 15% of the range.
-    const width = Math.max(45, Math.min(90, p99 + 8 - (p5 - 6)));
-    const tMin = median - 0.15 * width;
+    // Median-anchored (slice-145, tightened 147): width from the
+    // p5..p99 spread (+8 dB headroom, clamped [35, 80]), window
+    // placed so the median — the noise level — sits at 8%.
+    const width = Math.max(35, Math.min(80, p99 + 8 - (p5 - 6)));
+    const tMin = median - 0.08 * width;
     const tMax = tMin + width;
     if (!this.ready) {
       this.range = { minDb: tMin, maxDb: tMax };

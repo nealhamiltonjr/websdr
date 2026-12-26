@@ -2291,6 +2291,19 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 147
+Agent: Muse Spark (build mode)
+Task: TRXdeck-comparison waterfall presentation pass.
+
+Work Log:
+- User compared same-frequency TRXdeck vs ours: "just unusable". Ours at the time: median anchored at 15% of a ≥45 dB window → noise grain visible across the fall, voice-level signals (+10–15 dB over median) stuck at dim teal (~40% LUT). TRXdeck: near-black floor, signals to white/yellow, smooth.
+- Fixes: AutoRanger median anchor 15%→8%, width clamp [45,90]→[35,80] dB (lower noise tail now clamps near-black; +15 dB → ~50% LUT, +25 dB → ~80%); waterfall temporal blend 0.6→0.45 (more smoothing). Tests updated (anchor/width expectations + wide-spread regression at 0.08).
+- Verified: fixture waterfall dark-floored, carriers bright green/yellow, scrolling; heppen.be single connection (deleted after) dark floor + sane S-meter — span genuinely quiet (prior tap: max ≈ median+10 dB), so empty-dark is correct there. Residual gap vs TRXdeck is single-frame FFT grain on narrow captures; server-side FFT averaging (avg_number adaptive to rate/size) is the queued follow-up.
+
+Stage Summary:
+- Web: 363 passed (37 files), tsc clean. Redeployed; pushed to origin/websdr-v2.
+
+---
 Task ID: 146
 Agent: Muse Spark (build mode)
 Task: Stop click-tuning from washing waterfall history away (revises slice-144 retune shift).

@@ -216,6 +216,12 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-135: session FFT ring (512) hydrates waterfall panels on
    remount — history survives tab switches instead of regrowing
    from empty (headless-verified).
+   Slice-147: TRXdeck-comparison presentation pass — AutoRanger
+   median anchor 15%→8%, width clamp [45,90]→[35,80] dB, temporal
+   blend 0.6→0.45. Dark floor, voice-level signals at ~50% LUT,
+   strong carriers saturate. Verified on fixture + heppen.be
+   (quiet span; tap stats). Residual: single-frame FFT grain on
+   narrow Kiwi captures — server FFT averaging is the follow-up.
    Slice-146: retune no longer shifts waterfall history
    (revises slice-144) — click-tuning carved EMPTY wedges /
    smeared ribbons and full-span jumps left a ~100 s void

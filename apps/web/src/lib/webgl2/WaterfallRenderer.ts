@@ -448,7 +448,10 @@ export class WaterfallRenderer {
       this.rowsWritten > 0
         ? this.historyFloat.subarray(rowFloats, rowFloats * 2)
         : null;
-    blendRow(this.historyFloat, 0, bins, prevRow, 0.6);
+    // Slice-147: stronger temporal smoothing (0.45) — reference
+    // clients average FFT frames; raw single-frame noise grain
+    // was the main texture difference vs TRXdeck.
+    blendRow(this.historyFloat, 0, bins, prevRow, 0.45);
     this.rowsWritten = Math.min(this.cfg.historyRows, this.rowsWritten + 1);
   }
 

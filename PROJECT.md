@@ -413,6 +413,8 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
 - [x] Waterfall clarity pass 2026-12-26 (slice-132): float history
   + remap-through-range (seam eliminated), floor-anchored
   AutoRanger, row blending. Headless-verified vs reference look.
+- [x] TRXdeck presentation pass 2026-12-26 (slice-147): ranger
+  median@8%, width [35,80] dB, stronger temporal smoothing.
 - [x] Retune history fix 2026-12-26 (slice-146): click-tuning no
   longer washes waterfall history away (no shift; rate-change
   clear + stretch reset).
