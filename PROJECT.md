@@ -402,6 +402,13 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Kiwi fork dialect (ZynqSDR/Web-888) 2026-12-26 (slice-113):
+  `/VER` maj!=1 → `/kiwi/<ts>/SND` path, SERVER DE greeting-led burst
+  on badp=0, 20-byte SND packets with BE int16 IQ at server
+  audio_rate resampled to iq_sample_rate via streaming FIR resampler.
+  Wire-probed from boomerthedog's own served JS + live traces;
+  product client now streams from boomerthedog.com (was
+  ConnectionClosedError/0 frames). Stock maj==1 path unchanged.
 - [x] Discover button in owrx_link form 2026-12-25 (slice-112):
   probes the typed host via /api/link/discover, fills port + slice
   rate from the peer summary, honest amber/green result line.

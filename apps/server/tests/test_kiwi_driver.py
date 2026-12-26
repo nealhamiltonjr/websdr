@@ -246,6 +246,125 @@ class TestKiwiConfigValidation:
             KiwiSdrSource(host="kiwi.example.com", iq_sample_rate=8000, iq_bandwidth=9000)
 
 
+class FakeKiwiForkServer:
+    """Fork-dialect Kiwi (ZynqSDR/Web-888, /VER maj=2026) per slice-113.
+
+    Wire shape: auth → binary MSG burst ending badp=0 (no sample_rate);
+    client answers SERVER DE greeting + setup burst; server announces
+    audio_init/audio_rate=24000; client AR OK; IQ streams as 20-byte
+    SND-header packets of BE int16 pairs at 24 kHz (1 kHz tone).
+    """
+
+    def __init__(self) -> None:
+        self.messages: list[str] = []
+        self.paths: list[str] = []
+        self.tuned = asyncio.Event()
+        self.ar_ok = asyncio.Event()
+        self.server: Server | None = None
+        self.port = 0
+
+    async def start(self) -> None:
+        self.server = await websockets.serve(self._handler, "127.0.0.1", 0)
+        assert self.server.sockets is not None
+        self.port = self.server.sockets[0].getsockname()[1]
+
+    async def stop(self) -> None:
+        if self.server is not None:
+            self.server.close()
+            await self.server.wait_closed()
+            self.server = None
+
+    async def _handler(self, ws: ServerConnection) -> None:
+        self.paths.append(ws.request.path)
+        pump = asyncio.create_task(self._pump(ws))
+        try:
+            async for message in ws:
+                if isinstance(message, str):
+                    self.messages.append(message)
+                    if message.startswith("SET auth "):
+                        await ws.send(b"MSG client_public_ip=127.0.0.1")
+                        await ws.send(b"MSG rx_chans=13")
+                        await ws.send(b"MSG badp=0")
+                    elif message.startswith("SET mod="):
+                        self.tuned.set()
+                        await ws.send(b"MSG audio_init=0 audio_rate=24000 sample_rate=23999.999")
+                    elif message.startswith("SET AR OK"):
+                        self.ar_ok.set()
+        finally:
+            pump.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await pump
+
+    async def _pump(self, ws: ServerConnection) -> None:
+        await self.tuned.wait()
+        await self.ar_ok.wait()
+        n = 512  # complex pairs per frame at 24 kHz
+        # Phase-continuous 1 kHz tone across frames via a frame counter.
+        frame_no = 0
+        seq = 0
+        try:
+            while True:
+                tt = (frame_no * n + np.arange(n)) / 24000.0
+                tone = 0.3 * np.exp(2j * np.pi * 1000.0 * tt)
+                inter = np.empty(n * 2, dtype=np.int16)
+                inter[0::2] = np.clip(np.rint(tone.real * 32767), -32768, 32767)
+                inter[1::2] = np.clip(np.rint(tone.imag * 32767), -32768, 32767)
+                header = (
+                    b"SND"
+                    + bytes([0x08])  # flags: MODE_IQ, big-endian payload
+                    + struct.pack("<I", seq)
+                    + b"\x00\x00"  # smeter
+                    + b"\x00" * 10  # IQ subheader
+                )
+                await ws.send(header + inter.astype(">i2").tobytes())
+                seq += 1
+                frame_no += 1
+                await asyncio.sleep(0.005)
+        except ConnectionClosed:
+            return
+
+
+class TestKiwiForkDialect:
+    async def test_fork_stream_resampled(self) -> None:
+        """Slice-113: maj!=1 → /kiwi/ path, greeting burst on badp=0,
+        BE SND frames at 24 kHz resampled to the requested 12 kHz."""
+        server = FakeKiwiForkServer()
+        await server.start()
+        gen = None
+        try:
+            src = KiwiSdrSource(host="127.0.0.1", port=server.port, chunk_size=512)
+            # The fake is websocket-only (no /VER HTTP endpoint); stub the
+            # VER fetch to the fork stamp it would serve (maj=2026).
+            async def fake_info() -> tuple[str, int]:
+                return "4611688259000000000", 2026
+
+            src._fetch_conn_info = fake_info  # type: ignore[method-assign]
+            gen = src.spawn(center_freq=14_150_000, sample_rate=12_000)
+            chunks = []
+            for _ in range(4):
+                chunks.append(await asyncio.wait_for(gen.__anext__(), timeout=10.0))
+            joined = np.concatenate(chunks)
+            assert joined.shape == (2048,)
+            assert np.all(np.isfinite(joined))
+            # 1 kHz tone survives BE decode + 24k→12k resampling.
+            spec = np.abs(np.fft.fft(joined[512:1536] * np.hanning(1024)))
+            peak_bin = int(np.argmax(spec[:512]))
+            assert abs(peak_bin * 12000 / 1024 - 1000.0) < 60.0, peak_bin
+            await asyncio.sleep(0.2)
+            assert server.paths and server.paths[0].endswith("/SND")
+            assert "/ws/kiwi/" not in server.paths[0]  # fork path, no /ws
+            assert "SERVER DE CLIENT openwebrx.js SND" in server.messages
+            assert "SET AR OK in=24000 out=12000" in server.messages
+            # Greeting leads the burst (before squelch/mod).
+            gi = server.messages.index("SERVER DE CLIENT openwebrx.js SND")
+            si = server.messages.index("SET squelch=0 max=0")
+            assert gi < si
+        finally:
+            if gen is not None:
+                await gen.aclose()
+            await server.stop()
+
+
 class TestKiwiRegistry:
     def test_manifest_registered_as_remote(self) -> None:
         m = SourceRegistry.get_manifest("kiwi")

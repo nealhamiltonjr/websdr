@@ -49,6 +49,17 @@ The in-repo fake (tests/test_kiwi_driver.py) codifies this flow;
 ``tests/test_kiwi_driver.py`` header notes the earlier guessed literals
 (``SET auth t=<unix>``, root-path socket, ``SET AR out=`` request) were
 wrong and were replaced after live bring-up.
+
+Fork servers (ZynqSDR / Web-888 family, ``/VER`` maj != 1 — boomerthedog
+wire-probed slice-113) speak a dialect: SND socket at
+``/kiwi/<ts>/SND`` (no ``/ws`` prefix), setup burst fires on ``badp=0``
+(not ``sample_rate``) and is led by a ``SERVER DE CLIENT openwebrx.js
+SND`` greeting, MSG text rides binary frames (already handled), and IQ
+arrives in 20-byte ``SND`` packets (flags + u32 LE seq + smeter + IQ
+subheader) as **big-endian** int16 pairs at the server's ``audio_rate``
+(24000) regardless of the requested ``out=`` — so fork mode resamples
+the stream to ``iq_sample_rate`` locally. Stock maj==1 behavior above
+is unchanged.
 """
 
 from __future__ import annotations
@@ -77,6 +88,100 @@ _SET_AR_CONFIRM_FMT = "SET AR OK in={in_rate} out={out_rate}"  # reply to MSG au
 _AUDIO_HEADER_BYTES = 4  # u16 LE seq + flags + rx-channel
 _KEEPALIVE_S = 4.0
 _AUTH_TIMEOUT_S = 5.0
+# Fork dialect (slice-113): "SND"+flags8 + seq32LE + smeter16BE + IQ subhdr.
+_FORK_GREETING = "SERVER DE CLIENT openwebrx.js SND"
+_FORK_IQ_HEADER_BYTES = 20
+_FORK_FLAG_IQ = 0x08
+_FORK_FLAG_LE = 0x80
+
+
+class _StreamResampler:
+    """Streaming rational resampler (fork-mode Kiwi rate adaptation).
+
+    Windowed-sinc FIR with polyphase-style phase tracking for integer
+    ratios up to 8x; FFT block resampling fallback for exotic ratios
+    (rare — fork servers deliver 12k/24k/48k). Stateful: feed chunks,
+    get target-rate chunks back.
+    """
+
+    def __init__(self, in_rate: int, out_rate: int) -> None:
+        import math
+
+        self.in_rate = in_rate
+        self.out_rate = out_rate
+        g = math.gcd(in_rate, out_rate)
+        self._l = out_rate // g
+        self._m = in_rate // g
+        self._fft_mode = max(self._l, self._m) > 8
+        self._hist = np.zeros(0, dtype=np.complex64)
+        self._buf_start_abs = 0  # absolute upsampled index of next buf[0]
+        self._next_out = 0  # absolute upsampled index of next output
+        self._pending: list[np.ndarray] = []
+        if not self._fft_mode:
+            ntaps = 1025 if max(self._l, self._m) <= 2 else 513
+            n = np.arange(ntaps) - (ntaps - 1) // 2
+            cutoff = math.pi * min(1.0 / self._l, 1.0 / self._m) * 0.92
+            taps = np.sinc(n * cutoff / math.pi) * np.hanning(ntaps)
+            taps *= self._l / float(np.sum(taps)) if np.sum(taps) != 0 else 1.0
+            self._taps = taps.astype(np.float64)
+            self._delay = (ntaps - 1) // 2
+            self._next_out = self._delay
+
+    def push(self, chunk: np.ndarray) -> np.ndarray:
+        if self.in_rate == self.out_rate:
+            return chunk
+        if self._fft_mode:
+            self._pending.append(chunk)
+            total = sum(c.size for c in self._pending)
+            if total < 16384:
+                return np.zeros(0, dtype=np.complex64)
+            buf = np.concatenate(self._pending)
+            self._pending = []
+            return _fft_resample(buf, self.out_rate / self.in_rate)
+        up = np.zeros(chunk.size * self._l, dtype=np.complex128)
+        if self._l == 1:
+            up = chunk.astype(np.complex128)
+        else:
+            up[:: self._l] = chunk
+        buf = np.concatenate([self._hist, up]) if self._hist.size else up
+        full = np.convolve(buf, self._taps, mode="full")
+        valid = full[self._delay : self._delay + buf.size - self._taps.size + 1]
+        # valid[i] sits at absolute index self._buf_start_abs + i; outputs
+        # are every M-th sample starting at self._next_out (abs coords).
+        first = max(self._next_out, self._buf_start_abs)
+        # Align first output to the next_out phase (steps of M from delay).
+        while first > self._next_out:
+            self._next_out += self._m
+        first = self._next_out
+        start = first - self._buf_start_abs
+        if start < 0:
+            start = 0
+            first = self._buf_start_abs
+        outs = valid[start:: self._m] if start < valid.size else valid[:0]
+        self._next_out = first + self._m * int(outs.size)
+        keep = self._taps.size - 1
+        if buf.size > keep:
+            self._hist = buf[-keep:].astype(np.complex64)
+            self._buf_start_abs += buf.size - keep
+        else:
+            self._hist = buf.astype(np.complex64)
+        return outs.astype(np.complex64)
+
+
+def _fft_resample(x: np.ndarray, ratio: float) -> np.ndarray:
+    """FFT spectrum pad/crop resample (fallback path, block artifacts OK)."""
+    n = int(round(x.size * ratio))
+    if n <= 0 or x.size == 0:
+        return np.zeros(0, dtype=np.complex64)
+    spec = np.fft.fft(x.astype(np.complex128))
+    out_spec = np.zeros(n, dtype=np.complex128)
+    keep = min(x.size, n)
+    pos = (keep + 1) // 2
+    neg = keep - pos
+    out_spec[:pos] = spec[:pos]
+    if neg:
+        out_spec[n - neg :] = spec[x.size - neg :]
+    return (np.fft.ifft(out_spec) * (n / x.size)).astype(np.complex64)
 
 
 @dataclass
@@ -134,27 +239,40 @@ class KiwiSdrSource:
         # as 'SET agc=0 manGain=<dB>' / 'SET agc=1' (browser set_agc format).
         self._connection: Any = None
         self._ar_replied_rate: int = 0
+        # Fork-dialect state (slice-113; set from /VER maj at spawn).
+        self._fork: bool = False
+        self._fork_rate: int = 0
+        self._resampler: _StreamResampler | None = None
+        self._fork_iq_warned: bool = False
 
     @property
     def _scheme(self) -> str:
         return "wss" if self.use_tls else "ws"
 
-    async def _fetch_conn_tstamp(self) -> str:
-        """GET /VER → server connection stamp for the /kiwi/<ts>/SND path.
+    async def _fetch_conn_info(self) -> tuple[str, int]:
+        """GET /VER → (connection stamp, maj version).
 
-        Falls back to local millisecond time (exactly what the Kiwi
-        browser client does if /VER is unavailable).
+        ``maj == 1`` is vanilla KiwiSDR (``/ws/kiwi/<ts>/SND`` + official
+        client sequence); anything else is a fork (``/kiwi/<ts>/SND`` +
+        greeting dialect, slice-113). Falls back to local millisecond
+        time + maj=1 (exactly what the Kiwi browser client does if /VER
+        is unavailable).
         """
         try:
             async with httpx.AsyncClient(timeout=self.connect_timeout) as client:
                 resp = await client.get(f"{self._scheme}://{self.host}:{self.port}/VER")
                 resp.raise_for_status()
-                ts = resp.json().get("ts")
+                data = resp.json()
+                ts = data.get("ts")
                 if ts is not None:
-                    return str(ts)
+                    try:
+                        maj = int(data.get("maj", 1))
+                    except (TypeError, ValueError):
+                        maj = 1
+                    return str(ts), maj
         except Exception:  # noqa: BLE001 — fallback below mirrors the web client
             log.debug("kiwi /VER fetch failed — using local timestamp", exc_info=True)
-        return str(int(time.time() * 1000))
+        return str(int(time.time() * 1000)), 1
 
     async def spawn(
         self,
@@ -192,11 +310,18 @@ class KiwiSdrSource:
             ),
         )
 
-        conn_ts = await self._fetch_conn_tstamp()
-        # Real KiwiSDR web clients connect at /ws/kiwi/<ts>/SND (verified
-        # against the v1.902 client JS, slice-100) — omitting /ws/ made
-        # real servers drop the socket right after our auth timeout.
-        uri = f"{self._scheme}://{self.host}:{self.port}/ws/kiwi/{conn_ts}/SND"
+        conn_ts, ver_maj = await self._fetch_conn_info()
+        # Vanilla KiwiSDR web clients connect at /ws/kiwi/<ts>/SND
+        # (verified against the v1.902 client JS, slice-100). Forks
+        # (maj != 1) use /kiwi/<ts>/SND + greeting dialect (slice-113,
+        # wire-probed against boomerthedog's own served client JS).
+        self._fork = ver_maj != 1
+        self._fork_rate = 0
+        self._resampler = None
+        prefix = "" if self._fork else "/ws"
+        uri = f"{self._scheme}://{self.host}:{self.port}{prefix}/kiwi/{conn_ts}/SND"
+        if self._fork:
+            log.info("kiwisdr fork dialect detected", endpoint=f"{self.host}:{self.port}", maj=ver_maj)
         try:
             connection: Any = await asyncio.wait_for(
                 websockets.connect(uri, open_timeout=self.connect_timeout),
@@ -226,7 +351,7 @@ class KiwiSdrSource:
 
             pwd = quote(self.password, safe="") if self.password else "#"
             await connection.send(_AUTH_FMT.format(pwd=pwd))
-            setup_messages = [
+            setup_messages = ([_FORK_GREETING] if self._fork else []) + [
                 "SET squelch=0 max=0",
                 "SET genattn=0",
                 "SET gen=0 mix=-1",
@@ -237,7 +362,9 @@ class KiwiSdrSource:
                 "SET agc=1 hang=0 thresh=-100 slope=6 decay=1000 manGain=50",
                 "SET keepalive",
             ]
-            await self._wait_for_auth(connection, setup_messages)
+            await self._wait_for_auth(
+                connection, setup_messages, burst_on_badp=self._fork
+            )
             keepalive = asyncio.create_task(self._keepalive_loop(connection))
             log.info(
                 "kiwisdr streaming",
@@ -249,10 +376,30 @@ class KiwiSdrSource:
 
             buf = bytearray()
             need = self.chunk_size * 4  # int16 stereo pair = 4 bytes/sample
+            fork_pending: list[np.ndarray] = []
+            fork_n = 0
             async for message in connection:
                 text = self._msg_text(message)
                 if text is not None:
                     await self._handle_text(connection, text)
+                    continue
+                if self._fork:
+                    chunk = self._decode_fork_frame(message)
+                    if chunk is None or not chunk.size:
+                        continue
+                    fork_pending.append(chunk)
+                    fork_n += int(chunk.size)
+                    while fork_n >= self.chunk_size:
+                        joined = (
+                            fork_pending[0]
+                            if len(fork_pending) == 1
+                            else np.concatenate(fork_pending)
+                        )
+                        out = joined[: self.chunk_size]
+                        rest = joined[self.chunk_size :]
+                        fork_pending = [rest] if rest.size else []
+                        fork_n = int(rest.size)
+                        yield np.ascontiguousarray(out, dtype=np.complex64)
                     continue
                 if len(message) <= _AUDIO_HEADER_BYTES:
                     continue  # header-only keepalive
@@ -275,6 +422,48 @@ class KiwiSdrSource:
             # Slice-6.5: clear the runtime-gain connection handle.
             self._connection = None
 
+    def _decode_fork_frame(self, message: Any) -> np.ndarray | None:
+        """Decode one fork ``SND`` IQ packet (20-byte header, BE int16).
+
+        Returns complex64 at ``iq_sample_rate`` (resampled from the
+        server's audio_rate when they differ), or None for non-IQ /
+        malformed frames.
+        """
+        if not isinstance(message, (bytes, bytearray)) or len(message) <= _FORK_IQ_HEADER_BYTES:
+            return None
+        frame = bytes(message)
+        if frame[:3] != b"SND":
+            return None
+        flags = frame[3]
+        if not (flags & _FORK_FLAG_IQ):
+            if not self._fork_iq_warned:
+                self._fork_iq_warned = True
+                log.warning(
+                    "kiwisdr fork frame without IQ flag — skipping (mod=iq not active?)",
+                    endpoint=f"{self.host}:{self.port}",
+                    flags=flags,
+                )
+            return None
+        payload = frame[_FORK_IQ_HEADER_BYTES:]
+        payload = payload[: len(payload) - (len(payload) % 4)]
+        if not payload:
+            return None
+        dtype = "<i2" if (flags & _FORK_FLAG_LE) else ">i2"
+        raw = np.frombuffer(payload, dtype=dtype).astype(np.int16)
+        chunk = cs16_to_cf32(raw)
+        in_rate = self._fork_rate or self.iq_sample_rate
+        if in_rate != self.iq_sample_rate:
+            if self._resampler is None:
+                self._resampler = _StreamResampler(in_rate, self.iq_sample_rate)
+                log.info(
+                    "kiwisdr fork rate adaptation",
+                    endpoint=f"{self.host}:{self.port}",
+                    server_rate=in_rate,
+                    target_rate=self.iq_sample_rate,
+                )
+            chunk = self._resampler.push(chunk)
+        return chunk
+
     @staticmethod
     def _msg_text(message: Any) -> str | None:
         """Return the text payload if this frame is a Kiwi MSG frame.
@@ -290,7 +479,10 @@ class KiwiSdrSource:
         return None
 
     async def _wait_for_auth(
-        self, connection: Any, setup_messages: list[str] | None = None
+        self,
+        connection: Any,
+        setup_messages: list[str] | None = None,
+        burst_on_badp: bool = False,
     ) -> None:
         """Read MSG frames until ``badp=`` arrives (or a short timeout).
 
@@ -336,6 +528,11 @@ class KiwiSdrSource:
                         f"kiwisdr auth refused (badp={value}) at {self.host}:{self.port} "
                         "— server may require a password or be rate-limiting this IP"
                     )
+                if burst_on_badp:
+                    # Fork dialect: badp precedes sample_rate; the burst
+                    # (greeting + mod=iq …) must fire here or the server
+                    # closes the socket waiting for mod= (slice-113).
+                    await _send_setup()
                 return
 
     async def _keepalive_loop(self, connection: Any) -> None:
@@ -399,6 +596,9 @@ class KiwiSdrSource:
                     continue
                 if in_rate and in_rate != self._ar_replied_rate:
                     self._ar_replied_rate = in_rate
+                    if self._fork and in_rate != self._fork_rate:
+                        self._fork_rate = in_rate
+                        self._resampler = None  # rebuild on next frame
                     await connection.send(
                         _SET_AR_CONFIRM_FMT.format(
                             in_rate=in_rate, out_rate=self.iq_sample_rate

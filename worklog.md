@@ -2027,6 +2027,20 @@ Stage Summary:
 - Live redeploy: production bundle contains the Discover control; E2E 19/19. Component test skipped honestly (suite is node-env model tests only; rendering covered by tsc + live bundle).
 
 ---
+Task ID: 113
+Agent: Muse Spark (build mode)
+Task: Kiwi fork dialect (ZynqSDR/Web-888) — boomerthedog audio_init closure root-caused and fixed.
+
+Work Log:
+- Investigation (no HAR needed): fetched boomerthedog's served client JS (kiwi.js/openwebrx.js/audio.js/ima_adpcm.js/ext.js) + wire probes from inside the container (one polite connection at a time). Fork dialect vs stock: SND path /kiwi/<ts>/SND (no /ws); auth first, burst fires on badp=0 led by SERVER DE greeting; MSG text in binary frames (already decoded by _msg_text); IQ in 20-byte SND packets ("SND"+flags+u32LE seq+smeter+10B subheader) as BIG-ENDIAN int16 pairs at audio_rate=24000 regardless of requested out= (verified numerically: BE@20 gives band correlation matching ±6 kHz LPF; LE gave byte-swapped noise).
+- Product fix in sources/kiwi.py: /VER maj!=1 selects fork mode (path, greeting-before-burst, burst_on_badp); _decode_fork_frame parses SND packets per flags (IQ bit, LE bit); _StreamResampler (windowed-sinc FIR, phase-tracked; FFT fallback for exotic ratios) adapts server rate → iq_sample_rate. Stock maj==1 path untouched.
+- Tests: FakeKiwiForkServer (real ws, fork wire shape, 1 kHz BE tone @24k) + product client asserting greeting order, fork path, AR OK 24000→12000, resampled tone peak at 1 kHz. Stock fake assertions (no greeting, /ws/ path) still pass.
+
+Stage Summary:
+- Server: 854 passed, 1 skipped, ruff/mypy clean. Web: 312 passed (unchanged).
+- Live: boomerthedog.com spawn → streaming (77 FFT + 22 audio frames in 8 s; debug log: fork dialect detected maj=2026, rate adaptation 24000→12000). Deleted cleanly. owdjim address not recorded in docs; dialect is maj-driven so any same-family fork works.
+
+---
 Task ID: 103
 Agent: Muse Spark (build mode)
 Task: Duplicate-endpoint guard in Quick-connect (one connection per server per IP).
