@@ -7,6 +7,9 @@ subscriber-budget RuntimeError surfacing at stream time).
 
 from __future__ import annotations
 
+import json
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -118,3 +121,47 @@ async def test_vfo_tap_quota_enforced_at_create(monkeypatch: pytest.MonkeyPatch)
         for child in children:
             await destroy_session(child.receiver_id)
         await destroy_session(parent.receiver_id)
+
+
+def test_out_of_span_tune_rejected_for_hub_parent(client: TestClient) -> None:
+    """Slice-124: legacy-path tuning beyond the hub capture span is
+    rejected (center unchanged) instead of demodulating garbage;
+    in-span tuning still applies."""
+    from openwebrx_plus.sessions.receiver_session import _default_fixture_path
+
+    client.__enter__()
+    fixture = _default_fixture_path(Settings())
+    r = client.post(
+        "/api/receivers",
+        json={
+            "receiver_id": "rx-clamp",
+            "source_type": "file",
+            "source_kwargs": {"file_path": str(fixture)},
+            "center_freq": 14_150_000,
+            "sample_rate": 250_000,
+            "mode": "USB",
+        },
+    )
+    assert r.status_code == 201, r.text
+
+    def center_now() -> int:
+        listing = client.get("/api/receivers").json()
+        return int(next(
+            rx["center_freq"] for rx in listing if rx["receiver_id"] == "rx-clamp"
+        ))
+
+    def send_tune(freq: int) -> None:
+        with client.websocket_connect("/ws/rx-clamp") as ws:
+            ws.send_text(json.dumps({
+                "type": "control", "receiverId": "rx-clamp",
+                "command": "setFrequency", "value": freq,
+            }))
+            time.sleep(0.6)
+
+    try:
+        send_tune(14_150_000 + 500_000)  # ±125 kHz span: far outside
+        assert center_now() == 14_150_000
+        send_tune(14_150_000 + 50_000)  # inside span: applies
+        assert center_now() == 14_200_000
+    finally:
+        client.delete("/api/receivers/rx-clamp")

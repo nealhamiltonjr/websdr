@@ -310,6 +310,10 @@ class KiwiSdrSource:
         # as 'SET agc=0 manGain=<dB>' / 'SET agc=1' (browser set_agc format).
         self._connection: Any = None
         self._ar_replied_rate: int = 0
+        # Slice-124: runtime retune queue (drained in the spawn loop).
+        self._freq_q: asyncio.Queue[int] = asyncio.Queue(maxsize=1)
+        self._cur_low: int = 0
+        self._cur_high: int = 0
         # Fork-dialect state (slice-113; set from /VER maj at spawn).
         self._fork: bool = False
         self._snd_rate: int = 0
@@ -485,6 +489,7 @@ class KiwiSdrSource:
         bandwidth = self.iq_bandwidth or self.iq_sample_rate
         low_cut = -(bandwidth // 2)
         high_cut = bandwidth // 2
+        self._cur_low, self._cur_high = low_cut, high_cut
         freq_khz = center_freq / 1000.0
 
         object.__setattr__(
@@ -653,6 +658,26 @@ class KiwiSdrSource:
             snd_pending: list[np.ndarray] = []
             snd_n = 0
             async for message in connection:
+                # Slice-124: runtime retune queued by set_runtime_frequency.
+                while True:
+                    try:
+                        hz = self._freq_q.get_nowait()
+                    except asyncio.QueueEmpty:
+                        break
+                    await connection.send(
+                        _SET_MOD_IQ_FMT.format(
+                            low=self._cur_low,
+                            high=self._cur_high,
+                            freq_khz=f"{hz / 1000.0:.3f}",
+                        )
+                    )
+                    # Server re-announces audio_rate → must re-AR-OK.
+                    self._ar_replied_rate = 0
+                    log.info(
+                        "kiwisdr runtime retune",
+                        endpoint=self._endpoint(),
+                        new_freq=hz,
+                    )
                 text = self._msg_text(message)
                 if text is not None:
                     await self._handle_text(connection, text)
@@ -933,6 +958,21 @@ class KiwiSdrSource:
                 endpoint=endpoint,
                 error=str(exc),
             )
+
+    def set_runtime_frequency(self, hz: int) -> bool:
+        """Queue a capture retune on the live connection (slice-124).
+
+        The Kiwi capture span is only ±iq_sample_rate/2 around the
+        spawn center; without this, session tuning fell into the
+        legacy label-only path and demodulated garbage (static).
+        Returns False only for nonsensical frequencies.
+        """
+        if hz <= 0:
+            return False
+        with contextlib.suppress(asyncio.QueueEmpty):
+            self._freq_q.get_nowait()
+        self._freq_q.put_nowait(int(hz))
+        return True
 
     def set_runtime_gain(self, gain_db: float | None) -> bool:
         """Apply a gain change while streaming (slice-6.5 RuntimeGainSource).

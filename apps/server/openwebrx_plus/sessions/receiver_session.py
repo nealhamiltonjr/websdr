@@ -700,6 +700,26 @@ class ReceiverSession:
                     self.center_freq = int(freq)
                 return True
         if freq != self.center_freq:
+            # Slice-124: hub-parent sources without runtime retune
+            # (file/simulated) can only demod within the capture span.
+            # Beyond it the legacy label-only move produced aliased
+            # static (Kiwi 12 kHz span tuned ±MHz). Reject honestly:
+            # frontend keeps the current frequency. VFO taps (source
+            # is not the hub's own source) are unaffected.
+            hub = self._hub
+            if (
+                hub is not None
+                and getattr(hub, "source", None) is self.source
+                and abs(int(freq) - int(hub.center_freq)) > int(hub.sample_rate) // 2
+            ):
+                log.warning(
+                    "setFrequency rejected: outside capture span",
+                    receiver_id=self.receiver_id,
+                    freq=int(freq),
+                    hub_center=int(hub.center_freq),
+                    span_hz=int(hub.sample_rate),
+                )
+                return False
             log.info(
                 "setFrequency",
                 receiver_id=self.receiver_id,

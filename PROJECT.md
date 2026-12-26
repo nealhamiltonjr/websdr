@@ -402,6 +402,12 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Kiwi runtime tuning fixed 2026-12-26 (slice-124): live
+  `SET mod=iq` retune on setFrequency (was label-only legacy path →
+  aliased static outside the 12 kHz capture); out-of-span tunes on
+  legacy hub parents now rejected honestly. Live heppen retune
+  14.15→7.074→7.100 MHz verified streaming; IQ boundary analysis
+  clean (pops were the mistuned demod).
 - [x] Kiwi policy tokens/redirect/reconnect (Claude review) 2026-12-26
   (slice-123): `too_busy`/`down`/`exclusive_use`/`inactivity_timeout`/
   `ip_limit`/`password_timeout`/`reason_disabled`/`kiwi_kick`/

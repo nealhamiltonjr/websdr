@@ -422,6 +422,34 @@ class TestKiwiSdrSource:
                 await gen.aclose()
             await server.stop()
 
+    async def test_runtime_retune_sends_set_mod(self) -> None:
+        """Slice-124: set_runtime_frequency queues SET mod=iq on the
+        live connection (pre-fix tuning fell to the label-only legacy
+        path and demodulated garbage outside the 12 kHz span)."""
+        server = FakeKiwiServer(frame_samples=256)
+        await server.start()
+        gen = None
+        try:
+            src = KiwiSdrSource(host="127.0.0.1", port=server.port, chunk_size=512)
+            gen = src.spawn(center_freq=7_100_000, sample_rate=12_000)
+            await asyncio.wait_for(gen.__anext__(), timeout=5.0)
+            assert src.set_runtime_frequency(7_074_000) is True
+            assert src.set_runtime_frequency(0) is False
+            # Consume while polling: the retune drains inside the loop.
+            for _ in range(40):
+                chunk = await asyncio.wait_for(gen.__anext__(), timeout=5.0)
+                assert chunk.shape == (512,)
+                if any("freq=7074.000" in m for m in server.messages):
+                    break
+            assert any(
+                m.startswith("SET mod=iq") and "freq=7074.000" in m
+                for m in server.messages
+            )
+        finally:
+            if gen is not None:
+                await gen.aclose()
+            await server.stop()
+
     async def test_auth_refused_raises_with_badp_code(self) -> None:
         """Slice-101: badp!=0 (e.g. 5 = rate-limited) fails fast, naming the code."""
         server = FakeKiwiServer(badp_value="5")

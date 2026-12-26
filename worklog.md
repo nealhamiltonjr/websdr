@@ -2159,6 +2159,21 @@ Work Log:
 Stage Summary:
 - Server: 877 passed, 1 skipped, ruff/mypy clean. Web: 312 passed (unchanged).
 - Live: heppen WF-off 4 min streaming + default-config 25 s streaming (no WF log lines); boomerthedog/g3sdr behavior unchanged from slice-120/122.
+
+---
+Task ID: 124
+Agent: Muse Spark (build mode)
+Task: Kiwi runtime retune (live SET mod=iq) + out-of-span tune rejection; audio-pops attribution.
+
+Work Log:
+- User report: heppen connected (static audible) but tuning/band changes did nothing or reverted to rx-default; pops/crackle. Live traces: captures at 14.150/14.205 MHz (12 kHz span) while user tuned 7.2000 MHz. KiwiSdrSource had no set_runtime_frequency → session legacy path moved only the center_freq label; AudioChain demodulated at −7 MHz offset → aliased static/pops.
+- Fix: KiwiSdrSource.set_runtime_frequency queues hz (drained in spawn loop → SET mod=iq with spawn low/high, %.3f kHz; _ar_replied_rate reset so server audio_rate re-triggers AR OK). Session legacy path now rejects out-of-span tunes for hub-parent sources without runtime retune (VFO taps unaffected).
+- Live verification: WS setFrequency 14150000→7074000→7100000 on heppen: center followed, streaming throughout, "kiwisdr runtime retune" logged. IQ capture analysis (8 s @7.074 MHz): frame-boundary |diff| ratio 1.24× (no misalignment), zero dropout samples — pops attributed to the mistuned demod, not decode corruption.
+- Tests: fake-server runtime-retune test (SET mod=iq freq=7074.000 observed, stream continues); TestClient out-of-span rejection + in-span acceptance test.
+
+Stage Summary:
+- Server: 879 passed, 1 skipped, ruff/mypy clean. Web: 312 passed (unchanged).
+- If pops persist on correctly tuned signals, next suspect is browser jitter-buffer scheduling (AudioPlayer) — needs a listen test.
 - Bundle for Claude: /tmp/opencode/heppen-bundle.zip (README with both attempts, full logs, /status+/VER captures, kiwi.py + tests + probe + diff).
 
 Stage Summary:

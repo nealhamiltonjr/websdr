@@ -17,7 +17,7 @@ The platform is a working, hardware-free, end-to-end SDR receiver with **12 sour
 
 | Gate | Result |
 |---|---|
-| Server tests (`scripts/run-server-tests.sh`) | **877 passed, 1 skipped**, 86% coverage (~215 s, Docker `server-test` stage, 2026-12-26; incl. decoder-registry pin + FFT/calibration + Opus + hubs (timestamped envelopes + cache) + OWRX-Link v1 + multi-slice multiplexing + quality codecs + SpyServer listener + link discovery + Kiwi fork dialect + CW/RTTY chunk fixes + plugin supervisor + audio-stage plugins + AI teacher/dataset + student corrector + auth/passkeys/admin-UI + satellites/scheduler+persistence/UI + DeepFilterNet3 shipping + connection status/probe/observability + DSP defaults + debug-resize; skips dropped 5→1 because the DFN cdylib now builds into the test image) — was 412+ at slice-14; +316 from slices 15-53 (FT8 +46, SDRangel +24, secondary-FFT +14, dump1090 fork/auto-discovery +21, decoder-event federation +3, bootstrap-fix +0, SDRangel audio +10, RTTY +21, PSK31 +18, SSTV +17, Olivia +17, WSPR +18, AX.25 +18, JT65 +18, JT9 +15, FAX +14, ACARS +15, DAB +15, frontend type guards +6+17+6, etc.) |
+| Server tests (`scripts/run-server-tests.sh`) | **879 passed, 1 skipped**, 86% coverage (~216 s, Docker `server-test` stage, 2026-12-26; incl. decoder-registry pin + FFT/calibration + Opus + hubs (timestamped envelopes + cache) + OWRX-Link v1 + multi-slice multiplexing + quality codecs + SpyServer listener + link discovery + Kiwi fork dialect + CW/RTTY chunk fixes + plugin supervisor + audio-stage plugins + AI teacher/dataset + student corrector + auth/passkeys/admin-UI + satellites/scheduler+persistence/UI + DeepFilterNet3 shipping + connection status/probe/observability + DSP defaults + debug-resize; skips dropped 5→1 because the DFN cdylib now builds into the test image) — was 412+ at slice-14; +316 from slices 15-53 (FT8 +46, SDRangel +24, secondary-FFT +14, dump1090 fork/auto-discovery +21, decoder-event federation +3, bootstrap-fix +0, SDRangel audio +10, RTTY +21, PSK31 +18, SSTV +17, Olivia +17, WSPR +18, AX.25 +18, JT65 +18, JT9 +15, FAX +14, ACARS +15, DAB +15, frontend type guards +6+17+6, etc.) |
 | `mypy openwebrx_plus` (CI invocation via pyproject.toml) | **Success, no issues in 96 source files** (Docker `server-test` stage, 2026-12-25) (was 54 at slice-14; +36 from slices 15-53) |
 | `mypy --strict openwebrx_plus` (CLI override, NOT how CI invokes) | 2 errors in `sources/sdrplay.py` lines 193/207 — NOT a CI failure. See AI-HANDOFF.md §5.1 for the slice-23 + slice-23b resolution. |
 | `ruff check` | **clean** |
@@ -184,6 +184,10 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    kiwi_kick, mid-stream badp), opt-in backoff reconnect
    (`auto_reconnect`, policy errors never retry), WF companion
    A/B-verified unnecessary on heppen (4 min WF-off) → default off.
+   Slice-124: Kiwi runtime retune (`set_runtime_frequency` → live
+   `SET mod=iq`; tuning outside the 12 kHz capture previously
+   demodulated aliased static) + out-of-span tune rejection for
+   legacy hub parents.
 5. **Student model** — trained + evaluated (slice-117): char-LM +
    edit-channel corrector (`student_model.py`, endpoint
    `POST /api/ai/student/correct`). Honest verdict at 155 records:
