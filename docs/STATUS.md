@@ -216,6 +216,13 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-135: session FFT ring (512) hydrates waterfall panels on
    remount — history survives tab switches instead of regrowing
    from empty (headless-verified).
+   Slice-137: FFT level offset primes on the first frame (snap
+   instead of EMA-from-0) — kills the hot yellow band at the
+   bottom of young waterfalls.
+   Slice-138: panadapter zoom/pan (sdroxide/Thetis borrow) —
+   wheel-zoom around cursor, shift-drag pan, dbl-click reset on
+   waterfall + spectrum; per-panel view windows, crosshair/
+   bandplan follow the visible axis. Headless-verified.
    Slice-136: sdroxide/Thetis audit incorporations —
    `docs/code-audit-2026-12.md` (cross-project audit + Thetis
    addendum), station-check page (`GET /api/debug/station-check`

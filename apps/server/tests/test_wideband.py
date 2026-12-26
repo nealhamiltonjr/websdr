@@ -150,6 +150,18 @@ class TestIqHub:
         assert _struct.unpack_from("<I", frame, 8)[0] == sess._receiver_id_hash
         assert abs(float(np.median(bins)) - (-76.0)) < 4.0
 
+    def test_fft_pack_primes_level_on_first_frame(self) -> None:
+        """Slice-137: first frame is already levelled (no hot ramp)."""
+        sess = ReceiverSession(
+            receiver_id="rx-prime", source=_make_parent(), fft_size=1024
+        )
+        hot = np.full(1024, -16.0, dtype=np.float32)
+        frame = sess._pack_fft_frame(hot, 0, 0)
+        bins = (
+            np.frombuffer(frame[56:], dtype="<i2").astype(np.float32) / 100.0
+        )
+        assert abs(float(np.median(bins)) - (-76.0)) < 1.0
+
     async def test_pump_error_is_captured_for_sessions(self) -> None:
         """Slice-120: source spawn failures land in hub.pump_error so
         sessions surface the real message (e.g. ext_api=0 refusal)

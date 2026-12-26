@@ -2291,6 +2291,34 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 138
+Agent: Muse Spark (build mode)
+Task: Panadapter zoom/pan for waterfall + spectrum (sdroxide/Thetis borrow).
+
+Work Log:
+- lib/viewWindow.ts pure helpers (zoomViewAt cursor-anchored, panViewBy, clampView, visibleAxis; MIN_VIEW_FRAC 0.002) + visualizations/viewControl.ts gestures: wheel zoom at cursor, shift/alt/middle-drag pan, double-click reset. Click-to-tune preserved (crosshair ignores shift/alt/meta clicks).
+- WaterfallRenderer: u_view vec2 uniform mixes texture x into the window; getAxis()/overlay use visibleAxis. SpectrumRenderer: CPU vertex remap via xFor(), drawTraces() extracted so setViewWindow redraws from the last frame; levelAt stays on the full axis. Render-worker gains {kind:'view'}.
+- WaterfallViz: viewSignal feeds bandplan placement (visible window) + worker crosshair stub axis; SpectrumViz main-thread only. View is per-panel v1 (no cross-panel sync, no persistence).
+- Headless-verified on rx-default fixture: wheel zoom magnifies around cursor with correct crosshair Hz (14.1500 at centre), shift-drag pans, dbl-click resets (also click-tunes — documented, harmless).
+
+Stage Summary:
+- Web: 350 passed (34 files, +6 viewWindow tests), tsc/eslint clean (in web-test image).
+- (Server slice-137 in the preceding commit.)
+
+---
+Task ID: 137
+Agent: Muse Spark (build mode)
+Task: FFT auto-level primes on first frame (kill hot band on young waterfalls).
+
+Work Log:
+- Slice-136 live screenshot showed a saturated yellow band at the bottom of the young Heppen waterfall: pre-normalization frames (EMA offset converging from 0 at 0.05/frame ≈ 9 s to settle) replayed into history by slice-135 hydration.
+- Fix: ReceiverSession._fft_level_primed — first finite median snaps offset = target − median (clamped ±120); EMA tracking thereafter unchanged.
+- Regression test test_fft_pack_primes_level_on_first_frame (single frame already at target).
+
+Stage Summary:
+- Server: 885 passed/1 skipped (full run), ruff/mypy clean.
+
+---
 Task ID: 136
 Agent: Muse Spark (build mode)
 Task: Cross-project code audit (OpenWebRX+ vs sdroxide + Thetis) and incorporate the best of both — station-check, bandplan strip, spoken announcements.

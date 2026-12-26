@@ -413,6 +413,10 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
 - [x] Waterfall clarity pass 2026-12-26 (slice-132): float history
   + remap-through-range (seam eliminated), floor-anchored
   AutoRanger, row blending. Headless-verified vs reference look.
+- [x] Panadapter zoom/pan 2026-12-26 (slice-138): wheel-zoom at
+  cursor, shift-drag pan, dbl-click reset (waterfall+spectrum).
+- [x] FFT level prime 2026-12-26 (slice-137): first-frame snap,
+  no hot band on young waterfalls.
 - [x] Cross-project audit + sdroxide/Thetis borrows 2026-12-26
   (slice-136): `docs/code-audit-2026-12.md`, station-check page,
   bandplan strip, spoken announcements.

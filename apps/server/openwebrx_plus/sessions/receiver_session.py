@@ -197,6 +197,7 @@ class ReceiverSession:
     _receiver_id_hash: int = field(default=0, init=False)
     # Slice-126: FFT display auto-level (EMA dB offset applied at pack).
     _fft_level_offset: float = field(default=0.0, init=False, repr=False)
+    _fft_level_primed: bool = field(default=False, init=False, repr=False)
     # Slice-126: debug audio tap state (see start/stop_audio_tap).
     _tap_wave: Any = field(default=None, init=False, repr=False)
     _tap_path: Path | None = field(default=None, init=False, repr=False)
@@ -1162,9 +1163,18 @@ class ReceiverSession:
                 target = float(self.min_db) + 0.30 * (
                     float(self.max_db) - float(self.min_db)
                 )
-                self._fft_level_offset += (
-                    target - (median + self._fft_level_offset)
-                ) * 0.05
+                if not self._fft_level_primed:
+                    # Slice-137: snap on the first frame instead of
+                    # EMA-converging from 0 — the old start left
+                    # ~100 hot frames that hydration replayed as a
+                    # saturated yellow band at the bottom of young
+                    # waterfalls.
+                    self._fft_level_offset = target - median
+                    self._fft_level_primed = True
+                else:
+                    self._fft_level_offset += (
+                        target - (median + self._fft_level_offset)
+                    ) * 0.05
                 self._fft_level_offset = max(
                     -120.0, min(120.0, self._fft_level_offset)
                 )
