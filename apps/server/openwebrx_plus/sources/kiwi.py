@@ -485,9 +485,7 @@ class KiwiSdrSource:
                 "SET keepalive",
             ]
             stage = "handshake"
-            await self._wait_for_auth(
-                connection, setup_messages, burst_on_badp=self._fork
-            )
+            await self._wait_for_auth(connection, setup_messages)
             stage = "streaming"
             keepalive = asyncio.create_task(self._keepalive_loop(connection))
             # WF companion socket (slice-120, stock dialect only):
@@ -676,7 +674,6 @@ class KiwiSdrSource:
         self,
         connection: Any,
         setup_messages: list[str] | None = None,
-        burst_on_badp: bool = False,
     ) -> None:
         """Read MSG frames until ``badp=`` arrives (or a short timeout).
 
@@ -740,11 +737,13 @@ class KiwiSdrSource:
                         f"kiwisdr auth refused (badp={value}) at {self.host}:{self.port} "
                         "— server may require a password or be rate-limiting this IP"
                     )
-                if burst_on_badp:
-                    # Fork dialect: badp precedes sample_rate; the burst
-                    # (greeting + mod=iq …) must fire here or the server
-                    # closes the socket waiting for mod= (slice-113).
-                    await _send_setup()
+                # Burst on badp=0 too (slice-120 heppen.be trace): some
+                # stock servers send badp BEFORE sample_rate, and
+                # returning here without the burst left the session
+                # stale forever (no mod=, no frames). Fork dialect
+                # needs it here as well (slice-113). _send_setup is
+                # idempotent, so firing on both triggers is safe.
+                await _send_setup()
                 return
 
     async def _keepalive_loop(self, connection: Any) -> None:

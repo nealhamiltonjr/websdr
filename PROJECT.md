@@ -402,6 +402,11 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Kiwi badp-before-sample_rate burst fix 2026-12-26 (slice-122):
+  heppen.be trace showed burst never firing (badp=0 precedes
+  sample_rate there) → stale session, 0 frames. Burst now fires on
+  either trigger; heppen verified streaming 60 s+. Debug bundle:
+  /tmp/opencode/heppen-bundle.zip.
 - [x] Kiwi connection robustness 2026-12-26 (slice-120, diagnosis
   credit Claude): `ping_interval=None` (fork 40 s ping-timeout),
   1 Hz keepalive, stock W/F companion socket, unified SND-packet

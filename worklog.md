@@ -2134,6 +2134,20 @@ Work Log:
 - Live 40 m capture scan: 2820 trials across carrier bases (~780/989/2316 Hz clusters × ±12.5 Hz base candidates) — no sync lock, 0 CRC messages. Possible causes: base estimates off by >12.5 Hz, carriers are non-FT8 digital signals, or plugin timing tolerance < scan step. Corpus unchanged (still 155 synthetic); live labeling remains blocked on a proper Costas-sync/channelizer or an external jt9-class decoder binary.
 - Tooling-only change (scripts/), no product code touched.
 
+---
+Task ID: 122
+Agent: Muse Spark (build mode)
+Task: Burst fires on badp=0 too (heppen.be badp-before-sample_rate order) + debug bundle for external review.
+
+Work Log:
+- Heppen.be (stock v1.902, ext_api=4) attempt 1: session stale at 0 frames for 60 s. Connection trace showed auth ok (badp=0) then "streaming" with NO setup burst: heppen sends rx_chans/chan_no_pwd/max_camp/badp=0 before any sample_rate, and _wait_for_auth returned on badp without bursting (stock path only burst on sample_rate; burst_on_badp was fork-only).
+- Fix: _send_setup fires on badp=0 unconditionally (idempotent; sample_rate trigger kept); burst_on_badp parameter removed. Fake gains badp_first mode + regression test.
+- Attempt 2 live: burst after badp, first frame at 1.39 s, streaming at +15/+30/+60 s (681 FFT frames), deleted cleanly by tester.
+- Bundle for Claude: /tmp/opencode/heppen-bundle.zip (README with both attempts, full logs, /status+/VER captures, kiwi.py + tests + probe + diff).
+
+Stage Summary:
+- Server: kiwi suite 18 passed (full-suite count 873 with the new test; ruff/mypy clean). Live-verified on heppen.be (60 s) and boomerthedog (35 s) post-fix.
+
 Stage Summary:
 - Ruff clean on the script. No server/web code changes in this slice (slice-120 carries the product fixes and 872-test gate).
 

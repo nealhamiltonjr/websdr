@@ -45,8 +45,10 @@ class FakeKiwiServer:
         proposal_rate: int = 12_000,
         badp_value: str = "0",
         too_busy_after: int | None = None,
+        badp_first: bool = False,
     ) -> None:
         self.badp_value = badp_value
+        self.badp_first = badp_first
         self.too_busy_after = too_busy_after
         self.messages: list[str] = []
         self.paths: list[str] = []
@@ -79,10 +81,16 @@ class FakeKiwiServer:
                     self.messages.append(message)
                     if message.startswith("SET auth "):
                         # Real servers announce sample_rate first (the
-                        # official client fires its setup burst on it).
-                        await ws.send(b"MSG sample_rate=12000")
-                        await ws.send(b"MSG client_public_ip=127.0.0.1")
-                        await ws.send(f"MSG badp={self.badp_value}".encode())
+                        # official client fires its setup burst on it) —
+                        # except some (websdr.heppen.be) send badp first
+                        # (slice-120 badp_first variant).
+                        if self.badp_first:
+                            await ws.send(f"MSG badp={self.badp_value}".encode())
+                            await ws.send(b"MSG sample_rate=12000")
+                        else:
+                            await ws.send(b"MSG sample_rate=12000")
+                            await ws.send(b"MSG client_public_ip=127.0.0.1")
+                            await ws.send(f"MSG badp={self.badp_value}".encode())
                     elif message.startswith("SET mod="):
                         self.tuned.set()
                         await ws.send(
@@ -214,6 +222,23 @@ class TestKiwiSdrSource:
         assert _parse_ext_api("ext_api=4\n") == 4
         assert _parse_ext_api("status=active\n") is None
         assert _parse_ext_api("ext_api=abc\n") is None
+
+    async def test_badp_before_sample_rate_still_bursts(self) -> None:
+        """Slice-120 (heppen.be): badp=0 arrives before sample_rate;
+        the setup burst must still fire or the session stays stale."""
+        server = FakeKiwiServer(frame_samples=256, badp_first=True)
+        await server.start()
+        gen = None
+        try:
+            src = KiwiSdrSource(host="127.0.0.1", port=server.port, chunk_size=512)
+            gen = src.spawn(center_freq=7_100_000, sample_rate=12_000)
+            chunk = await asyncio.wait_for(gen.__anext__(), timeout=5.0)
+            assert chunk.shape == (512,)
+            assert any(m.startswith("SET mod=") for m in server.messages)
+        finally:
+            if gen is not None:
+                await gen.aclose()
+            await server.stop()
 
     async def test_too_busy_zero_raises_owner_policy(self) -> None:
         """Slice-120: ext_api=0 receivers play ~10 s then send
