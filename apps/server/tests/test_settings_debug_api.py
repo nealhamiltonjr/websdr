@@ -320,3 +320,18 @@ def test_async_exception_capture_via_endpoint(client: TestClient) -> None:
     body = r.json()
     messages = [e["message"] for e in body["entries"]]
     assert "synthetic-test-error" in messages
+
+
+def test_station_check_shape(client: TestClient) -> None:
+    """Slice-136: checklist shape + key statuses in a clean test env."""
+    r = client.get("/api/debug/station-check")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    checks = {c["id"]: c for c in body["checks"]}
+    for cid in ("server", "recordings_writable", "auth", "teacher_dataset",
+                "student_model", "decoders", "sources", "sessions"):
+        assert cid in checks, cid
+        assert checks[cid]["status"] in ("ok", "warn", "fail", "info")
+    assert checks["recordings_writable"]["status"] == "ok"
+    assert checks["auth"]["status"] == "warn"  # no tokens minted in tests
+    assert checks["decoders"]["status"] == "ok"

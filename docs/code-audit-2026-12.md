@@ -129,3 +129,21 @@ Rejected: wholesale recode (destroys multi-user hub/workspace/
 OWRX-Link/AI-loop differentiators); vendoring sdroxide code
 (GPL notices + maintenance drag vs. our plugin pattern); TX chain
 (product decision requiring hardware/safety scope).
+
+## 5. Addendum: Thetis (ramdor/Thetis, surveyed 2026-12-26)
+
+C#/.NET Framework 4.8 + SharpDX (archived) PowerSDR-lineage
+transceiver for Apache ANAN/HPSDR-class rigs; GPL with an additional
+dual-licensing note. Archived Apr 2026, restarted Jul 2026 focused
+on remote operation (TCI over WS/WSS, Opus audio, web client) —
+directionally validating our Opus + link work. Borrowable:
+WDSP-family NR2/NR3 + ANF algorithms (audio-stage plugin
+candidates, same shortlist as sdroxide's NR ports), diversity
+reception (dual-path combining — our hub taps could grow a
+combiner stage), downloadable skin/themes ecosystem (our theming
+tokens could adopt skin packs later), panadapter polish (zoom/
+pan/auto-scale — largely converged by slices 131–132). A TCI
+listener (third-party rig-control clients) is a candidate future
+plugin in the same family as our SpyServer listener. TX-only
+systems (PureSignal predistortion, two-receiver TX sequencing)
+remain out of scope unless TX becomes a product goal.

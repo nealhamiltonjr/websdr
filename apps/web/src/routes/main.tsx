@@ -38,6 +38,7 @@ import { reportClientEvent } from '../lib/debugBeacon';
 import type { ReceiverInfo } from '../lib/api';
 import { connectionDotClass } from '../lib/connectionStatus';
 import { userSettings } from '../lib/userSettingsStore';
+import { formatHz } from '../lib/formatFreq';
 import type { DSPMode, ReceiverMetadata, ReceiverMode } from '@openwebrx-plus/shared-types';
 
 const SLICE_1_RECEIVER_ID = 'rx-default';
@@ -83,6 +84,35 @@ function useSharedWorker() {
       audioPlayer.reset();
     }
     prevActiveId = id;
+  });
+
+  // Slice-136: spoken frequency announcements on tuning settle
+  // (sdroxide borrow; browser SpeechSynthesis, local only).
+  let prevSpeakKey = '';
+  createEffect(() => {
+    const a = activeTuning(tuning());
+    const key = `${a.frequency}:${a.mode}`;
+    if (!prevSpeakKey) {
+      prevSpeakKey = key;
+      return;
+    }
+    if (prevSpeakKey === key) return;
+    prevSpeakKey = key;
+    if (!userSettings()?.display.speak_announcements) return;
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const timer = setTimeout(() => {
+      try {
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(
+          `${formatHz(a.frequency, userSettings()?.display.freq_display_unit ?? 'mhz')} ${a.mode}`,
+        );
+        u.rate = 1.05;
+        window.speechSynthesis.speak(u);
+      } catch {
+        /* voice output is best-effort */
+      }
+    }, 900);
+    onCleanup(() => clearTimeout(timer));
   });
 
   // Active receivers — starts with just rx-default, grows when the user

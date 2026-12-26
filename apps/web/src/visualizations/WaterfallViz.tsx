@@ -12,7 +12,7 @@
  *  iOS, jsdom) — the API is identical to keep the fallback transparent.
  */
 
-import { onCleanup, onMount, Show, createSignal } from 'solid-js';
+import { createMemo, onCleanup, onMount, Show, createSignal, For } from 'solid-js';
 import { receiverRegistry } from '../sessions/ReceiverSession';
 import { userSettings } from '../lib/userSettingsStore';
 import { WaterfallRenderer } from '../lib/webgl2/WaterfallRenderer';
@@ -20,6 +20,7 @@ import { reportClientEvent } from '../lib/debugBeacon';
 import type { VizOverlays } from '../lib/webgl2/overlay';
 import { attachCrosshair } from './crosshair';
 import type { FreqAxis } from './freqAxis';
+import { BAND_SEGMENTS, placeSegments } from '../lib/bandplan';
 import { registerViz, type VizProps } from './registry';
 
 export interface WaterfallConfig {
@@ -42,6 +43,17 @@ const DEFAULTS: Required<WaterfallConfig> = {
 let nextVizId = 1;
 
 function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
+  // Slice-136: latest frame axis for the bandplan strip.
+  const [axisSignal, setAxisSignal] = createSignal<FreqAxis | null>(null);
+  const placedSegments = createMemo(() => {
+    const ax = axisSignal();
+    if (!ax) return [];
+    return placeSegments(
+      BAND_SEGMENTS,
+      ax.centerHz - ax.sampleRateHz / 2,
+      ax.centerHz + ax.sampleRateHz / 2,
+    );
+  });
   let canvasRef: HTMLCanvasElement | undefined;
   let chipRef: HTMLDivElement | undefined;
   let renderer: WaterfallRenderer | undefined;
@@ -104,6 +116,7 @@ function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
       let lastAxis: FreqAxis | null = null;
       const unsub = session.fftStream.subscribe((frame) => {
         lastAxis = { centerHz: frame.centerFreq, sampleRateHz: frame.sampleRate };
+        setAxisSignal(lastAxis);
         // Copy the bins into a transferable buffer — the source Float32Array
         // is owned by the session and may be reused after we return.
         const bins = frame.bins.slice(0);
@@ -154,6 +167,7 @@ function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
       renderer = new WaterfallRenderer(canvasRef, cfg);
       const session = receiverRegistry.getOrCreate(props.receiverId);
       const unsub = session.fftStream.subscribe((frame) => {
+        setAxisSignal({ centerHz: frame.centerFreq, sampleRateHz: frame.sampleRate });
         renderer?.pushFrame(frame);
       });
       // Slice-135: hydrate history from the session ring (see worker path).
@@ -191,6 +205,25 @@ function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
       <Show when={usingWorker()}>
         <div class="pointer-events-none absolute right-1 top-1 rounded bg-base-950/80 px-1 py-0.5 font-mono text-[9px] text-cyan-350">
           worker
+        </div>
+      </Show>
+      {/* Slice-136: bandplan strip (allocation segments under the fall) */}
+      <Show when={placedSegments().length > 0}>
+        <div class="pointer-events-none absolute bottom-0 left-0 right-0 h-[14px] overflow-hidden">
+          <For each={placedSegments()}>
+            {(seg) => (
+              <div
+                class="absolute top-0 flex h-full items-center justify-center overflow-hidden font-mono text-[9px] leading-none text-white/85"
+                style={{
+                  left: `${seg.leftFrac * 100}%`,
+                  width: `${Math.max(seg.widthFrac * 100, 0.4)}%`,
+                  background: seg.color,
+                }}
+              >
+                <Show when={seg.widthFrac > 0.06}>{seg.label}</Show>
+              </div>
+            )}
+          </For>
         </div>
       </Show>
     </div>

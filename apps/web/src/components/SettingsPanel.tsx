@@ -20,6 +20,7 @@
 import {
   createResource,
   createSignal,
+  onMount,
   For,
   Show,
   type JSX,
@@ -27,7 +28,7 @@ import {
 import { AccessPanel } from './AccessPanel';
 import { AiTeacherPanel } from './AiTeacherPanel';
 import { SatellitePanel } from './SatellitePanel';
-import { api, type UserSettings } from '../lib/api';
+import { api, type StationCheckItem, type UserSettings } from '../lib/api';
 import { applyThemeSetting } from '../lib/theme';
 import { publishUserSettings } from '../lib/userSettingsStore';
 
@@ -44,9 +45,11 @@ type Section =
   | 'debug'
   | 'access'
   | 'satellites'
-  | 'ai';
+  | 'ai'
+  | 'station';
 
 const SECTION_LABELS: Record<Section, string> = {
+  station: 'Station check',
   display: 'Display',
   audio: 'Audio',
   dsp: 'DSP',
@@ -214,6 +217,9 @@ export function SettingsPanel(props: SettingsPanelProps): JSX.Element {
             <Show when={activeSection() === 'access'}>
               <AccessPanel />
             </Show>
+            <Show when={activeSection() === 'station'}>
+              <StationCheckSection />
+            </Show>
             <Show when={activeSection() === 'satellites'}>
               <SatellitePanel />
             </Show>
@@ -290,6 +296,64 @@ interface SectionProps<T> {
   onChange: <K extends keyof T>(field: K, value: T[K]) => void;
 }
 
+/** Slice-136 (sdroxide borrow): server-computed station checklist. */
+function StationCheckSection(): JSX.Element {
+  const [checks, setChecks] = createSignal<StationCheckItem[]>([]);
+  const [error, setError] = createSignal('');
+  const load = async () => {
+    try {
+      const r = await api.stationCheck();
+      setChecks(r.checks);
+      setError('');
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+  onMount(() => void load());
+  const dot = (s: StationCheckItem['status']): string =>
+    s === 'ok'
+      ? 'bg-emerald-400'
+      : s === 'warn'
+        ? 'bg-amber-400'
+        : s === 'fail'
+          ? 'bg-rose-500'
+          : 'bg-slate-400';
+  return (
+    <div class="space-y-3">
+      <div class="flex items-center justify-between">
+        <p class="text-xs text-base-400">
+          Live server-side checklist — recordings persistence, auth posture,
+          link server, corpus/model, registries.
+        </p>
+        <button
+          type="button"
+          class="rounded bg-base-800 px-2 py-1 font-mono text-[11px] text-base-200 hover:bg-base-700"
+          onClick={() => void load()}
+        >
+          Refresh
+        </button>
+      </div>
+      <Show when={error()}>
+        <p class="font-mono text-xs text-rose-400">{error()}</p>
+      </Show>
+      <For each={checks()}>
+        {(c) => (
+          <div class="flex items-start gap-2.5">
+            <span class={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${dot(c.status)}`} />
+            <div class="min-w-0">
+              <div class="text-sm text-base-100">{c.label}</div>
+              <div class="break-all font-mono text-[11px] text-base-400">{c.detail}</div>
+              <Show when={c.hint}>
+                <div class="text-[11px] text-amber-450">{c.hint}</div>
+              </Show>
+            </div>
+          </div>
+        )}
+      </For>
+    </div>
+  );
+}
+
 function DisplaySection(
   props: { display: UserSettings['display'] } & SectionProps<
     UserSettings['display']
@@ -347,6 +411,12 @@ function DisplaySection(
         <Toggle
           checked={props.display.show_passband_overlay}
           onChange={(v) => props.onChange('show_passband_overlay', v)}
+        />
+      </Field>
+      <Field label="Spoken frequency announcements (browser voice)">
+        <Toggle
+          checked={props.display.speak_announcements}
+          onChange={(v) => props.onChange('speak_announcements', v)}
         />
       </Field>
     </div>

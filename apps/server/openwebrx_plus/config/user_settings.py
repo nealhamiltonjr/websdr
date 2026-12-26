@@ -40,6 +40,9 @@ class DisplaySettings(BaseModel):
     spectrum_decay_alpha: float = Field(0.95, ge=0.0, le=1.0)
     freq_display_unit: Literal["hz", "khz", "mhz"] = "mhz"
     show_passband_overlay: bool = True
+    # Slice-136 (sdroxide borrow): spoken frequency announcements
+    # via browser SpeechSynthesis (local, no service). Default off.
+    speak_announcements: bool = False
 
 
 class AudioSettings(BaseModel):

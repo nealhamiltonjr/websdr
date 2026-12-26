@@ -196,6 +196,20 @@ export interface DisplaySettings {
   spectrum_decay_alpha: number;
   freq_display_unit: 'hz' | 'khz' | 'mhz';
   show_passband_overlay: boolean;
+  speak_announcements: boolean;
+}
+
+export interface StationCheckItem {
+  id: string;
+  label: string;
+  status: 'ok' | 'warn' | 'fail' | 'info';
+  detail: string;
+  hint: string;
+}
+
+export interface StationCheckResponse {
+  checks: StationCheckItem[];
+  generated_at: string;
 }
 
 export interface AudioSettings {
@@ -368,6 +382,9 @@ export const api = {
 
   /** Connection health snapshot: receivers + link clients (slice-107). */
   getConnections: () => request<ConnectionsResponse>('/api/connections'),
+
+  /** Server-side station checklist (slice-136, sdroxide borrow). */
+  stationCheck: () => request<StationCheckResponse>('/api/debug/station-check'),
 
   /** Classify a receiver homepage as kiwi | openwebrx | unknown (slice-99). */
   probeReceiver: (url: string) =>

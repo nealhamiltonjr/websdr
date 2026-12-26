@@ -413,6 +413,9 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
 - [x] Waterfall clarity pass 2026-12-26 (slice-132): float history
   + remap-through-range (seam eliminated), floor-anchored
   AutoRanger, row blending. Headless-verified vs reference look.
+- [x] Cross-project audit + sdroxide/Thetis borrows 2026-12-26
+  (slice-136): `docs/code-audit-2026-12.md`, station-check page,
+  bandplan strip, spoken announcements.
 - [x] Waterfall history hydration 2026-12-26 (slice-135): session
   FFT ring (512) replays into remounted waterfall panels (tab
   switches no longer reset history to a growing strip).

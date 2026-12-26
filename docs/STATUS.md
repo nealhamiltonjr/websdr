@@ -216,6 +216,13 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-135: session FFT ring (512) hydrates waterfall panels on
    remount — history survives tab switches instead of regrowing
    from empty (headless-verified).
+   Slice-136: sdroxide/Thetis audit incorporations —
+   `docs/code-audit-2026-12.md` (cross-project audit + Thetis
+   addendum), station-check page (`GET /api/debug/station-check`
+   + Settings → Station check), bandplan strip under waterfalls
+   (`lib/bandplan.ts`), spoken frequency announcements
+   (`display.speak_announcements`, default off). Live-verified
+   on heppen.be (bandplan "20m" strip + station page render).
    Slice-132: float waterfall history + remap-through-current-range
    (no baked-range seam), floor-anchored AutoRanger targets, row
    temporal blending — reference-grade dark-floor presentation,

@@ -20,6 +20,7 @@ structlog capture processor. See observability/debug_log.py.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -314,6 +315,136 @@ def register_settings_and_debug_routes(app: FastAPI) -> None:
         if session is None:
             raise HTTPException(status_code=404, detail=f"receiver not found: {receiver_id}")
         return {"receiver_id": receiver_id, **session.stop_audio_tap()}
+
+    @app.get("/api/debug/station-check")
+    async def station_check() -> dict[str, Any]:
+        """Server-side checklist (slice-136, borrowed from sdroxide's
+        station-check page pattern): recordings persistence, auth
+        posture, link server, corpus/model presence, registries."""
+        from datetime import UTC, datetime
+        from pathlib import Path as _P
+
+        from ..ai_teacher import AITeacherService, load_dataset_records
+        from ..config import Settings as _Settings
+        from ..config.auth import get_auth_service
+        from ..plugins.registry import decoder_registry
+        from ..sessions import list_sessions
+        from ..sources.base import SourceRegistry
+
+        settings = _Settings()
+        recordings = _P(settings.recordings_dir)
+        checks: list[dict[str, Any]] = []
+
+        def add(cid: str, label: str, status: str, detail: str, hint: str = "") -> None:
+            checks.append(
+                {"id": cid, "label": label, "status": status, "detail": detail, "hint": hint}
+            )
+
+        add("server", "Server", "ok", f"up (tier={settings.tier})")
+        if recordings.is_absolute():
+            add("recordings_path", "Recordings path", "ok", str(recordings))
+        else:
+            add(
+                "recordings_path",
+                "Recordings path",
+                "warn",
+                f"relative path ({recordings}) — resolves under the workdir",
+                "Set OPENWEBRX_RECORDINGS_DIR to the volume path (slice-118)",
+            )
+        def _probe_writable() -> None:
+            recordings.mkdir(parents=True, exist_ok=True)
+            probe = recordings / ".station-check-probe"
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink(missing_ok=True)
+
+        try:
+            await asyncio.to_thread(_probe_writable)
+            add("recordings_writable", "Recordings writable", "ok", str(recordings))
+        except OSError as exc:
+            add("recordings_writable", "Recordings writable", "fail", str(exc))
+
+        auth = get_auth_service()
+        if auth.auth_enabled():
+            add("auth", "Authentication", "ok", "enabled (token/passkey enforced)")
+        else:
+            add(
+                "auth",
+                "Authentication",
+                "warn",
+                "disabled — trusted-LAN mode",
+                "Mint the first admin token in Settings → Access (docs/AUTH.md)",
+            )
+
+        link_server = getattr(app.state, "link_server", None)
+        if settings.link.enabled and link_server is not None:
+            add(
+                "link_server",
+                "OWRX-Link server",
+                "ok",
+                f"port {settings.link.port}, {len(link_server.clients_snapshot())} client(s)",
+            )
+        else:
+            add("link_server", "OWRX-Link server", "info", "disabled")
+
+        teacher = AITeacherService(settings)
+        examples = len(load_dataset_records(teacher.dataset_path()))
+        add(
+            "teacher_dataset",
+            "Teacher dataset",
+            "ok" if examples else "warn",
+            f"{examples} examples at {teacher.dataset_path()}",
+            "" if examples else "Run scripts/generate_teacher_dataset.py",
+        )
+        model_path = recordings / "student-model.json"
+        add(
+            "student_model",
+            "Student model",
+            "ok" if model_path.exists() else "warn",
+            str(model_path),
+            "" if model_path.exists() else "Run scripts/train_student.py",
+        )
+
+        decoders = decoder_registry.manifests()
+        add(
+            "decoders",
+            "Decoder plugins",
+            "ok" if len(decoders) >= 18 else "warn",
+            f"{len(decoders)} registered",
+        )
+        add(
+            "sources",
+            "Source backends",
+            "ok",
+            f"{len(SourceRegistry.all_manifests())} registered",
+        )
+
+        sessions = list_sessions()
+        streaming = 0
+        for s in sessions:
+            try:
+                if s.connection_status().get("state") == "streaming":
+                    streaming += 1
+            except Exception:  # noqa: BLE001 — status is advisory
+                continue
+        add(
+            "sessions",
+            "Receiver sessions",
+            "ok" if sessions else "info",
+            f"{len(sessions)} total, {streaming} streaming",
+        )
+
+        from ..sessions.receiver_session import _default_fixture_path
+
+        fixture = _default_fixture_path(settings)
+        add(
+            "default_fixture",
+            "Default IQ fixture",
+            "ok" if fixture.exists() else "warn",
+            str(fixture),
+            "" if fixture.exists() else "Regenerate with scripts/generate_iq_fixtures.py",
+        )
+        add("clock", "Server clock", "info", datetime.now(UTC).isoformat())
+        return {"checks": checks, "generated_at": datetime.now(UTC).isoformat()}
 
     @app.get("/api/debug/export")
     async def export_debug_logs() -> PlainTextResponse:

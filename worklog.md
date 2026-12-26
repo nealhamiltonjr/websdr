@@ -2291,6 +2291,22 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 136
+Agent: Muse Spark (build mode)
+Task: Cross-project code audit (OpenWebRX+ vs sdroxide + Thetis) and incorporate the best of both — station-check, bandplan strip, spoken announcements.
+
+Work Log:
+- User supplied sdroxide (Rust, GPL-3.0, 659k LOC/67 crates) and Thetis (ramdor fork, C#/.NET, archived Apr 2026 / remote-op restart Jul 2026). Full audit written to docs/code-audit-2026-12.md: architecture/DSP/protocol/security/robustness pattern counts (unwrap 3318+expect 2249 vs our 60 supervised excepts, 0 TODO), testing (6675 Rust tests vs our 1223), licensing (AGPL+GPL combinable; clean-room still preferred). Verdict: no recode; converge selectively. Thetis addendum: NR2/ANF candidates, diversity combiner idea, TCI listener candidate, skins later.
+- Implemented three borrows: (1) station-check page — GET /api/debug/station-check server-computed checklist (recordings path/writability, auth posture, link server, teacher dataset/student model presence, decoder/source counts, sessions, fixture, clock; async probe via to_thread) + Settings → Station check UI with refresh; (2) bandplan strip — lib/bandplan.ts static allocation segments, placeSegments clipping, rendered under waterfalls in both worker/main paths; (3) spoken announcements — display.speak_announcements (default off), SpeechSynthesis on tuning settle in main.tsx.
+- Live-verified headless on heppen.be: "20m" bandplan strip under both waterfalls; Station check page renders all 12 checks with correct live statuses (auth warn = disabled-by-decision). Test receiver deleted after.
+- Noted cosmetic artifact: young Heppen waterfall shows a hot yellow band at bottom = pre-normalization frames in the hydration ring (server EMA offset starts at 0). Queued for the follow-up audit slice (initialise EMA offset from first frame).
+
+Stage Summary:
+- Server: 884 passed/1 skipped (full run, +1 station-check test), ruff/mypy clean.
+- Web: 344 passed (33 files, +4 bandplan tests), tsc/eslint clean.
+- Test receivers deleted after verification (Heppen channel freed).
+
+---
 Task ID: 135
 Agent: Muse Spark (build mode)
 Task: Session FFT ring hydration for waterfall panels (history survives remounts).
