@@ -402,6 +402,10 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Recordings persistence fix 2026-12-26 (slice-118): compose
+  env pins recordings_dir/database_url into the recordings volume
+  (relative defaults resolved container-locally and were wiped on
+  recreate — dataset/jobs/model now survive, verified twice).
 - [x] Student corrector trained + evaluated 2026-12-26 (slice-117):
   char-LM + edit-channel model (`student_model.py`) over the teacher
   corpus, `POST /api/ai/student/correct` endpoint. Three LOTO-CV

@@ -2083,6 +2083,19 @@ Stage Summary:
 - Verdict documented honestly: safe-but-near-neutral at 155 records; bigger/live corpus + decoder-event wiring are the follow-ups.
 
 ---
+Task ID: 118
+Agent: Muse Spark (build mode)
+Task: Recordings persistence fix — env-pin recordings_dir/database_url into the volume.
+
+Work Log:
+- Root cause: recordings_dir/database_url defaults are relative (".openwebrx-plus/...") and resolve under the /app/server workdir (container-local), while compose mounts the recordings volume at /app/.openwebrx-plus/recordings — so IQ recordings, satellite-jobs.json, ai-teacher-dataset.jsonl and student-model.json were wiped on every recreate (APPLIANCE.md claimed volume persistence; it was not real for these paths).
+- Fix (compose-only): OPENWEBRX_RECORDINGS_DIR=/app/.openwebrx-plus/recordings and OPENWEBRX_DATABASE_URL=sqlite:////app/.openwebrx-plus/recordings/db.sqlite in docker-compose.yml (appliance overlay inherits); peer sim service gets the same env + its own peer-recordings volume.
+- Migration: preserved satellite-jobs.json from the old container-local dir, seeded the volume with it + teacher corpus + student model, then recreated twice — dataset (155 examples), model endpoint, and jobs file all survive; peer healthy; E2E 19/19.
+
+Stage Summary:
+- No code changes (env-only); targeted suites green (ai_teacher/settings/recording/satellites/user_settings = 58 passed). Full suite unchanged at 863 (no code touched).
+
+---
 Task ID: 103
 Agent: Muse Spark (build mode)
 Task: Duplicate-endpoint guard in Quick-connect (one connection per server per IP).

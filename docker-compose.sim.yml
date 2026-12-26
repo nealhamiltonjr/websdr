@@ -47,8 +47,14 @@ services:
       - OPENWEBRX_LINK__SPYSERVER_ENABLED=1
       - OPENWEBRX_LINK__SPYSERVER_PORT=5555
       - OPENWEBRX_DEFAULT_SOURCE_TYPE=file
+      - OPENWEBRX_RECORDINGS_DIR=/app/.openwebrx-plus/recordings
+    volumes:
+      - peer-recordings:/app/.openwebrx-plus/recordings
     ports:
       - "18080:8073"
       - "15556:5556"
       - "15557:5555"
       - "15558:5557/udp"
+
+volumes:
+  peer-recordings:

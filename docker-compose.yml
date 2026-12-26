@@ -15,6 +15,12 @@ services:
       - OPENWEBRX_PORT=8073
       - OPENWEBRX_TIER=prod
       - OPENWEBRX_DEFAULT_SOURCE_TYPE=file
+      # Slice-118: recordings_dir/database_url defaults are relative to
+      # the /app/server workdir (container-local — wiped on recreate).
+      # Pin them into the recordings volume so IQ recordings, satellite
+      # jobs, and the AI teacher dataset/model survive restarts.
+      - OPENWEBRX_RECORDINGS_DIR=/app/.openwebrx-plus/recordings
+      - OPENWEBRX_DATABASE_URL=sqlite:////app/.openwebrx-plus/recordings/db.sqlite
       # For real hardware, pass through USB devices:
       # - OPENWEBRX_DEFAULT_SOURCE_TYPE=rtl_sdr
     volumes:

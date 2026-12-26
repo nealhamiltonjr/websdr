@@ -206,6 +206,7 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
 - Sandbox egress is heavily filtered — live remote checks (boomerthedog.com:8073, rx.kiwisdr.com) are left for a real machine; fakes cover the protocols in tests.
 - E2E verification scripts (agent-browser driven; servers must run inside ONE bash invocation — trap-based cleanup) are not currently in-repo. They live in the original handoff bundle and can be re-imported if needed.
 - Frontend dev: `pnpm --filter openwebrx-plus-web run dev` → http://localhost:5173 (binds ::1 — use `localhost`, not `127.0.0.1`). Backend: `make dev-server` → :8073.
+- **Recordings persistence (slice-118):** compose pins `OPENWEBRX_RECORDINGS_DIR`/`OPENWEBRX_DATABASE_URL` into the `recordings` volume — the relative code defaults resolve container-locally under `/app/server` and do *not* survive recreate. Don't remove those env vars.
 
 ## How to run
 
