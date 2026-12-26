@@ -213,6 +213,9 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-130: Kiwi default chunk 4096→1024 (scroll at full ~10 fps
    instead of ~3) + waterfall prefill darkened to t≈0.05; verified
    visually via headless Chromium (clean live waterfall/spectrum).
+   Slice-131: waterfall fill-fraction UV (young panels fill height)
+   + AutoRanger display ranges in both renderers (reference-client
+   contrast); headless-verified full-height structured waterfall.
 5. **Student model** — trained + evaluated (slice-117): char-LM +
    edit-channel corrector (`student_model.py`, endpoint
    `POST /api/ai/student/correct`). Honest verdict at 155 records:

@@ -27,6 +27,8 @@ export interface WaterfallConfig {
   maxDb?: number;
   colorMap?: 'viridis' | 'turbo' | 'grayscale' | 'jet';
   historyRows?: number; // height of the scrolling history texture
+  /** Slice-131: auto-scale the dB window to recent frame levels. */
+  autoRange?: boolean;
 }
 
 const DEFAULTS: Required<WaterfallConfig> = {
@@ -34,6 +36,7 @@ const DEFAULTS: Required<WaterfallConfig> = {
   maxDb: -20,
   colorMap: 'viridis',
   historyRows: 1024,
+  autoRange: true,
 };
 
 let nextVizId = 1;

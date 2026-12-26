@@ -12,6 +12,7 @@
 
 import type { FFTFrame } from '../../sessions/ReceiverSession';
 import { OverlayRenderer, EMPTY_OVERLAYS, type VizOverlays } from './overlay';
+import { AutoRanger } from './autoRange';
 import type { FreqAxis } from '../../visualizations/freqAxis';
 
 export interface SpectrumRendererConfig {
@@ -20,6 +21,8 @@ export interface SpectrumRendererConfig {
   colorMap: 'viridis' | 'turbo' | 'grayscale' | 'jet'; // unused for slice-1
   peakHold: boolean;
   peakDecay: number;
+  /** Slice-131: glide displayed range toward recent frame levels. */
+  autoRange?: boolean;
 }
 
 const VERT_SRC = `#version 300 es
@@ -58,6 +61,7 @@ export class SpectrumRenderer {
   /** Crosshair/tuned-marker overlays (slice-4.6). */
   private overlay!: OverlayRenderer;
   private overlays: VizOverlays = EMPTY_OVERLAYS;
+  private ranger: AutoRanger | null = null;
   private axis: FreqAxis | null = null;
   private lastBins: Float32Array | null = null;
 
@@ -169,6 +173,9 @@ export class SpectrumRenderer {
     const n = bins.length;
     this.lastBins = bins;
     this.axis = { centerHz: frame.centerFreq, sampleRateHz: frame.sampleRate };
+    const dispRange = this.cfg.autoRange
+      ? (this.ranger ??= new AutoRanger(this.cfg.minDb, this.cfg.maxDb)).update(bins)
+      : this.cfg;
 
     // Initialize or resize CPU peak buffer.
     if (!this.peakBuffer || this.peakBuffer.length !== n) {
@@ -185,17 +192,17 @@ export class SpectrumRenderer {
           this.peakBuffer[i] = v;
         } else {
           // Exponential decay toward the noise floor.
-          this.peakBuffer[i] = p * decay + (this.cfg.minDb - 20) * (1 - decay);
+          this.peakBuffer[i] = p * decay + (dispRange.minDb - 20) * (1 - decay);
         }
       }
     }
 
     // Build the trace vertex buffer: X = bin index → [-1, 1], Y = dBFS → [-1, 1].
     const traceVerts = new Float32Array(n * 2);
-    const range = this.cfg.maxDb - this.cfg.minDb;
+    const range = dispRange.maxDb - dispRange.minDb;
     for (let i = 0; i < n; i++) {
       const x = (n === 1 ? 0 : (i / (n - 1)) * 2 - 1);
-      const t = (bins[i] - this.cfg.minDb) / range;
+      const t = (bins[i] - dispRange.minDb) / range;
       const y = Math.max(-1, Math.min(1, t * 2 - 1));
       traceVerts[i * 2] = x;
       traceVerts[i * 2 + 1] = y;
@@ -221,7 +228,7 @@ export class SpectrumRenderer {
       const peakVerts = new Float32Array(n * 2);
       for (let i = 0; i < n; i++) {
         const x = (n === 1 ? 0 : (i / (n - 1)) * 2 - 1);
-        const t = (this.peakBuffer[i] - this.cfg.minDb) / range;
+        const t = (this.peakBuffer[i] - dispRange.minDb) / range;
         const y = Math.max(-1, Math.min(1, t * 2 - 1));
         peakVerts[i * 2] = x;
         peakVerts[i * 2 + 1] = y;

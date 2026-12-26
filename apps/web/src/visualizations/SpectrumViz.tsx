@@ -24,6 +24,8 @@ export interface SpectrumConfig {
   peakDecay?: number;
   /** Per-panel trace averaging override (default: persisted setting). */
   averaging?: AveragingMode;
+  /** Slice-131: auto-scale the dB window to recent frame levels. */
+  autoRange?: boolean;
 }
 
 const DEFAULTS: Required<SpectrumConfig> = {
@@ -33,6 +35,7 @@ const DEFAULTS: Required<SpectrumConfig> = {
   peakHold: true,
   peakDecay: 0.95,
   averaging: 'none',
+  autoRange: true,
 };
 
 let nextVizId = 1;

@@ -2247,6 +2247,20 @@ Stage Summary:
 - Visual confirmation pending user retest (hard reload for new JS).
 
 ---
+Task ID: 131
+Agent: Muse Spark (build mode)
+Task: Waterfall fill-fraction scaling + AutoRanger display ranges (headless-verified).
+
+Work Log:
+- User asked for live visual proof against the TRXdeck reference. Drove the real UI in headless Chromium (Playwright container, /tmp/opencode/shot): spawn heppen via Quick Connect, 80m preset, screenshots.
+- Iterations from screenshots: (128/129) orange passband block + turbo saturation; (130) dark prefill + strip-only history (~12% filled — reads as broken); (131) u_fill UV stretch (written rows fill the panel height while history accumulates) + AutoRanger (p5/p99 EMA window, 30–90 dB clamp) in WaterfallRenderer and SpectrumRenderer, default on.
+- Final screenshot: both waterfalls full-height structured scrolling texture, Heppen spectrum with visible peaks + thin amber marker — matches reference presentation. Test receiver deleted after verification (Heppen channel freed).
+
+Stage Summary:
+- Web: 321 passed (28 files, +5 AutoRanger), tsc/eslint clean. Server unchanged (883).
+- Verification harness retained at /tmp/opencode/shot (websdr-shot image) for future visual regression checks.
+
+---
 Task ID: 130
 Agent: Muse Spark (build mode)
 Task: Kiwi chunk rate + dark prefill; headless-browser visual verification.

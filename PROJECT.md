@@ -402,6 +402,10 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Waterfall fill + auto-range 2026-12-26 (slice-131): u_fill UV
+  stretch (young panels full-height immediately) + AutoRanger
+  display windows in waterfall+spectrum (reference contrast).
+  Headless-Chromium verified on heppen.be.
 - [x] Waterfall scroll rate + dark prefill 2026-12-26 (slice-130):
   Kiwi chunk 1024 (~10 fps scroll, was ~3), prefill t≈0.05.
   Headless-Chromium verified clean live waterfall/spectrum.

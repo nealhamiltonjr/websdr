@@ -19,6 +19,7 @@
 
 import type { FFTFrame } from '../../sessions/ReceiverSession';
 import { OverlayRenderer, EMPTY_OVERLAYS, type VizOverlays } from './overlay';
+import { AutoRanger } from './autoRange';
 import type { FreqAxis } from '../../visualizations/freqAxis';
 
 export interface WaterfallRendererConfig {
@@ -26,6 +27,8 @@ export interface WaterfallRendererConfig {
   maxDb: number;
   colorMap: 'viridis' | 'turbo' | 'grayscale' | 'jet';
   historyRows: number;
+  /** Slice-131: glide the displayed range toward recent frame levels. */
+  autoRange?: boolean;
 }
 
 const VERT_SRC = `#version 300 es
@@ -44,11 +47,14 @@ in vec2 v_uv;
 out vec4 outColor;
 uniform sampler2D u_history;
 uniform sampler2D u_lut;
+uniform float u_fill;
 void main() {
   // Newest row is at row 0 of the history texture (top of the buffer).
   // WebGL textures have origin at bottom-left, so v_uv.y=0 is the BOTTOM of
   // the displayed quad. We want the newest at the TOP of the display, so flip:
-  vec2 uv = vec2(v_uv.x, 1.0 - v_uv.y);
+  // u_fill (slice-131) stretches the written rows to full height while
+  // the history is still filling (rowsWritten/historyRows).
+  vec2 uv = vec2(v_uv.x, (1.0 - v_uv.y) * u_fill);
   float v = texture(u_history, uv).r;
   // LUT is 256x1; sample at (v, 0.5).
   outColor = texture(u_lut, vec2(v, 0.5));
@@ -175,6 +181,10 @@ export class WaterfallRenderer {
   private lutTexture: WebGLTexture | null = null;
   private uHistoryLoc: WebGLUniformLocation | null = null;
   private uLutLoc: WebGLUniformLocation | null = null;
+  private uFillLoc: WebGLUniformLocation | null = null;
+  /** Rows actually written since buffer (re)creation (slice-131). */
+  private rowsWritten = 0;
+  private ranger: AutoRanger | null = null;
 
   // CPU-side history buffer (RGBA8, historyRows × binCount).
   private historyBuffer: Uint8Array;
@@ -266,6 +276,7 @@ export class WaterfallRenderer {
     // Uniforms.
     this.uHistoryLoc = gl.getUniformLocation(this.program, 'u_history');
     this.uLutLoc = gl.getUniformLocation(this.program, 'u_lut');
+    this.uFillLoc = gl.getUniformLocation(this.program, 'u_fill');
 
     // Overlay pass (own program + VAO; slice-4.6 crosshair/tuned markers).
     this.overlay = new OverlayRenderer(gl);
@@ -345,6 +356,7 @@ export class WaterfallRenderer {
         for (let i = 3; i < this.historyBuffer.length; i += 4) {
           this.historyBuffer[i] = 255;
         }
+        this.rowsWritten = 0;
         // (Re)create history texture.
         if (this.historyTexture) gl.deleteTexture(this.historyTexture);
         this.historyTexture = gl.createTexture();
@@ -373,17 +385,25 @@ export class WaterfallRenderer {
 
       // Write the new frame to row 0, mapping dBFS → 0..255.
       const bins = frame.bins;
-      const range = this.cfg.maxDb - this.cfg.minDb;
+      const dispRange = this.cfg.autoRange
+        ? (this.ranger ??= new AutoRanger(this.cfg.minDb, this.cfg.maxDb)).update(bins)
+        : this.cfg;
+      const range = dispRange.maxDb - dispRange.minDb;
       const row0 = this.historyBuffer.subarray(0, rowBytes);
       for (let i = 0; i < this.binCount; i++) {
         const db = bins[i];
-        const t = (db - this.cfg.minDb) / range;
+        const t = (db - dispRange.minDb) / range;
         const v = Math.max(0, Math.min(255, Math.round(t * 255)));
         row0[i * 4 + 0] = v;
         row0[i * 4 + 1] = v;
         row0[i * 4 + 2] = v;
         row0[i * 4 + 3] = 255;
       }
+
+      this.rowsWritten = Math.min(
+        this.cfg.historyRows,
+        this.rowsWritten + 1,
+      );
 
       // Upload the entire history buffer to the texture.
       gl.bindTexture(gl.TEXTURE_2D, this.historyTexture);
@@ -419,6 +439,10 @@ export class WaterfallRenderer {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.lutTexture);
     gl.uniform1i(this.uLutLoc, 1);
+    gl.uniform1f(
+      this.uFillLoc,
+      Math.min(1, this.rowsWritten / Math.max(1, this.cfg.historyRows)),
+    );
 
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
