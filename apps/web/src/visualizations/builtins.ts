@@ -30,5 +30,6 @@ import './TextStreamViz';
 import './ImageViz';
 import './PacketListViz';
 import './DabServiceListViz';
+import './PropagationMapViz';
 
 export { getViz, listViz, listVizMetadata, unregisterViz } from './registry';

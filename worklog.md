@@ -2291,6 +2291,19 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 139
+Agent: Muse Spark (build mode)
+Task: Propagation heat-map panel from WSPR/FT8 spots (sdroxide borrow).
+
+Work Log:
+- lib/maidenhead.ts (gridCell4/gridToLatLon, 4-char cell centres) + lib/spotsHeat.ts (spotFromEnvelope wspr `grid` / ft8 `grid_locator` → aggregateSpots cells by count; SNR not used — WSPR v1 SNR is a 0.0 placeholder, FT8 v1 none) + visualizations/PropagationMapViz.tsx (MapLibre circles sized by count, colour by volume bucket, +wspr/+ft8 attach toggles, fit, demotiles fallback banner mirroring MapViz). Registered as builtin `propagation-map` (registry pin updated).
+- Candidate sizing first: NR2/SpecBleach exist in sdroxide as in-crate Rust modules (nr2/sbnr) — viable future audio-stage port via our ai-rust cdylib pattern but GPL-noticed; scanner needs capture-centre sweeps our hub ownership makes expensive on remotes; sdroxide-proto backend remains a product decision. Deferred with rationale (audit v2).
+- Verified headless: picker → Propagation Map panel mounts; "+ wspr" click surfaces the server's honest rate rejection on the 250 kS/s fixture ("requires 8000 S/s") in the panel error line; no page errors.
+
+Stage Summary:
+- Web: 358 passed (36 files, +8 maidenhead/spotsHeat tests), tsc/eslint clean in web-test image.
+
+---
 Task ID: 138
 Agent: Muse Spark (build mode)
 Task: Panadapter zoom/pan for waterfall + spectrum (sdroxide/Thetis borrow).
