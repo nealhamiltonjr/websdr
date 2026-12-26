@@ -2291,6 +2291,20 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 135
+Agent: Muse Spark (build mode)
+Task: Session FFT ring hydration for waterfall panels (history survives remounts).
+
+Work Log:
+- User screenshot showed Heppen waterfall as a thin live strip over black void while rx-default (aged panel) filled its height. Headless reproduction (young10/young40) showed u_fill stretch working on fresh panels — so the strip in the wild came from panel REMOUNTS (dockview tab switches recreate the viz + renderer, resetting rowsWritten and the history texture).
+- Fix: ReceiverSession keeps a 512-frame FFT ring (ingestFFT); WaterfallRenderer.hydrate(frames) replays it through the same shift/blend path; worker protocol gains `hydrate`; WaterfallViz hydrates on mount in both paths before live frames accumulate (no-op if live already arrived).
+- Verified headless: spawn heppen → tab away (Spectrum) → tab back (Waterfall): waterfall instantly full-height with pre-switch history intact (signal streaks preserved), vs strip-regrowth before.
+
+Stage Summary:
+- Web: 340 passed, tsc/eslint clean. Server unchanged (883).
+- Test receivers deleted after verification (Heppen channel freed).
+
+---
 Task ID: 134
 Agent: Muse Spark (build mode)
 Task: Core auto-scale layout — panels auto-fit windows (spawn + resize), no manual splitter management.

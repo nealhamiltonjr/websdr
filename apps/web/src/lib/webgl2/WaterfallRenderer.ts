@@ -355,6 +355,107 @@ export class WaterfallRenderer {
     this.render();
   }
 
+  /** (Re)allocate float history + upload buffers + texture for a bin count. */
+  private ensureBuffer(binCount: number): void {
+    if (this.binCount === binCount) return;
+    const gl = this.gl;
+    this.binCount = binCount;
+    this.historyFloat = new Float32Array(this.cfg.historyRows * binCount);
+    // Slice-132: pre-fill float history far below any display floor
+    // so unwritten rows map to LUT index 0 (dark) under any range.
+    this.historyFloat.fill(-120);
+    this.uploadBuffer = new Uint8Array(this.cfg.historyRows * binCount * 4);
+    this.lastRemapRange = null;
+    this.rowsWritten = 0;
+    if (this.historyTexture) gl.deleteTexture(this.historyTexture);
+    this.historyTexture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.historyTexture);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA,
+      binCount,
+      this.cfg.historyRows,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      this.uploadBuffer,
+    );
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+
+  /** Shift history down 1 row and blend-write the new frame as row 0. */
+  private pushRowFloats(bins: ArrayLike<number>): void {
+    const rowFloats = this.binCount;
+    this.historyFloat.copyWithin(
+      rowFloats,
+      0,
+      (this.cfg.historyRows - 1) * rowFloats,
+    );
+    const prevRow =
+      this.rowsWritten > 0
+        ? this.historyFloat.subarray(rowFloats, rowFloats * 2)
+        : null;
+    blendRow(this.historyFloat, 0, bins, prevRow, 0.6);
+    this.rowsWritten = Math.min(this.cfg.historyRows, this.rowsWritten + 1);
+  }
+
+  /** Map float history → upload buffer under `dispRange` and upload.
+   *  Full remap only when the range drifted >0.35 dB since the last
+   *  remap (retroactive — no baked seam); otherwise map row 0 only. */
+  private remapAndUpload(dispRange: { minDb: number; maxDb: number }): void {
+    const gl = this.gl;
+    const range = dispRange.maxDb - dispRange.minDb;
+    const needsRemap =
+      this.lastRemapRange === null ||
+      Math.abs(dispRange.minDb - this.lastRemapRange.minDb) > 0.35 ||
+      Math.abs(dispRange.maxDb - this.lastRemapRange.maxDb) > 0.35;
+    const count = needsRemap ? this.cfg.historyRows * this.binCount : this.binCount;
+    for (let i = 0; i < count; i++) {
+      const v = mapDbToLutIndex(this.historyFloat[i], dispRange.minDb, range);
+      const o = i * 4;
+      this.uploadBuffer[o] = v;
+      this.uploadBuffer[o + 1] = v;
+      this.uploadBuffer[o + 2] = v;
+      this.uploadBuffer[o + 3] = 255;
+    }
+    if (needsRemap) {
+      this.lastRemapRange = { minDb: dispRange.minDb, maxDb: dispRange.maxDb };
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.historyTexture);
+    gl.texSubImage2D(
+      gl.TEXTURE_2D,
+      0,
+      0,
+      0,
+      this.binCount,
+      this.cfg.historyRows,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      this.uploadBuffer,
+    );
+  }
+
+  /** Hydrate history from a session frame ring (slice-135).
+   *  Frames are oldest→newest raw dB bins. No-op if live frames have
+   *  already arrived (live wins). */
+  hydrate(frames: ArrayLike<number>[]): void {
+    if (frames.length === 0 || this.rowsWritten > 0) return;
+    this.ensureBuffer(frames[0].length);
+    if (this.binCount !== frames[0].length) return;
+    for (const f of frames) this.pushRowFloats(f);
+    const last = frames[frames.length - 1];
+    const dispRange = this.cfg.autoRange
+      ? (this.ranger ??= new AutoRanger(this.cfg.minDb, this.cfg.maxDb)).update(last)
+      : this.cfg;
+    this.lastRemapRange = null; // force full remap under current range
+    this.remapAndUpload(dispRange);
+    this.render();
+  }
+
   /** Schedule one RAF pass (deduped — fast mousemoves coalesce). */
   private schedule(): void {
     if (this.rafId == null) {
@@ -373,36 +474,7 @@ export class WaterfallRenderer {
       this.axis = { centerHz: frame.centerFreq, sampleRateHz: frame.sampleRate };
 
       // Resize history buffers if binCount changed (e.g., on first frame).
-      if (this.binCount !== frame.bins.length) {
-        this.binCount = frame.bins.length;
-        this.historyFloat = new Float32Array(this.cfg.historyRows * this.binCount);
-        // Slice-132: pre-fill float history far below any display
-        // floor so unwritten rows map to LUT index 0 (dark) under any
-        // range — reads as quiet band, never replicated hot frames.
-        this.historyFloat.fill(-120);
-        this.uploadBuffer = new Uint8Array(this.cfg.historyRows * this.binCount * 4);
-        this.lastRemapRange = null;
-        this.rowsWritten = 0;
-        // (Re)create history texture.
-        if (this.historyTexture) gl.deleteTexture(this.historyTexture);
-        this.historyTexture = gl.createTexture();
-        gl.bindTexture(gl.TEXTURE_2D, this.historyTexture);
-        gl.texImage2D(
-          gl.TEXTURE_2D,
-          0,
-          gl.RGBA,
-          this.binCount,
-          this.cfg.historyRows,
-          0,
-          gl.RGBA,
-          gl.UNSIGNED_BYTE,
-          this.uploadBuffer,
-        );
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      }
+      this.ensureBuffer(frame.bins.length);
 
       const bins = frame.bins;
       const dispRange = this.cfg.autoRange
@@ -410,67 +482,9 @@ export class WaterfallRenderer {
         : this.cfg;
       const range = dispRange.maxDb - dispRange.minDb;
 
-      // Shift the float history down by 1 row, then blend-write row 0
-      // (slice-132: temporal smoothing against the previous newest row).
-      const rowFloats = this.binCount;
-      this.historyFloat.copyWithin(
-        rowFloats,
-        0,
-        (this.cfg.historyRows - 1) * rowFloats,
-      );
-      const prevRow =
-        this.rowsWritten > 0
-          ? this.historyFloat.subarray(rowFloats, rowFloats * 2)
-          : null;
-      blendRow(this.historyFloat, 0, bins, prevRow, 0.6);
-      this.rowsWritten = Math.min(
-        this.cfg.historyRows,
-        this.rowsWritten + 1,
-      );
-
-      // Map float history → upload buffer. Full remap only when the
-      // display range drifted >0.35 dB since the last remap (range
-      // changes are then retroactive — no baked seam); otherwise map
-      // just the new row 0.
-      const needsRemap =
-        this.lastRemapRange === null ||
-        Math.abs(dispRange.minDb - this.lastRemapRange.minDb) > 0.35 ||
-        Math.abs(dispRange.maxDb - this.lastRemapRange.maxDb) > 0.35;
-      if (needsRemap) {
-        const total = this.cfg.historyRows * this.binCount;
-        for (let i = 0; i < total; i++) {
-          const v = mapDbToLutIndex(this.historyFloat[i], dispRange.minDb, range);
-          const o = i * 4;
-          this.uploadBuffer[o] = v;
-          this.uploadBuffer[o + 1] = v;
-          this.uploadBuffer[o + 2] = v;
-          this.uploadBuffer[o + 3] = 255;
-        }
-        this.lastRemapRange = { minDb: dispRange.minDb, maxDb: dispRange.maxDb };
-      } else {
-        for (let i = 0; i < this.binCount; i++) {
-          const v = mapDbToLutIndex(this.historyFloat[i], dispRange.minDb, range);
-          const o = i * 4;
-          this.uploadBuffer[o] = v;
-          this.uploadBuffer[o + 1] = v;
-          this.uploadBuffer[o + 2] = v;
-          this.uploadBuffer[o + 3] = 255;
-        }
-      }
-
-      // Upload the entire history buffer to the texture.
-      gl.bindTexture(gl.TEXTURE_2D, this.historyTexture);
-      gl.texSubImage2D(
-        gl.TEXTURE_2D,
-        0,
-        0,
-        0,
-        this.binCount,
-        this.cfg.historyRows,
-        gl.RGBA,
-        gl.UNSIGNED_BYTE,
-        this.uploadBuffer,
-      );
+      void range;
+      this.pushRowFloats(bins);
+      this.remapAndUpload(dispRange);
     } else if (!this.historyTexture) {
       // Overlay-only redraw before any frame arrived — nothing to draw under.
       return;
@@ -496,6 +510,7 @@ export class WaterfallRenderer {
       this.uFillLoc,
       Math.min(1, this.rowsWritten / Math.max(1, this.cfg.historyRows)),
     );
+
 
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 

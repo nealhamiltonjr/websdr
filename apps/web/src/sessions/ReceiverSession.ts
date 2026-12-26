@@ -68,6 +68,9 @@ export class ReceiverSession {
   private metadata: ReceiverMetadata | null = null;
   private audioNode: AudioNode | null = null;
   private cursor: CursorState | null = null;
+  /** Recent FFT frames (oldest→newest) for waterfall hydration after
+   *  panel remounts (slice-135). Capped — see ingestFFT. */
+  private fftHistory: Float32Array[] = [];
   /**
    * Optional forward sink for cross-window cursor broadcast (slice-6.3).
    *
@@ -89,7 +92,14 @@ export class ReceiverSession {
 
   /** Called by the SharedWorker bridge when an FFT frame arrives. */
   ingestFFT(frame: FFTFrame): void {
+    this.fftHistory.push(frame.bins);
+    if (this.fftHistory.length > 512) this.fftHistory.shift();
     this.fftStream.emit(frame);
+  }
+
+  /** Recent FFT bin rows (oldest→newest) for panel hydration. */
+  getFftHistory(): readonly Float32Array[] {
+    return this.fftHistory;
   }
 
   /** Called by the SharedWorker bridge when an audio frame arrives. */

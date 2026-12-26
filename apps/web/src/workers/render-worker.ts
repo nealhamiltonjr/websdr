@@ -43,6 +43,7 @@ import type { WaterfallRendererConfig } from '../lib/webgl2/WaterfallRenderer';
 
 export type RenderWorkerMessage =
   | { kind: 'init'; canvas: OffscreenCanvas; config: WaterfallRendererConfig }
+  | { kind: 'hydrate'; frames: Float32Array[] }
   | { kind: 'fft'; bins: Float32Array; centerFreq: number; sampleRate: number }
   | { kind: 'overlays'; overlays: VizOverlays }
   | { kind: 'resize'; width: number; height: number }
@@ -111,6 +112,11 @@ class RenderHost {
     this.renderer?.dispose();
     this.renderer = null;
   }
+
+  /** Slice-135: seed history from the session frame ring (remount). */
+  hydrate(frames: Float32Array[]): void {
+    this.renderer?.hydrate(frames);
+  }
 }
 
 const host = new RenderHost();
@@ -124,6 +130,9 @@ self.onmessage = (ev: MessageEvent<RenderWorkerMessage>) => {
       break;
     case 'fft':
       host.pushFrame(msg.bins, msg.centerFreq, msg.sampleRate);
+      break;
+    case 'hydrate':
+      host.hydrate(msg.frames);
       break;
     case 'overlays':
       host.setOverlays(msg.overlays);

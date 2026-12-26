@@ -117,6 +117,12 @@ function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
           [bins.buffer],
         );
       });
+      // Slice-135: hydrate from the session frame ring so remounts
+      // (tab switches) restore history instead of regrowing from 0.
+      const hist = session.getFftHistory();
+      if (hist.length > 0) {
+        worker?.postMessage({ kind: 'hydrate', frames: hist });
+      }
       onCleanup(() => {
         unsub();
         worker?.postMessage({ kind: 'dispose' });
@@ -150,6 +156,8 @@ function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
       const unsub = session.fftStream.subscribe((frame) => {
         renderer?.pushFrame(frame);
       });
+      // Slice-135: hydrate history from the session ring (see worker path).
+      renderer.hydrate([...session.getFftHistory()]);
       const detachCrosshair = chipRef
         ? attachCrosshair({
             canvas: canvasRef,
