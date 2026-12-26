@@ -159,9 +159,11 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Airspy HF+ Discovery via the appliance overlay (slice-88), SDRplay
    RSPduo driver (needs the SDRplay API library + hardware), live
    SpyServer/SDRangel wire-literal verification, dump978 on real RF.
-3. **Real passkey ceremony** — transport verified live over TLS
-   (slice-92); needs a platform/security-key authenticator + trusted
-   cert/DNS name.
+3. **Auth — pinned/deferred by owner decision 2026-12-26**
+   (`docs/AUTH.md`): implemented and tested (tokens/roles/passkeys),
+   live LAN deployment intentionally runs `enabled:false`. Enable
+   procedure + prerequisites documented there; real passkey ceremony
+   waits on trusted cert/DNS + authenticator when un-deferred.
 4. ~~**Kiwi-fork negotiation**~~ — **solved slice-113**: fork servers
    (VER maj != 1) use `/kiwi/<ts>/SND`, greeting-led burst on badp=0,
    and 20-byte SND/BE-IQ packets at audio_rate 24000 (resampled

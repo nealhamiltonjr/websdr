@@ -2041,6 +2041,18 @@ Stage Summary:
 - Live: boomerthedog.com spawn → streaming (77 FFT + 22 audio frames in 8 s; debug log: fork dialect detected maj=2026, rate adaptation 24000→12000). Deleted cleanly. owdjim address not recorded in docs; dialect is maj-driven so any same-family fork works.
 
 ---
+Task ID: 114
+Agent: Muse Spark (build mode)
+Task: Pin auth as deferred-by-decision (docs only, per owner direction).
+
+Work Log:
+- docs/AUTH.md (new): decision record — auth implemented/tested (slice-77/82/84/92) but live LAN deployment intentionally enabled=false (zero tokens minted = open bootstrap); enable procedure (first admin token via Settings → Access flips enforcement on; HTTPS+DNS before passkeys/internet); pinned follow-ups.
+- STATUS what's-left item 3 rewritten to point at docs/AUTH.md.
+
+Stage Summary:
+- Docs-only commit; no code/config changed. Live verified GET /api/auth/status → {"enabled":false} before pinning. Auth tests unaffected (853→854 suite includes them).
+
+---
 Task ID: 103
 Agent: Muse Spark (build mode)
 Task: Duplicate-endpoint guard in Quick-connect (one connection per server per IP).
