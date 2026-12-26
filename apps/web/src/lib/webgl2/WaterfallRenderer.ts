@@ -426,14 +426,26 @@ export class WaterfallRenderer {
    *  remap (retroactive — no baked seam); otherwise map row 0 only. */
   private remapAndUpload(dispRange: { minDb: number; maxDb: number }): void {
     const gl = this.gl;
-    const range = dispRange.maxDb - dispRange.minDb;
     const needsRemap =
       this.lastRemapRange === null ||
       Math.abs(dispRange.minDb - this.lastRemapRange.minDb) > 0.35 ||
       Math.abs(dispRange.maxDb - this.lastRemapRange.maxDb) > 0.35;
     const count = needsRemap ? this.cfg.historyRows * this.binCount : this.binCount;
+    // Slice-143 (external review): on the row-0-only path the float
+    // history already scrolled (pushRowFloats) but the upload buffer
+    // had not — rows 1+ stayed frozen until the next full remap
+    // (masked by frequent ranger drift). Scroll the upload buffer
+    // too, and colour the new row with the SAME range the older
+    // rows were mapped with (lastRemapRange), so the seam-free
+    // single-range invariant holds between remaps.
+    const mapRange = needsRemap ? dispRange : this.lastRemapRange!;
+    if (!needsRemap) {
+      const rowBytes = this.binCount * 4;
+      this.uploadBuffer.copyWithin(rowBytes, 0, (this.cfg.historyRows - 1) * rowBytes);
+    }
+    const range = mapRange.maxDb - mapRange.minDb;
     for (let i = 0; i < count; i++) {
-      const v = mapDbToLutIndex(this.historyFloat[i], dispRange.minDb, range);
+      const v = mapDbToLutIndex(this.historyFloat[i], mapRange.minDb, range);
       const o = i * 4;
       this.uploadBuffer[o] = v;
       this.uploadBuffer[o + 1] = v;

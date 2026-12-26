@@ -2291,6 +2291,21 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 143
+Agent: Muse Spark (build mode)
+Task: Apply external-review waterfall fixes (Claude diff on the waterfall bundle).
+
+Work Log:
+- User pasted a review diff of the waterfall bundle; all three hunks verified against our code and applied:
+  1. WaterfallRenderer.remapAndUpload non-remap path: float history scrolled in pushRowFloats but uploadBuffer didn't — rows 1+ froze until the next full remap (range drift >0.35 dB), masked by constant AutoRanger drift. Fix: copyWithin uploadBuffer to scroll rows down; colour new row with lastRemapRange (single-range invariant between remaps).
+  2. WaterfallViz worker path: nothing ever posted {kind:'resize'} — worker canvas stuck at transfer size, dockview drags stretched it. Fix: ResizeObserver posts DPR pixel size.
+  3. render-worker resize(): canvas.width assignment clears; added renderNow() redraw.
+- Verified headless: scroll pair 4 s apart shows streaks descending through older rows; viewport shrink renders correctly (no blank/stretch).
+
+Stage Summary:
+- Web: 358 passed, tsc/eslint clean (web-test image). Live stack redeployed healthy.
+
+---
 Task ID: 142
 Agent: Muse Spark (build mode)
 Task: Stop SharedWorker reconnect loop on terminal close codes (4401).

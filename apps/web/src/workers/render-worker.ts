@@ -107,6 +107,7 @@ class RenderHost {
     if (canvas.height !== height) canvas.height = height;
     // resize() also re-asserts the GL viewport to match the new size.
     this.renderer.resize();
+    this.renderer.renderNow(); // resizing clears the canvas (slice-143)
   }
 
   dispose(): void {

@@ -118,6 +118,19 @@ function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
 
     if (worker) {
       setUsingWorker(true);
+      // Slice-143 (external review): the worker can't see layout, so
+      // send it the real pixel size — previously nothing ever posted
+      // 'resize' and dockview panel drags stretched the worker canvas.
+      const ro = new ResizeObserver(() => {
+        const dpr = window.devicePixelRatio || 1;
+        const width = Math.floor(canvasRef!.clientWidth * dpr);
+        const height = Math.floor(canvasRef!.clientHeight * dpr);
+        if (width > 0 && height > 0) {
+          worker?.postMessage({ kind: 'resize', width, height });
+        }
+      });
+      ro.observe(canvasRef);
+      onCleanup(() => ro.disconnect());
       // Worker path: forward FFT frames as transferable Float32Arrays.
       const session = receiverRegistry.getOrCreate(props.receiverId);
       // Latest axis for the crosshair lookup (mirrors what the worker-side

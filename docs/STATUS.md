@@ -216,6 +216,13 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-135: session FFT ring (512) hydrates waterfall panels on
    remount — history survives tab switches instead of regrowing
    from empty (headless-verified).
+   Slice-143: external-review waterfall fixes (Claude diff on the
+   bundle) — upload-buffer scroll on the row-0-only remap path
+   (rows 1+ previously froze between remaps, masked by ranger
+   drift) + single-range mapping between remaps; worker-path
+   ResizeObserver posts real pixel sizes (panel drags no longer
+   stretch the worker canvas); renderNow after worker resize.
+   Headless-verified (scroll pair + viewport resize).
    Slice-140/141/142: audit v2 (`docs/code-audit-2026-12-v2.md`)
    + two live-forensics fixes — worker error-frame dispatch
    (141, was misrouted as metadata → parse-error beacons) and
