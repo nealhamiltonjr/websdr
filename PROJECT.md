@@ -402,6 +402,14 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Teacher corpus + demod chunk fixes 2026-12-26 (slices 115/116):
+  fixed CW/RTTY demodulators corrupting under production chunked
+  feeds (RTTY partial-window discard; CW first-batch-median floor
+  poisoning). Generated `datasets/teacher-corpus.jsonl` (155
+  synthetic CW/RTTY records, ground-truth teachers, SNR sweep) via
+  `scripts/generate_teacher_dataset.py`; export pipeline verified
+  and corpus loaded into the live dataset (status shows 155
+  examples). Student training unblocked pending a trainer.
 - [x] Kiwi fork dialect (ZynqSDR/Web-888) 2026-12-26 (slice-113):
   `/VER` maj!=1 → `/kiwi/<ts>/SND` path, SERVER DE greeting-led burst
   on badp=0, 20-byte SND packets with BE int16 IQ at server

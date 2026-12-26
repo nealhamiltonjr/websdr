@@ -2053,6 +2053,21 @@ Stage Summary:
 - Docs-only commit; no code/config changed. Live verified GET /api/auth/status → {"enabled":false} before pinning. Auth tests unaffected (853→854 suite includes them).
 
 ---
+Task ID: 116
+Agent: Muse Spark (build mode)
+Task: Synthetic teacher corpus (student-training unblock) — CW/RTTY ground-truth pairs.
+
+Work Log:
+- scripts/generate_teacher_dataset.py: synthesizes keyed-tone CW (15/20/25 WPM) and 45.45-baud FSK RTTY at SNR −12…+20 dB (AWGN, seeded), decodes with the app's own plugins in production-sized 1024-sample chunks, writes ai_teacher-schema JSONL (text=decode, teacher=ground truth, model="synthetic-ground-truth", 3 noise-only "(no signal)" negatives).
+- Corpus: 155 deduped records (CW 119, RTTY 36; 108 exact-match; low-SNR pairs fragments with intended text). datasets/README.md documents provenance + honest limits (AWGN only, 2 modes).
+- Verified end-to-end: build_teacher_dataset.py export (155→155 deduped), corpus copied into live container dataset path → GET /api/ai/teacher/status shows examples=155 by_decoder cw/rtty (teacher still honestly enabled=false/configured=false — no provider key).
+- Generator debugging surfaced slice-115's chunk-boundary demodulator bugs (fixed there first; corpus decodes depend on it).
+
+Stage Summary:
+- Server: 856 passed, 1 skipped, ruff clean (incl. script). Web unchanged (312).
+- Student training now unblocked on data; trainer itself remains future work.
+
+---
 Task ID: 103
 Agent: Muse Spark (build mode)
 Task: Duplicate-endpoint guard in Quick-connect (one connection per server per IP).
