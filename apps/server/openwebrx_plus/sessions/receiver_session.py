@@ -27,10 +27,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import hashlib
 import json
+import math
 import struct
 import time
+import wave
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -105,6 +106,17 @@ AUDIO_SAMPLE_RATE = 8000  # Hz, mono Int16 PCM
 # `AI_DSP_MODES_AVAILABLE` was flipped to True in slice-10.
 DSP_MODES = ("raw", "classic", "ai", "cascade")
 AI_DSP_MODES_AVAILABLE = True
+
+
+def _fnv1a32(text: str) -> int:
+    """FNV-1a 32-bit hash — wire receiverIdHash (slice-126; the frontend
+    worker recomputes it to verify frames belong to their socket's
+    receiver before fan-out)."""
+    h = 2166136261
+    for b in text.encode("utf-8"):
+        h ^= b
+        h = (h * 16777619) & 0xFFFFFFFF
+    return h
 
 
 def _deepfilternet_enabled() -> bool:
@@ -183,6 +195,16 @@ class ReceiverSession:
     _subscribers: list[asyncio.Queue[bytes | str]] = field(default_factory=list, init=False)
     _stream_task: asyncio.Task[None] | None = field(default=None, init=False)
     _receiver_id_hash: int = field(default=0, init=False)
+    # Slice-126: FFT display auto-level (EMA dB offset applied at pack).
+    _fft_level_offset: float = field(default=0.0, init=False, repr=False)
+    # Slice-126: debug audio tap state (see start/stop_audio_tap).
+    _tap_wave: Any = field(default=None, init=False, repr=False)
+    _tap_path: Path | None = field(default=None, init=False, repr=False)
+    _tap_frames: int = field(default=0, init=False, repr=False)
+    _tap_samples: int = field(default=0, init=False, repr=False)
+    _tap_clicks: int = field(default=0, init=False, repr=False)
+    _tap_prev: int = field(default=0, init=False, repr=False)
+    _tap_rate: int = field(default=0, init=False, repr=False)
     _fft_chain: FftChain | None = field(default=None, init=False)
     _audio_chain: AudioChain | None = field(default=None, init=False)
     # Slice-7: IQ preprocessor (notch + noise blanker). Built alongside
@@ -224,9 +246,9 @@ class ReceiverSession:
     _opus_encoder: OpusEncoder | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
-        # Stable hash of the receiver_id (32-bit, for wire format).
-        h = hashlib.md5(self.receiver_id.encode("utf-8")).digest()
-        self._receiver_id_hash = int.from_bytes(h[:4], "little")
+        # Stable hash of the receiver_id (32-bit FNV-1a, for wire format;
+        # slice-126 — frontend worker verifies it per frame).
+        self._receiver_id_hash = _fnv1a32(self.receiver_id)
         if (
             self.fft_size < 256
             or self.fft_size > 65536
@@ -631,6 +653,8 @@ class ReceiverSession:
                                 else:
                                     arr = np.asarray(pcm, dtype="<i2").copy()
                                 pcm = self._ai_denoiser.feed(arr)
+                            if self._tap_wave is not None:
+                                self._tap_write(pcm, audio_frame.sample_rate)
                             for wire in self._pack_audio_frames(pcm):
                                 await self._broadcast(wire)
             # Loop ended without cancellation: the source/hub closed underneath
@@ -729,6 +753,66 @@ class ReceiverSession:
             self.center_freq = freq
             return True
         return False
+
+    # ------------------------------------------------------------------
+    # Debug audio tap (slice-126): WAV of exactly what we send the
+    # browser for this receiver, for pop/crackle forensics.
+    # ------------------------------------------------------------------
+
+    def start_audio_tap(self, recordings_dir: Path) -> Path:
+        """Start recording post-denoise PCM to a WAV (idempotent)."""
+        if self._tap_wave is not None and self._tap_path is not None:
+            return self._tap_path
+        tap_dir = Path(recordings_dir) / "debug-taps"
+        tap_dir.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y%m%dT%H%M%S", time.gmtime())
+        path = tap_dir / f"{self.receiver_id}-{stamp}.wav"
+        self._tap_wave = wave.open(str(path), "wb")  # noqa: SIM115 — long-lived tap, closed in stop_audio_tap
+        self._tap_path = path
+        self._tap_frames = 0
+        self._tap_samples = 0
+        self._tap_clicks = 0
+        self._tap_prev = 0
+        self._tap_rate = 0
+        log.info("audio tap started", receiver_id=self.receiver_id, path=str(path))
+        return path
+
+    def stop_audio_tap(self) -> dict[str, Any]:
+        """Finalize the tap WAV; returns stats (path never None-guarded)."""
+        if self._tap_wave is None:
+            return {"path": None, "frames": 0, "samples": 0, "clicks": 0, "duration_s": 0.0}
+        self._tap_wave.close()
+        self._tap_wave = None
+        stats = {
+            "path": str(self._tap_path),
+            "frames": self._tap_frames,
+            "samples": self._tap_samples,
+            "clicks": self._tap_clicks,
+            "duration_s": round(self._tap_samples / self._tap_rate, 2)
+            if self._tap_rate
+            else 0.0,
+        }
+        log.info("audio tap stopped", receiver_id=self.receiver_id, **stats)
+        return stats
+
+    def _tap_write(self, pcm: Any, rate: int) -> None:
+        if self._tap_wave is None:
+            return
+        arr = np.frombuffer(pcm, dtype="<i2") if isinstance(pcm, memoryview) else np.asarray(pcm, dtype="<i2")
+        if self._tap_rate == 0 and arr.size:
+            self._tap_rate = int(rate)
+            self._tap_wave.setnchannels(1)
+            self._tap_wave.setsampwidth(2)
+            self._tap_wave.setframerate(self._tap_rate)
+        if arr.size:
+            # Click detector: |Δsample| > half full-scale between
+            # consecutive samples (incl. across frame boundaries).
+            joined = np.concatenate([[self._tap_prev], arr.astype(np.int32)])
+            self._tap_clicks += int(np.count_nonzero(np.abs(np.diff(joined)) > 16384))
+            self._tap_prev = int(arr[-1])
+            self._tap_wave.writeframes(arr.astype("<i2").tobytes())
+            self._tap_samples += int(arr.size)
+        self._tap_frames += 1
 
     async def set_mode(self, mode: str) -> bool:
         """Handle a setMode control command. Returns True if applied.
@@ -1060,6 +1144,27 @@ class ReceiverSession:
         pycsdr's FftSwap). Remote display frames pass the same values as
         float32 ndarrays.
         """
+        # Slice-126: auto-level — Kiwi-class sources arrive ~15-40 dB
+        # hotter than the display range (median bin above max_db →
+        # saturated waterfall). Track the median with a slow EMA and
+        # shift bins so the median sits just above mid-range.
+        arr = (
+            np.frombuffer(bins, dtype="<f4")
+            if isinstance(bins, memoryview)
+            else np.asarray(bins, dtype=np.float32)
+        )
+        if arr.size:
+            median = float(np.median(arr))
+            if math.isfinite(median):
+                target = (float(self.min_db) + float(self.max_db)) / 2.0 + 8.0
+                self._fft_level_offset += (
+                    target - (median + self._fft_level_offset)
+                ) * 0.05
+                self._fft_level_offset = max(
+                    -80.0, min(80.0, self._fft_level_offset)
+                )
+        if self._fft_level_offset:
+            arr = arr + np.float32(self._fft_level_offset)
         header = struct.pack(
             _HEADER_PACK_FMT,
             FFT_HEADER_MAGIC,
@@ -1073,7 +1178,7 @@ class ReceiverSession:
             float(self.max_db),
             self.fft_size,
         )
-        return header + self._quantize_bins(bins)
+        return header + self._quantize_bins(arr)
 
     def _pack_secondary_fft_frame(
         self, frame: RemoteSecondaryFftFrame, seq: int, sample_index: int

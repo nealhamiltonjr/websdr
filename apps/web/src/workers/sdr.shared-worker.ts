@@ -56,6 +56,28 @@ const workerScope = self as unknown as SharedWorkerScope;
 
 const subscriptions = new Map<string, Set<MessagePort>>();
 const sockets = new Map<string, WebSocket>();
+
+/** FNV-1a 32-bit of the receiver id — must match the server's wire
+ *  receiverIdHash (slice-126). Frames whose header hash doesn't match
+ *  this socket's receiver are dropped (wrong-worker enforcement). */
+function fnv1a32(text: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i) & 0xff;
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h;
+}
+const expectedHash = new Map<string, number>();
+
+function expectedHashFor(receiverId: string): number {
+  let h = expectedHash.get(receiverId);
+  if (h === undefined) {
+    h = fnv1a32(receiverId);
+    expectedHash.set(receiverId, h);
+  }
+  return h;
+}
 // Slice-125: reconnect bookkeeping. A dead socket with live
 // subscriptions tentatively froze that receiver's panels forever
 // (one transient close at 04:44 left Heppen stale while the server
@@ -182,6 +204,18 @@ function openSocket(receiverId: string): void {
       }
       const magic = new DataView(buf).getUint32(0, true);
       if (magic === FFT_HEADER_MAGIC) {
+        // Slice-126 routing enforcement: the frame's receiverIdHash
+        // must match this socket's receiver, else it's misrouted
+        // data (wrong panel would render another receiver's RF).
+        const frameHash = new DataView(buf).getUint32(8, true);
+        if (frameHash !== expectedHashFor(receiverId)) {
+          beacon('warning', `FFT hash mismatch dropped for ${receiverId}`, {
+            receiverId,
+            frameHash,
+            expected: expectedHashFor(receiverId),
+          });
+          return;
+        }
         fanout(receiverId, { type: 'fft', receiverId, data: buf });
       } else if (magic === AUDIO_HEADER_MAGIC) {
         fanout(receiverId, { type: 'audio', receiverId, data: buf });

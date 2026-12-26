@@ -402,6 +402,13 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] FFT auto-level + hash enforcement + audio tap 2026-12-26
+  (slice-126): session EMA normalization puts every source's bins
+  mid-display-range (Kiwi median −16.7 → −51.7 dB); FNV-1a
+  receiverIdHash verified per frame in the SharedWorker (misrouted
+  frames dropped+beaconed); server audio tap endpoint records sent
+  PCM to WAV (analysis: continuous, no frame-boundary clicks —
+  pops are browser jitter / real static).
 - [x] Frontend multi-receiver routing fixes 2026-12-26 (slice-125):
   SharedWorker auto-reconnect (was: one socket death froze panels/
   audio forever), AudioPlayer reset on receiver switch (seq-splice

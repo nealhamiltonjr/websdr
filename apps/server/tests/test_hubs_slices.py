@@ -123,6 +123,48 @@ async def test_vfo_tap_quota_enforced_at_create(monkeypatch: pytest.MonkeyPatch)
         await destroy_session(parent.receiver_id)
 
 
+def test_audio_tap_records_wav(client: TestClient) -> None:
+    """Slice-126: debug audio tap records sent PCM to a WAV with stats."""
+    from pathlib import Path as _Path
+
+    client.__enter__()
+    r = client.post(
+        "/api/receivers",
+        json={
+            "receiver_id": "rx-tap",
+            "source_type": "simulated",
+            "source_kwargs": {
+                "signal_set": "ham_band",
+                "realtime": True,
+                "sample_rate": 240_000,
+            },
+            "center_freq": 7_100_000,
+            "sample_rate": 240_000,
+            "mode": "USB",
+        },
+    )
+    assert r.status_code == 201, r.text
+    wav_path = None
+    try:
+        start = client.post("/api/debug/audio-tap/rx-tap/start")
+        assert start.status_code == 200, start.text
+        time.sleep(1.5)
+        stop = client.post("/api/debug/audio-tap/rx-tap/stop")
+        assert stop.status_code == 200, stop.text
+        stats = stop.json()
+        assert stats["frames"] > 0
+        assert stats["samples"] > 0
+        wav_path = _Path(stats["path"])
+        assert wav_path.exists() and wav_path.stat().st_size > 44
+        # Idempotent stop: second call reports zero frames, no crash.
+        again = client.post("/api/debug/audio-tap/rx-tap/stop")
+        assert again.json()["frames"] == 0
+    finally:
+        if wav_path is not None:
+            wav_path.unlink(missing_ok=True)
+        client.delete("/api/receivers/rx-tap")
+
+
 def test_out_of_span_tune_rejected_for_hub_parent(client: TestClient) -> None:
     """Slice-124: legacy-path tuning beyond the hub capture span is
     rejected (center unchanged) instead of demodulating garbage;

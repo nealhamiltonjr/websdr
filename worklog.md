@@ -2188,6 +2188,21 @@ Work Log:
 Stage Summary:
 - Server: 880 passed, 1 skipped, ruff/mypy clean. Web: 316 passed, tsc clean.
 - Live: heppen default-config streaming 30 s post-redeploy (325 FFT frames). User session was disconnected during redeploy (coordinated).
+
+---
+Task ID: 126
+Agent: Muse Spark (build mode)
+Task: FFT auto-level normalization, receiverIdHash enforcement, server-side audio tap.
+
+Work Log:
+- Diagnosis (WS tap on the user's live Heppen session + rx-default): routing/hash OK (MD5 verified 11/0, 13/0) but Heppen bin median −16.7 dB sat ABOVE the −20 dB display max → saturated red waterfall + pegged flat spectrum. rx-default median −31 dB rendered fine. Cause: hot Kiwi gain staging vs fixed display range.
+- Fix: ReceiverSession._pack_fft_frame EMA-normalizes bins (median → mid-range+8, ±80 dB clamp, 0.05/frame). Live recheck: heppen median −51.7, rx-default −52.7.
+- Hash: MD5→FNV-1a32 (server + worker, trivially computable in TS); worker verifies per FFT frame against its socket's receiverId, drops+beacons mismatches. Secondary frames unaffected (remote-scaled, skipped by worker already).
+- Audio tap: POST /api/debug/audio-tap/{id}/start|stop records post-denoise PCM to WAV under recordings/debug-taps with click stats. Live 15 s tap on heppen 80 m: RMS 0.246 continuous static, boundary |diff| ratio 0.94× overall (no frame clicks), no dropouts — server audio is clean; user-heard pops = browser jitter-buffer scheduling and/or real static crashes. Tap WAV retained in volume for follow-up listening tests.
+
+Stage Summary:
+- Server: 883 passed, 1 skipped, ruff/mypy clean. Web: 316 passed (tsc clean).
+- Live: heppen streaming post-fix with normalized levels; tap verified end-to-end.
 - Bundle for Claude: /tmp/opencode/heppen-bundle.zip (README with both attempts, full logs, /status+/VER captures, kiwi.py + tests + probe + diff).
 
 Stage Summary:

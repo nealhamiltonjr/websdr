@@ -290,6 +290,31 @@ def register_settings_and_debug_routes(app: FastAPI) -> None:
             buf.add_client_event(event.level, event.component, event.message, event.fields)
         return {"accepted": len(batch.events)}
 
+    # --- Debug audio tap (slice-126) ------------------------------------
+    # Records exactly the PCM the server sends a browser for one
+    # receiver, for pop/crackle forensics (compare tap vs IQ-side
+    # analysis to isolate server vs browser-scheduling artifacts).
+
+    @app.post("/api/debug/audio-tap/{receiver_id}/start")
+    async def start_audio_tap(receiver_id: str) -> dict[str, Any]:
+        from ..config import Settings as _Settings
+        from ..sessions import get_session
+
+        session = get_session(receiver_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail=f"receiver not found: {receiver_id}")
+        path = session.start_audio_tap(_Settings().recordings_dir)
+        return {"receiver_id": receiver_id, "path": str(path), "recording": True}
+
+    @app.post("/api/debug/audio-tap/{receiver_id}/stop")
+    async def stop_audio_tap(receiver_id: str) -> dict[str, Any]:
+        from ..sessions import get_session
+
+        session = get_session(receiver_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail=f"receiver not found: {receiver_id}")
+        return {"receiver_id": receiver_id, **session.stop_audio_tap()}
+
     @app.get("/api/debug/export")
     async def export_debug_logs() -> PlainTextResponse:
         """Export all captured log entries as newline-delimited JSON.

@@ -119,6 +119,36 @@ class TestIqHub:
         with pytest.raises(StopAsyncIteration):
             await asyncio.wait_for(gen.__anext__(), timeout=2.0)
 
+    def test_receiver_id_hash_is_fnv1a(self) -> None:
+        """Slice-126: wire hash = FNV-1a32(receiver_id) (worker-verified)."""
+        from openwebrx_plus.sessions.receiver_session import _fnv1a32
+
+        assert _fnv1a32("") == 2166136261
+        assert _fnv1a32("a") == 0xE40C292C
+        sess = ReceiverSession(
+            receiver_id="rx-hash-check", source=_make_parent()
+        )
+        assert sess._receiver_id_hash == _fnv1a32("rx-hash-check")
+
+    def test_fft_pack_auto_levels_hot_source(self) -> None:
+        """Slice-126: hot bins (median −16 dB vs −20 dB display max)
+        are EMA-shifted into range by _pack_fft_frame."""
+        import struct as _struct
+
+        sess = ReceiverSession(
+            receiver_id="rx-norm", source=_make_parent(), fft_size=1024
+        )
+        hot = np.full(1024, -16.0, dtype=np.float32)
+        frame = b""
+        for seq in range(80):
+            frame = sess._pack_fft_frame(hot, seq, seq * 1024)
+        bins = (
+            np.frombuffer(frame[56:], dtype="<i2").astype(np.float32) / 100.0
+        )
+        # Header hash + range preserved; median landed near target −52.
+        assert _struct.unpack_from("<I", frame, 8)[0] == sess._receiver_id_hash
+        assert abs(float(np.median(bins)) - (-52.0)) < 4.0
+
     async def test_pump_error_is_captured_for_sessions(self) -> None:
         """Slice-120: source spawn failures land in hub.pump_error so
         sessions surface the real message (e.g. ext_api=0 refusal)
