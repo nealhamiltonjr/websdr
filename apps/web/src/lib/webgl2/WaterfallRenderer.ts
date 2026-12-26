@@ -20,12 +20,15 @@
 import type { FFTFrame } from '../../sessions/ReceiverSession';
 import { OverlayRenderer, EMPTY_OVERLAYS, type VizOverlays } from './overlay';
 import { AutoRanger } from './autoRange';
+import { EMPTY_DB, shiftRows } from './historyShift';
 import type { FreqAxis } from '../../visualizations/freqAxis';
 import {
   FULL_VIEW,
   visibleAxis,
   type ViewWindow,
 } from '../viewWindow';
+
+export type HistoryRow = Pick<FFTFrame, 'bins' | 'centerFreq' | 'sampleRate'>;
 
 export interface WaterfallRendererConfig {
   minDb: number;
@@ -185,7 +188,9 @@ export function blendRow(
 ): void {
   for (let i = 0; i < bins.length; i++) {
     out[outOff + i] = prevRow
-      ? alpha * bins[i] + (1 - alpha) * prevRow[i]
+      ? prevRow[i] <= -190
+        ? bins[i]
+        : alpha * bins[i] + (1 - alpha) * prevRow[i]
       : bins[i];
   }
 }
@@ -226,6 +231,8 @@ export class WaterfallRenderer {
   private uploadBuffer: Uint8Array;
   private lastRemapRange: { minDb: number; maxDb: number } | null = null;
   private binCount: number = 0;
+  /** Frequency axis the stored history rows are aligned to. */
+  private historyAxis: FreqAxis | null = null;
 
   /** The backing canvas element (HTMLCanvasElement on main thread,
    *  OffscreenCanvas when running in a worker via slice-11). */
@@ -385,6 +392,7 @@ export class WaterfallRenderer {
     this.uploadBuffer = new Uint8Array(this.cfg.historyRows * binCount * 4);
     this.lastRemapRange = null;
     this.rowsWritten = 0;
+    this.historyAxis = null;
     if (this.historyTexture) gl.deleteTexture(this.historyTexture);
     this.historyTexture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.historyTexture);
@@ -403,6 +411,27 @@ export class WaterfallRenderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+
+  /** Keep stored rows at their true frequency when the tuning changes. */
+  private alignHistory(centerHz: number, sampleRateHz: number): void {
+    const prev = this.historyAxis;
+    if (!prev || prev.sampleRateHz !== sampleRateHz) {
+      if (prev) {
+        this.historyFloat.fill(EMPTY_DB);
+        this.rowsWritten = 0;
+        this.lastRemapRange = null;
+      }
+      this.historyAxis = { centerHz, sampleRateHz };
+      return;
+    }
+    const binHz = sampleRateHz / this.binCount;
+    const dx = Math.round((prev.centerHz - centerHz) / binHz);
+    if (dx === 0) return;
+    shiftRows(this.historyFloat, this.binCount, dx);
+    // Advance by whole bins only, so small tuning steps add up.
+    this.historyAxis = { centerHz: prev.centerHz - dx * binHz, sampleRateHz };
+    this.lastRemapRange = null;
   }
 
   /** Shift history down 1 row and blend-write the new frame as row 0. */
@@ -472,12 +501,14 @@ export class WaterfallRenderer {
   /** Hydrate history from a session frame ring (slice-135).
    *  Frames are oldest→newest raw dB bins. No-op if live frames have
    *  already arrived (live wins). */
-  hydrate(frames: ArrayLike<number>[]): void {
+  hydrate(frames: HistoryRow[]): void {
     if (frames.length === 0 || this.rowsWritten > 0) return;
-    this.ensureBuffer(frames[0].length);
-    if (this.binCount !== frames[0].length) return;
-    for (const f of frames) this.pushRowFloats(f);
-    const last = frames[frames.length - 1];
+    for (const f of frames) {
+      this.ensureBuffer(f.bins.length);
+      this.alignHistory(f.centerFreq, f.sampleRate);
+      this.pushRowFloats(f.bins);
+    }
+    const last = frames[frames.length - 1].bins;
     const dispRange = this.cfg.autoRange
       ? (this.ranger ??= new AutoRanger(this.cfg.minDb, this.cfg.maxDb)).update(last)
       : this.cfg;
@@ -513,6 +544,7 @@ export class WaterfallRenderer {
       const range = dispRange.maxDb - dispRange.minDb;
 
       void range;
+      this.alignHistory(frame.centerFreq, frame.sampleRate);
       this.pushRowFloats(bins);
       this.remapAndUpload(dispRange);
     } else if (!this.historyTexture) {

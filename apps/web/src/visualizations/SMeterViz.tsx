@@ -14,7 +14,8 @@
 import { createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { receiverRegistry } from '../sessions/ReceiverSession';
 import { registerViz, type VizProps } from './registry';
-import { binPowerAtHz, type FreqAxis } from './freqAxis';
+import { inSpan, passbandAround, type FreqAxis } from './freqAxis';
+import { bandPowerDb, fullScaleRefDb } from '../lib/signalLevel';
 
 export interface SMeterConfig {
   /** Show analog needle style in addition to numeric. */
@@ -62,29 +63,28 @@ function SMeterViz(props: VizProps): import('solid-js').JSX.Element {
     let lastFrame: { axis: FreqAxis; bins: Float32Array } | null = null;
 
     const recompute = () => {
+      if (lastFrame === null) return;
+      const meta = session.getCurrentMetadata();
       const c = cal();
       const offset = c?.measured ? c.offsetDb : 0;
-      // Linked readout: if a cursor is active AND it falls inside the
-      // last FFT frame's axis span, read the bin value at that frequency.
-      if (lastCursor !== null && lastFrame !== null) {
-        const v = binPowerAtHz(lastFrame.axis, lastFrame.bins, lastCursor);
-        if (v !== null) {
-          setRms(v + offset);
-          setSignal(levelToSUnits(v + offset));
-          setSource('cursor');
-          return;
-        }
-      }
-      // Fallback: mean dBFS across the whole span (the original behavior).
-      if (lastFrame !== null) {
-        const bins = lastFrame.bins;
-        let total = 0;
-        for (let i = 0; i < bins.length; i++) total += bins[i];
-        const medianDb = bins.length > 0 ? total / bins.length : -100;
-        setRms(medianDb + offset);
-        setSignal(levelToSUnits(medianDb + offset));
-      }
-      setSource('tuned');
+      const { axis, bins } = lastFrame;
+      // Remote display frames are already scaled by the upstream server.
+      const ref =
+        String(meta?.source.type) === 'openwebrx_remote' ? 0 : fullScaleRefDb(bins.length);
+      // Power in the mode's passband, at the cursor if there is one,
+      // otherwise at the tuned frequency.
+      const read = (hz: number): number | null => {
+        const [lo, hi] = passbandAround(meta?.mode, hz);
+        return bandPowerDb(bins, axis.centerHz, axis.sampleRateHz, lo, hi);
+      };
+      const atCursor =
+        lastCursor !== null && inSpan(axis, lastCursor) ? read(lastCursor) : null;
+      const v = atCursor ?? read(meta?.frequency ?? axis.centerHz);
+      if (v === null) return;
+      const level = v - ref + offset;
+      setRms(level);
+      setSignal(levelToSUnits(level));
+      setSource(atCursor !== null ? 'cursor' : 'tuned');
     };
 
     const unsubFft = session.fftStream.subscribe((frame) => {

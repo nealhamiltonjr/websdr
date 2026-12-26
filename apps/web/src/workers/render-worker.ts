@@ -35,7 +35,7 @@
 
 import type { VizOverlays } from '../lib/webgl2/overlay';
 import { WaterfallRenderer } from '../lib/webgl2/WaterfallRenderer';
-import type { WaterfallRendererConfig } from '../lib/webgl2/WaterfallRenderer';
+import type { HistoryRow, WaterfallRendererConfig } from '../lib/webgl2/WaterfallRenderer';
 
 // ---------------------------------------------------------------------------
 // Wire protocol — the message types both threads agree on.
@@ -43,7 +43,7 @@ import type { WaterfallRendererConfig } from '../lib/webgl2/WaterfallRenderer';
 
 export type RenderWorkerMessage =
   | { kind: 'init'; canvas: OffscreenCanvas; config: WaterfallRendererConfig }
-  | { kind: 'hydrate'; frames: Float32Array[] }
+  | { kind: 'hydrate'; frames: HistoryRow[] }
   | { kind: 'fft'; bins: Float32Array; centerFreq: number; sampleRate: number }
   | { kind: 'overlays'; overlays: VizOverlays }
   | { kind: 'view'; lo: number; hi: number }
@@ -116,7 +116,7 @@ class RenderHost {
   }
 
   /** Slice-135: seed history from the session frame ring (remount). */
-  hydrate(frames: Float32Array[]): void {
+  hydrate(frames: HistoryRow[]): void {
     this.renderer?.hydrate(frames);
   }
 

@@ -130,37 +130,15 @@ class TestIqHub:
         )
         assert sess._receiver_id_hash == _fnv1a32("rx-hash-check")
 
-    def test_fft_pack_auto_levels_hot_source(self) -> None:
-        """Slice-126: hot bins (median −16 dB vs −20 dB display max)
-        are EMA-shifted into range by _pack_fft_frame."""
-        import struct as _struct
-
+    def test_fft_pack_sends_true_levels(self) -> None:
+        """Bins reach the browser unshifted, so level readings are real."""
         sess = ReceiverSession(
-            receiver_id="rx-norm", source=_make_parent(), fft_size=1024
+            receiver_id="rx-levels", source=_make_parent(), fft_size=1024
         )
-        hot = np.full(1024, -16.0, dtype=np.float32)
-        frame = b""
-        for seq in range(80):
-            frame = sess._pack_fft_frame(hot, seq, seq * 1024)
-        bins = (
-            np.frombuffer(frame[56:], dtype="<i2").astype(np.float32) / 100.0
-        )
-        # Header hash + range preserved; median landed near the
-        # slice-128 target (min + 30% of range = −76).
-        assert _struct.unpack_from("<I", frame, 8)[0] == sess._receiver_id_hash
-        assert abs(float(np.median(bins)) - (-76.0)) < 4.0
-
-    def test_fft_pack_primes_level_on_first_frame(self) -> None:
-        """Slice-137: first frame is already levelled (no hot ramp)."""
-        sess = ReceiverSession(
-            receiver_id="rx-prime", source=_make_parent(), fft_size=1024
-        )
-        hot = np.full(1024, -16.0, dtype=np.float32)
-        frame = sess._pack_fft_frame(hot, 0, 0)
-        bins = (
-            np.frombuffer(frame[56:], dtype="<i2").astype(np.float32) / 100.0
-        )
-        assert abs(float(np.median(bins)) - (-76.0)) < 1.0
+        for level in (-16.0, -90.0):
+            frame = sess._pack_fft_frame(np.full(1024, level, dtype=np.float32), 0, 0)
+            bins = np.frombuffer(frame[56:], dtype="<i2").astype(np.float32) / 100.0
+            assert np.allclose(bins, level, atol=0.01)
 
     async def test_pump_error_is_captured_for_sessions(self) -> None:
         """Slice-120: source spawn failures land in hub.pump_error so

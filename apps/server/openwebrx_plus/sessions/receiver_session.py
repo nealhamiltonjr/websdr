@@ -28,7 +28,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-import math
 import struct
 import time
 import wave
@@ -195,9 +194,6 @@ class ReceiverSession:
     _subscribers: list[asyncio.Queue[bytes | str]] = field(default_factory=list, init=False)
     _stream_task: asyncio.Task[None] | None = field(default=None, init=False)
     _receiver_id_hash: int = field(default=0, init=False)
-    # Slice-126: FFT display auto-level (EMA dB offset applied at pack).
-    _fft_level_offset: float = field(default=0.0, init=False, repr=False)
-    _fft_level_primed: bool = field(default=False, init=False, repr=False)
     # Slice-126: debug audio tap state (see start/stop_audio_tap).
     _tap_wave: Any = field(default=None, init=False, repr=False)
     _tap_path: Path | None = field(default=None, init=False, repr=False)
@@ -1145,41 +1141,13 @@ class ReceiverSession:
         pycsdr's FftSwap). Remote display frames pass the same values as
         float32 ndarrays.
         """
-        # Slice-126: auto-level — Kiwi-class sources arrive ~15-40 dB
-        # hotter than the display range (median bin above max_db →
-        # saturated waterfall). Track the median with a slow EMA and
-        # shift bins so the median sits just above mid-range.
+        # Bins go out at their true level. Display leveling belongs to the
+        # browser (AutoRanger); shifting here broke level readings.
         arr = (
             np.frombuffer(bins, dtype="<f4")
             if isinstance(bins, memoryview)
             else np.asarray(bins, dtype=np.float32)
         )
-        if arr.size:
-            median = float(np.median(arr))
-            if math.isfinite(median):
-                # Slice-128: sit the median at min+30% of range (laminar
-                # dark floor, signals pop above it — reference-client
-                # look) instead of mid-scale+8 (washed-out noise).
-                target = float(self.min_db) + 0.30 * (
-                    float(self.max_db) - float(self.min_db)
-                )
-                if not self._fft_level_primed:
-                    # Slice-137: snap on the first frame instead of
-                    # EMA-converging from 0 — the old start left
-                    # ~100 hot frames that hydration replayed as a
-                    # saturated yellow band at the bottom of young
-                    # waterfalls.
-                    self._fft_level_offset = target - median
-                    self._fft_level_primed = True
-                else:
-                    self._fft_level_offset += (
-                        target - (median + self._fft_level_offset)
-                    ) * 0.05
-                self._fft_level_offset = max(
-                    -120.0, min(120.0, self._fft_level_offset)
-                )
-        if self._fft_level_offset:
-            arr = arr + np.float32(self._fft_level_offset)
         header = struct.pack(
             _HEADER_PACK_FMT,
             FFT_HEADER_MAGIC,

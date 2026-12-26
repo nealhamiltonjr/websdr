@@ -37,5 +37,10 @@ else
     echo "[run-server-tests]          using $PY (make sure pycsdr is importable)." >&2
 fi
 
+# The .cf32 fixtures are gitignored; build them on a fresh clone.
+if [ ! -f "$SERVER_DIR/fixtures/iq/hf_20m_evening.cf32" ]; then
+    "$PY" "$REPO_ROOT/scripts/generate_iq_fixtures.py"
+fi
+
 cd "$SERVER_DIR"
 exec "$PY" -m pytest "$@"

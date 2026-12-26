@@ -9,7 +9,9 @@ services:
       dockerfile: Dockerfile
       target: runtime
     ports:
-      - "8073:8073"
+      # Auth is off until you create the first token (docs/AUTH.md).
+      # Set OPENWEBRX_BIND=127.0.0.1 to keep the port on this machine only.
+      - "${OPENWEBRX_BIND:-0.0.0.0}:8073:8073"
     environment:
       - OPENWEBRX_HOST=0.0.0.0
       - OPENWEBRX_PORT=8073

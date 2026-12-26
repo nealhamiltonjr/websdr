@@ -156,7 +156,7 @@ function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
       // (tab switches) restore history instead of regrowing from 0.
       const hist = session.getFftHistory();
       if (hist.length > 0) {
-        worker?.postMessage({ kind: 'hydrate', frames: hist });
+        worker?.postMessage({ kind: 'hydrate', frames: [...hist] });
       }
       onCleanup(() => {
         unsub();

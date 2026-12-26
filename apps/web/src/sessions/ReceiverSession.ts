@@ -70,7 +70,7 @@ export class ReceiverSession {
   private cursor: CursorState | null = null;
   /** Recent FFT frames (oldest→newest) for waterfall hydration after
    *  panel remounts (slice-135). Capped — see ingestFFT. */
-  private fftHistory: Float32Array[] = [];
+  private fftHistory: FFTFrame[] = [];
   /**
    * Optional forward sink for cross-window cursor broadcast (slice-6.3).
    *
@@ -92,13 +92,13 @@ export class ReceiverSession {
 
   /** Called by the SharedWorker bridge when an FFT frame arrives. */
   ingestFFT(frame: FFTFrame): void {
-    this.fftHistory.push(frame.bins);
+    this.fftHistory.push(frame);
     if (this.fftHistory.length > 512) this.fftHistory.shift();
     this.fftStream.emit(frame);
   }
 
-  /** Recent FFT bin rows (oldest→newest) for panel hydration. */
-  getFftHistory(): readonly Float32Array[] {
+  /** Recent FFT frames (oldest→newest) for panel hydration. */
+  getFftHistory(): readonly FFTFrame[] {
     return this.fftHistory;
   }
 
