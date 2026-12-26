@@ -2261,6 +2261,21 @@ Stage Summary:
 - Verification harness retained at /tmp/opencode/shot (websdr-shot image) for future visual regression checks.
 
 ---
+Task ID: 132
+Agent: Muse Spark (build mode)
+Task: Waterfall clarity — float history remap, floor-anchored auto-range, row blending.
+
+Work Log:
+- User reference screenshots showed the defect precisely: hard horizontal seam mid-waterfall (dark above, bright speckle below) + washed-out noisy background vs reference clients' dark floor with crisp signal streaks.
+- Root causes: (1) rows bake the then-active display range into 8-bit LUT indices at write time — AutoRanger glides left a permanent seam. (2) AutoRanger symmetric [p5-4,p99+4] hug with 30 dB min width put the noise median mid-scale (bright speckle everywhere). (3) No temporal smoothing: per-bin independent noise each row.
+- Fixes: float32 history buffer; rows remapped through the CURRENT range on upload (full remap only when range drifted >0.35 dB, else row 0 only — no seam, retroactive); temporal blend 0.6/0.4 against previous row in float domain; AutoRanger floor-anchored targets (min=p5-6, ≥45 dB headroom, ≤90 dB wide) shared by waterfall+spectrum.
+- Verified via headless Chromium drive of the real UI (heppen 80m): full-height structured waterfall on both receivers, dark floor, visible carriers, spectrum peaks, no seam/block. Test receiver deleted after verification.
+
+Stage Summary:
+- Web: 326 passed (29 files, +5 waterfallMapping tests), tsc clean. Server unchanged (883).
+- Next per plan: slice-133 AudioTerrain3D panel option.
+
+---
 Task ID: 130
 Agent: Muse Spark (build mode)
 Task: Kiwi chunk rate + dark prefill; headless-browser visual verification.

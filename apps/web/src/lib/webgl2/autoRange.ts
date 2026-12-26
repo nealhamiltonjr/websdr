@@ -1,11 +1,13 @@
-/** Auto-ranging display levels for FFT renderers (slice-131).
+/** Auto-ranging display levels for FFT renderers (slice-131/132).
  *
  *  Reference clients (TRXdeck/KiwiSDR UI) auto-scale the spectrum/
  *  waterfall dB window to the actual signal levels ("Auto" scale).
  *  A fixed −100..−20 dB window crushes contrast when a source's
- *  noise floor sits far from mid-scale. This tracker glides the
- *  window toward [p5−4, p99+4] of recent frames, width-clamped to
- *  [30, 90] dB so it neither strobes nor zooms to nothing.
+ *  noise floor sits far from mid-scale. This tracker anchors the
+ *  window FLOOR near the noise (p5−6) with ≥45 dB of headroom
+ *  (slice-132: symmetric p5/p99 hug put the median mid-scale and
+ *  made the noise texture fill the colormap — fuzzy background).
+ *  Width clamped to [45, 90] dB, EMA glide 0.08/frame.
  */
 
 export interface DbRange {
@@ -33,19 +35,13 @@ export class AutoRanger {
     const sorted = Float32Array.from(bins as ArrayLike<number>).sort();
     const p5 = sorted[Math.floor(0.05 * (n - 1))];
     const p99 = sorted[Math.floor(0.99 * (n - 1))];
-    let tMin = p5 - 4;
-    let tMax = p99 + 4;
-    // Width clamp: expand narrow windows around the midpoint,
-    // shrink over-wide ones symmetrically.
-    const width = tMax - tMin;
-    if (width < 30) {
-      const mid = (tMin + tMax) / 2;
-      tMin = mid - 15;
-      tMax = mid + 15;
-    } else if (width > 90) {
-      const mid = (tMin + tMax) / 2;
-      tMin = mid - 45;
-      tMax = mid + 45;
+    // Floor-anchored (slice-132): floor just below noise p5, at
+    // least 45 dB of headroom above it, width capped at 90 dB by
+    // raising the floor (peaks stay in frame, floor stays low).
+    let tMin = p5 - 6;
+    let tMax = Math.max(p99 + 8, tMin + 45);
+    if (tMax - tMin > 90) {
+      tMin = tMax - 90;
     }
     if (!this.ready) {
       this.range = { minDb: tMin, maxDb: tMax };

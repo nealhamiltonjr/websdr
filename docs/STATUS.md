@@ -213,6 +213,10 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-130: Kiwi default chunk 4096→1024 (scroll at full ~10 fps
    instead of ~3) + waterfall prefill darkened to t≈0.05; verified
    visually via headless Chromium (clean live waterfall/spectrum).
+   Slice-132: float waterfall history + remap-through-current-range
+   (no baked-range seam), floor-anchored AutoRanger targets, row
+   temporal blending — reference-grade dark-floor presentation,
+   headless-verified full-height structured waterfall.
    Slice-131: waterfall fill-fraction UV (young panels fill height)
    + AutoRanger display ranges in both renderers (reference-client
    contrast); headless-verified full-height structured waterfall.
