@@ -402,6 +402,13 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Kiwi policy tokens/redirect/reconnect (Claude review) 2026-12-26
+  (slice-123): `too_busy`/`down`/`exclusive_use`/`inactivity_timeout`/
+  `ip_limit`/`password_timeout`/`reason_disabled`/`kiwi_kick`/
+  mid-stream `badp` raise policy errors (never retried); `redirect`
+  followed ≤3 hops with per-hop ext_api check; opt-in backoff
+  reconnect (`auto_reconnect`); WF companion A/B-verified unnecessary
+  on heppen (4 min WF-off streaming) → default off, opt-in retained.
 - [x] Kiwi badp-before-sample_rate burst fix 2026-12-26 (slice-122):
   heppen.be trace showed burst never firing (badp=0 precedes
   sample_rate there) → stale session, 0 frames. Burst now fires on

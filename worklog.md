@@ -2143,6 +2143,22 @@ Work Log:
 - Heppen.be (stock v1.902, ext_api=4) attempt 1: session stale at 0 frames for 60 s. Connection trace showed auth ok (badp=0) then "streaming" with NO setup burst: heppen sends rx_chans/chan_no_pwd/max_camp/badp=0 before any sample_rate, and _wait_for_auth returned on badp without bursting (stock path only burst on sample_rate; burst_on_badp was fork-only).
 - Fix: _send_setup fires on badp=0 unconditionally (idempotent; sample_rate trigger kept); burst_on_badp parameter removed. Fake gains badp_first mode + regression test.
 - Attempt 2 live: burst after badp, first frame at 1.39 s, streaming at +15/+30/+60 s (681 FFT frames), deleted cleanly by tester.
+
+---
+Task ID: 123
+Agent: Muse Spark (build mode)
+Task: Claude follow-ups — WF A/B, policy tokens, redirect following, opt-in reconnect.
+
+Work Log:
+- Token names verified against served kiwi.js MSG dispatch: too_busy, exclusive_use, inactivity_timeout, ip_limit (value=mins,ip encoded), password_timeout, reason_disabled all real; kick token is `kiwi_kick` (not kick_by_admin — handled defensively under both names).
+- _handle_text: all terminal policy tokens + mid-stream non-zero badp raise _KiwiPolicyError (never auto-retried); redirect raises _KiwiRedirect with parsed (scheme,host,port); camp_disconnect stays warning-only.
+- spawn restructured: _spawn_stream per hop (ext_api gate re-runs per hop) + wrapper following ≤3 redirects (2 s apart); opt-in auto_reconnect with 5→60 s backoff on transient errors/clean ends (policy errors excluded; default off preserves slice-99 surface-error design).
+- WF A/B on heppen.be: wf_companion=false streamed a perfect 4 min (2793 FFT frames, steady rate) → companion default flipped off (opt-in retained, failure-tolerant path kept + tested explicitly).
+- Tests: direct _handle_text token matrix, redirect-follow fake (2 SND conns), auto-reconnect fake (drop-first-conn), WF-disabled path assertion.
+
+Stage Summary:
+- Server: 877 passed, 1 skipped, ruff/mypy clean. Web: 312 passed (unchanged).
+- Live: heppen WF-off 4 min streaming + default-config 25 s streaming (no WF log lines); boomerthedog/g3sdr behavior unchanged from slice-120/122.
 - Bundle for Claude: /tmp/opencode/heppen-bundle.zip (README with both attempts, full logs, /status+/VER captures, kiwi.py + tests + probe + diff).
 
 Stage Summary:

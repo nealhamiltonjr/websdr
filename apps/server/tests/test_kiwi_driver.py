@@ -46,10 +46,17 @@ class FakeKiwiServer:
         badp_value: str = "0",
         too_busy_after: int | None = None,
         badp_first: bool = False,
+        redirect_first: bool = False,
+        drop_first_conn_after: int | None = None,
+        badp_mid_stream_after: int | None = None,
     ) -> None:
         self.badp_value = badp_value
         self.badp_first = badp_first
+        self.redirect_first = redirect_first
+        self.drop_first_conn_after = drop_first_conn_after
+        self.badp_mid_stream_after = badp_mid_stream_after
         self.too_busy_after = too_busy_after
+        self._conn_no = 0
         self.messages: list[str] = []
         self.paths: list[str] = []
         self.tuned = asyncio.Event()
@@ -74,11 +81,20 @@ class FakeKiwiServer:
 
     async def _handler(self, ws: ServerConnection) -> None:
         self.paths.append(ws.request.path)
-        pump = asyncio.create_task(self._pump(ws))
+        self._conn_no += 1
+        conn_no = self._conn_no
+        pump = asyncio.create_task(self._pump(ws, conn_no))
         try:
             async for message in ws:
                 if isinstance(message, str):
                     self.messages.append(message)
+                    if message.startswith("SET auth ") and self.redirect_first and conn_no == 1:
+                        from urllib.parse import quote
+
+                        target = quote(f"http://127.0.0.1:{self.port}", safe="")
+                        await ws.send(f"MSG redirect={target}".encode())
+                        await ws.close()
+                        return
                     if message.startswith("SET auth "):
                         # Real servers announce sample_rate first (the
                         # official client fires its setup burst on it) —
@@ -106,7 +122,7 @@ class FakeKiwiServer:
             with contextlib.suppress(asyncio.CancelledError):
                 await pump
 
-    async def _pump(self, ws: ServerConnection) -> None:
+    async def _pump(self, ws: ServerConnection, conn_no: int = 1) -> None:
         await self.tuned.wait()
         await self.ar_ok.wait()
         samples = np.empty(self.frame_samples * 2, dtype=np.int16)
@@ -130,6 +146,20 @@ class FakeKiwiServer:
                 if self.too_busy_after is not None and seq >= self.too_busy_after:
                     await ws.send(b"MSG too_busy=0")
                     return
+                if (
+                    self.badp_mid_stream_after is not None
+                    and seq >= self.badp_mid_stream_after
+                ):
+                    await ws.send(b"MSG badp=5")
+                    await asyncio.sleep(0.05)
+                    return
+                if (
+                    conn_no == 1
+                    and self.drop_first_conn_after is not None
+                    and seq >= self.drop_first_conn_after
+                ):
+                    await ws.close()
+                    return
                 await asyncio.sleep(0.002)
         except ConnectionClosed:
             return
@@ -147,7 +177,11 @@ class TestKiwiSdrSource:
         await server.start()
         gen = None
         try:
-            src = KiwiSdrSource(host="127.0.0.1", port=server.port, chunk_size=512)
+            # wf_companion explicitly on here to pin its wire behavior
+            # (slice-123 made it default-off after the heppen A/B).
+            src = KiwiSdrSource(
+                host="127.0.0.1", port=server.port, chunk_size=512, wf_companion=True
+            )
             assert src.fixed_sample_rate == 12_000
             assert src.info.type == "kiwi"
 
@@ -293,6 +327,99 @@ class TestKiwiSdrSource:
             ar_oks = [m for m in server.messages if m.startswith("SET AR OK")]
             assert ar_oks.count("SET AR OK in=12000 out=12000") == 2
         finally:
+            await server.stop()
+
+    async def test_handle_text_policy_tokens_raise(self) -> None:
+        """Slice-123: terminal owner-policy tokens raise _KiwiPolicyError."""
+        from openwebrx_plus.sources.kiwi import _KiwiPolicyError
+
+        class _Conn:
+            def __init__(self) -> None:
+                self.sent: list[str] = []
+
+            async def send(self, msg: str) -> None:
+                self.sent.append(msg)
+
+        src = KiwiSdrSource(host="127.0.0.1", port=8073)
+        cases = [
+            "MSG too_busy=0",
+            "MSG too_busy=3",
+            "MSG down=1",
+            "MSG exclusive_use=1",
+            "MSG inactivity_timeout=30",
+            "MSG ip_limit=30%2C127.0.0.1",
+            "MSG password_timeout=1",
+            "MSG reason_disabled=Owner%20maintenance",
+            "MSG kiwi_kick=noise%20complaint",
+            "MSG kick_by_admin=banned",
+            "MSG badp=5",
+        ]
+        for msg in cases:
+            with pytest.raises(_KiwiPolicyError):
+                await src._handle_text(_Conn(), msg)
+
+    async def test_redirect_followed_to_target(self) -> None:
+        """Slice-123: redirect MSG → hop to target (ext_api re-checked),
+        stream resumes there."""
+        server = FakeKiwiServer(frame_samples=256, redirect_first=True)
+        await server.start()
+        gen = None
+        try:
+            src = KiwiSdrSource(host="127.0.0.1", port=server.port, chunk_size=512)
+            gen = src.spawn(center_freq=7_100_000, sample_rate=12_000)
+            chunk = await asyncio.wait_for(gen.__anext__(), timeout=10.0)
+            assert chunk.shape == (512,)
+            snd_paths = [p for p in server.paths if p.endswith("/SND")]
+            assert len(snd_paths) == 2
+        finally:
+            if gen is not None:
+                await gen.aclose()
+            await server.stop()
+
+    async def test_auto_reconnect_after_clean_drop(self) -> None:
+        """Slice-123: opt-in reconnect (backoff) after a clean server
+        close; chunks keep flowing across connections."""
+        server = FakeKiwiServer(frame_samples=256, drop_first_conn_after=4)
+        await server.start()
+        gen = None
+        try:
+            src = KiwiSdrSource(
+                host="127.0.0.1", port=server.port, chunk_size=512,
+                auto_reconnect=True, max_reconnect_attempts=3,
+            )
+            gen = src.spawn(center_freq=7_100_000, sample_rate=12_000)
+            chunks = []
+            async def _collect() -> None:
+                async for c in gen:
+                    chunks.append(c)
+                    if len(chunks) >= 3:
+                        return
+
+            await asyncio.wait_for(_collect(), timeout=25.0)
+            snd_paths = [p for p in server.paths if p.endswith("/SND")]
+            assert len(snd_paths) >= 2
+        finally:
+            if gen is not None:
+                await gen.aclose()
+            await server.stop()
+
+    async def test_wf_companion_can_be_disabled(self) -> None:
+        """Slice-123: wf_companion=False → no W/F socket opened."""
+        server = FakeKiwiServer(frame_samples=256)
+        await server.start()
+        gen = None
+        try:
+            src = KiwiSdrSource(
+                host="127.0.0.1", port=server.port, chunk_size=512,
+                wf_companion=False,
+            )
+            gen = src.spawn(center_freq=7_100_000, sample_rate=12_000)
+            await asyncio.wait_for(gen.__anext__(), timeout=5.0)
+            await asyncio.sleep(0.3)
+            assert not any(p.endswith("/W/F") for p in server.paths)
+        finally:
+            if gen is not None:
+                await gen.aclose()
             await server.stop()
 
     async def test_auth_refused_raises_with_badp_code(self) -> None:

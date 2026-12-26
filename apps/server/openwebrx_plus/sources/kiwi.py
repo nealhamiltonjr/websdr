@@ -104,6 +104,39 @@ _AUDIO_HEADER_BYTES = 4  # u16 LE seq + flags + rx-channel
 _KEEPALIVE_S = 1.0
 
 
+class _KiwiPolicyError(RuntimeError):
+    """Owner-policy / auth refusal: never auto-retry (slice-123)."""
+
+
+class _KiwiRedirect(Exception):
+    """Server asked us to continue at another receiver (redirect MSG)."""
+
+    def __init__(self, scheme: str, host: str, port: int) -> None:
+        super().__init__(f"redirect to {scheme}://{host}:{port}")
+        self.scheme = scheme
+        self.host = host
+        self.port = port
+
+
+_MAX_REDIRECT_HOPS = 3
+
+
+def _parse_redirect(value: str) -> tuple[str, str, int] | None:
+    """Parse a redirect MSG value (URL-encoded URL) → (scheme, host, port)."""
+    from urllib.parse import unquote, urlparse
+
+    try:
+        parsed = urlparse(unquote(value))
+        host = parsed.hostname
+        if not host:
+            return None
+        scheme = "wss" if parsed.scheme == "https" else "ws"
+        port = parsed.port or (443 if scheme == "wss" else 8073)
+        return scheme, host, int(port)
+    except ValueError:
+        return None
+
+
 def _parse_ext_api(status_text: str) -> int | None:
     """Extract ``ext_api=<n>`` from a Kiwi ``/status`` body (None if absent)."""
     for line in status_text.splitlines():
@@ -240,6 +273,17 @@ class KiwiSdrSource:
     iq_bandwidth: int = 0
     chunk_size: int = 4096
     connect_timeout: float = 10.0
+    # Slice-123: stock-dialect W/F companion socket (see
+    # _wf_companion_loop). A/B-verified unneeded on heppen.be (4 min
+    # WF-off streaming) — g3sdr's ~10 s deaths were ext_api=0 policy,
+    # not missing WF. Default off (less load on volunteer receivers);
+    # opt in per-receiver via source_kwargs if a server ever needs it.
+    wf_companion: bool = False
+    # Slice-123: opt-in transparent reconnect with backoff on transient
+    # failure (policy refusals never retry). Default off: sessions
+    # surface errors instead (slice-99 design).
+    auto_reconnect: bool = False
+    max_reconnect_attempts: int = 5
     info: SourceInfo = field(default_factory=lambda: SourceInfo(
         type="kiwi",
         label="KiwiSDR (remote)",
@@ -271,12 +315,24 @@ class KiwiSdrSource:
         self._snd_rate: int = 0
         self._resampler: _StreamResampler | None = None
         self._snd_iq_warned: bool = False
+        if self.max_reconnect_attempts < 0:
+            raise ValueError("max_reconnect_attempts must be >= 0")
+        # Active hop target (redirect following, slice-123): defaults to
+        # the configured endpoint; _spawn_stream updates per hop.
+        self._active_host: str = self.host
+        self._active_port: int = self.port
+        self._active_scheme: str = self._scheme
 
     @property
     def _scheme(self) -> str:
         return "wss" if self.use_tls else "ws"
 
-    async def _fetch_conn_info(self) -> tuple[str, int]:
+    def _endpoint(self) -> str:
+        return f"{self._active_host}:{self._active_port}"
+
+    async def _fetch_conn_info(
+        self, scheme: str | None = None, host: str | None = None, port: int | None = None
+    ) -> tuple[str, int]:
         """GET /VER → (connection stamp, maj version).
 
         ``maj == 1`` is vanilla KiwiSDR (``/ws/kiwi/<ts>/SND`` + official
@@ -285,9 +341,12 @@ class KiwiSdrSource:
         time + maj=1 (exactly what the Kiwi browser client does if /VER
         is unavailable).
         """
+        scheme = scheme or self._active_scheme
+        host = host or self._active_host
+        port = port or self._active_port
         try:
             async with httpx.AsyncClient(timeout=self.connect_timeout) as client:
-                resp = await client.get(f"{self._scheme}://{self.host}:{self.port}/VER")
+                resp = await client.get(f"{scheme}://{host}:{port}/VER")
                 resp.raise_for_status()
                 data = resp.json()
                 ts = data.get("ts")
@@ -301,7 +360,9 @@ class KiwiSdrSource:
             log.debug("kiwi /VER fetch failed — using local timestamp", exc_info=True)
         return str(int(time.time() * 1000)), 1
 
-    async def _fetch_ext_api(self) -> int | None:
+    async def _fetch_ext_api(
+        self, scheme: str | None = None, host: str | None = None, port: int | None = None
+    ) -> int | None:
         """GET /status → ext_api app-connection allowance (None = unknown).
 
         ``ext_api=0`` means the owner refuses third-party apps (the
@@ -309,12 +370,13 @@ class KiwiSdrSource:
         Claude's diagnosis). Absent/unreachable status (some forks)
         returns None and the caller proceeds.
         """
+        scheme = scheme or self._active_scheme
+        host = host or self._active_host
+        port = port or self._active_port
         try:
             timeout = min(float(self.connect_timeout), 5.0)
             async with httpx.AsyncClient(timeout=timeout) as client:
-                resp = await client.get(
-                    f"{self._scheme}://{self.host}:{self.port}/status"
-                )
+                resp = await client.get(f"{scheme}://{host}:{port}/status")
                 resp.raise_for_status()
                 return _parse_ext_api(resp.text)
         except Exception:  # noqa: BLE001 — status is advisory; proceed
@@ -327,13 +389,92 @@ class KiwiSdrSource:
         sample_rate: int,
         gain: float | None = None,
     ) -> AsyncGenerator[np.ndarray, None]:
-        """Stream complex64 IQ from the Kiwi's ``mod=IQ`` channel.
+        """Stream IQ, following redirects and (opt-in) reconnecting.
+
+        Slice-123 wrapper around `_spawn_stream`: `redirect` MSG hops
+        are followed (≤3, ext_api re-checked per hop via the stream's
+        own gate); policy refusals (`_KiwiPolicyError`) never retry;
+        transient failures retry only when `auto_reconnect` is set,
+        with 5 s→60 s backoff.
+        """
+        scheme, host, port = self._scheme, self.host, self.port
+        hops = 0
+        attempts = 0
+        delay = 5.0
+        while True:
+            gen = self._spawn_stream(center_freq, sample_rate, gain, scheme, host, port)
+            try:
+                async for chunk in gen:
+                    yield chunk
+            except _KiwiRedirect as redir:
+                if hops >= _MAX_REDIRECT_HOPS:
+                    raise RuntimeError(
+                        f"too many Kiwi redirects (>{_MAX_REDIRECT_HOPS}); "
+                        f"last target {redir.scheme}://{redir.host}:{redir.port}"
+                    ) from None
+                hops += 1
+                log.warning(
+                    "kiwisdr redirecting",
+                    endpoint=self._endpoint(),
+                    target=f"{redir.scheme}://{redir.host}:{redir.port}",
+                    hop=hops,
+                )
+                scheme, host, port = redir.scheme, redir.host, redir.port
+                await asyncio.sleep(2.0)
+                continue
+            except _KiwiPolicyError:
+                raise
+            except (RuntimeError, OSError, ConnectionClosed) as exc:
+                if not self.auto_reconnect or attempts >= self.max_reconnect_attempts:
+                    raise
+                attempts += 1
+                log.warning(
+                    "kiwisdr reconnecting",
+                    endpoint=self._endpoint(),
+                    attempt=attempts,
+                    delay_s=delay,
+                    error=str(exc),
+                )
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 60.0)
+                continue
+            finally:
+                await gen.aclose()
+            # Clean end of stream (server closed): reconnect only if opted in.
+            if not self.auto_reconnect or attempts >= self.max_reconnect_attempts:
+                return
+            attempts += 1
+            log.warning(
+                "kiwisdr stream ended; reconnecting",
+                endpoint=self._endpoint(),
+                attempt=attempts,
+                delay_s=delay,
+            )
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 60.0)
+
+    async def _spawn_stream(
+        self,
+        center_freq: int,
+        sample_rate: int,
+        gain: float | None = None,
+        scheme: str | None = None,
+        host: str | None = None,
+        port: int | None = None,
+    ) -> AsyncGenerator[np.ndarray, None]:
+        """One connection attempt to (scheme, host, port).
 
         ``sample_rate``/``gain`` come from the session but the Kiwi dictates
         both (rate via ``fixed_sample_rate``, gain via its server-side AGC):
         a mismatch logs a warning — the session normally adopts the fixed
         rate in ``start()`` before we get here.
         """
+        self._active_scheme = scheme or self._scheme
+        self._active_host = host or self.host
+        self._active_port = port or self.port
+        scheme = self._active_scheme
+        host = self._active_host
+        port = self._active_port
         if sample_rate != self.iq_sample_rate:
             log.warning(
                 "kiwi sample_rate mismatch — session did not adopt fixed_sample_rate?",
@@ -351,8 +492,8 @@ class KiwiSdrSource:
             "info",
             SourceInfo(
                 type="kiwi",
-                label=f"KiwiSDR {self.host}:{self.port}",
-                endpoint=f"{self.host}:{self.port}",
+                label=f"KiwiSDR {self._endpoint()}",
+                endpoint=self._endpoint(),
                 sample_rate=self.iq_sample_rate,
             ),
         )
@@ -367,7 +508,7 @@ class KiwiSdrSource:
         _elapsed = round(time.monotonic() - _started_at, 2)
         log.info(
             "kiwisdr /VER",
-            endpoint=f"{self.host}:{self.port}",
+            endpoint=self._endpoint(),
             maj=ver_maj,
             elapsed_s=_elapsed,
         )
@@ -384,12 +525,12 @@ class KiwiSdrSource:
         ext_api = await self._fetch_ext_api()
         log.info(
             "kiwisdr ext_api",
-            endpoint=f"{self.host}:{self.port}",
+            endpoint=self._endpoint(),
             ext_api=ext_api,
         )
         if ext_api == 0:
-            raise RuntimeError(
-                f"Receiver at {self.host}:{self.port} refuses third-party "
+            raise _KiwiPolicyError(
+                f"Receiver at {self._endpoint()} refuses third-party "
                 "apps (ext_api=0 owner policy) — pick another receiver "
                 "or ask the owner"
             )
@@ -401,15 +542,15 @@ class KiwiSdrSource:
         self._snd_rate = 0
         self._resampler = None
         prefix = "" if self._fork else "/ws"
-        uri = f"{self._scheme}://{self.host}:{self.port}{prefix}/kiwi/{conn_ts}/SND"
+        uri = f"{scheme}://{host}:{port}{prefix}/kiwi/{conn_ts}/SND"
         log.info(
             "kiwisdr connecting",
-            endpoint=f"{self.host}:{self.port}",
+            endpoint=self._endpoint(),
             path=f"{prefix}/kiwi/*/SND",
             dialect="fork" if self._fork else "stock",
         )
         if self._fork:
-            log.info("kiwisdr fork dialect detected", endpoint=f"{self.host}:{self.port}", maj=ver_maj)
+            log.info("kiwisdr fork dialect detected", endpoint=self._endpoint(), maj=ver_maj)
         # ping_interval=None (slice-120): embedded fork WS stacks don't
         # answer protocol pings, so the library's default 20 s ping +
         # 20 s timeout killed fork connections at ~40 s ("sent 1011
@@ -428,27 +569,27 @@ class KiwiSdrSource:
             self._connection = connection
             log.info(
                 "kiwisdr websocket open",
-                endpoint=f"{self.host}:{self.port}",
+                endpoint=self._endpoint(),
                 handshake_s=round(time.monotonic() - _started_at, 2),
             )
         except TimeoutError:
             log.warning(
                 "kiwisdr websocket open timed out",
-                endpoint=f"{self.host}:{self.port}",
+                endpoint=self._endpoint(),
                 timeout_s=self.connect_timeout,
             )
             raise RuntimeError(
-                f"KiwiSDR {self.host}:{self.port} did not open a websocket "
+                f"KiwiSDR {self._endpoint()} did not open a websocket "
                 f"within {self.connect_timeout:.0f}s"
             ) from None
         except OSError as exc:
             log.warning(
                 "kiwisdr websocket connect failed",
-                endpoint=f"{self.host}:{self.port}",
+                endpoint=self._endpoint(),
                 error=str(exc),
             )
             raise RuntimeError(
-                f"cannot reach KiwiSDR {self.host}:{self.port}: {exc}"
+                f"cannot reach KiwiSDR {self._endpoint()}: {exc}"
             ) from exc
 
         keepalive: asyncio.Task[None] | None = None
@@ -469,7 +610,7 @@ class KiwiSdrSource:
             stage = "auth"
             log.debug(
                 "kiwisdr auth sent",
-                endpoint=f"{self.host}:{self.port}",
+                endpoint=self._endpoint(),
                 password_set=bool(self.password),
                 elapsed_s=round(time.monotonic() - _started_at, 2),
             )
@@ -494,17 +635,14 @@ class KiwiSdrSource:
             # closed by stock servers at ~11 s in live probes. Fork
             # servers survived 75-95 s without WF (and a WF open
             # preceded an SND death there), so fork stays SND-only.
-            if not self._fork:
-                wf_uri = (
-                    f"{self._scheme}://{self.host}:{self.port}"
-                    f"{prefix}/kiwi/{conn_ts}/W/F"
-                )
+            if not self._fork and self.wf_companion:
+                wf_uri = f"{scheme}://{host}:{port}{prefix}/kiwi/{conn_ts}/W/F"
                 wf_task = asyncio.create_task(
                     self._wf_companion_loop(wf_uri, pwd)
                 )
             log.info(
                 "kiwisdr streaming",
-                endpoint=f"{self.host}:{self.port}",
+                endpoint=self._endpoint(),
                 center_freq=center_freq,
                 iq_rate=self.iq_sample_rate,
                 bandwidth=bandwidth,
@@ -525,7 +663,7 @@ class KiwiSdrSource:
                     first_frame_logged = True
                     log.info(
                         "kiwisdr first audio frame",
-                        endpoint=f"{self.host}:{self.port}",
+                        endpoint=self._endpoint(),
                         frame_bytes=len(message),
                         header_hex=bytes(message[:8]).hex(),
                         after_s=round(time.monotonic() - _started_at, 2),
@@ -533,7 +671,7 @@ class KiwiSdrSource:
                 elif frames_seen % 1000 == 0:
                     log.debug(
                         "kiwisdr frames",
-                        endpoint=f"{self.host}:{self.port}",
+                        endpoint=self._endpoint(),
                         frames=frames_seen,
                         bytes=bytes_seen,
                         elapsed_s=round(time.monotonic() - _started_at, 1),
@@ -576,7 +714,7 @@ class KiwiSdrSource:
             # "closed" hid the fork ping-timeout failure for weeks.
             log.warning(
                 "kiwisdr closed the connection",
-                endpoint=f"{self.host}:{self.port}",
+                endpoint=self._endpoint(),
                 code=getattr(exc, "close_code", getattr(exc, "code", None)),
                 reason=str(getattr(exc, "close_reason", getattr(exc, "reason", ""))),
                 stage=stage,
@@ -591,7 +729,7 @@ class KiwiSdrSource:
             # exception) — previously completely silent (slice-120).
             log.warning(
                 "kiwisdr stream ended by server (clean close)",
-                endpoint=f"{self.host}:{self.port}",
+                endpoint=self._endpoint(),
                 stage=stage,
                 dialect="fork" if self._fork else "stock",
                 frames=frames_seen,
@@ -632,7 +770,7 @@ class KiwiSdrSource:
                 self._snd_iq_warned = True
                 log.warning(
                     "kiwisdr SND frame without IQ flag — skipping (mod=iq not active?)",
-                    endpoint=f"{self.host}:{self.port}",
+                    endpoint=self._endpoint(),
                     flags=flags,
                 )
             return None
@@ -649,7 +787,7 @@ class KiwiSdrSource:
                 self._resampler = _StreamResampler(in_rate, self.iq_sample_rate)
                 log.info(
                     "kiwisdr SND rate adaptation",
-                    endpoint=f"{self.host}:{self.port}",
+                    endpoint=self._endpoint(),
                     server_rate=in_rate,
                     target_rate=self.iq_sample_rate,
                 )
@@ -695,7 +833,7 @@ class KiwiSdrSource:
                 await connection.send(msg)
             log.info(
                 "kiwisdr setup burst sent",
-                endpoint=f"{self.host}:{self.port}",
+                endpoint=self._endpoint(),
                 count=len(setup_messages),
                 mod=setup_messages[-3] if len(setup_messages) > 2 else "",
             )
@@ -716,7 +854,7 @@ class KiwiSdrSource:
             # handshake chatter must be INFO to be diagnosable later.
             log.info(
                 "kiwisdr MSG (handshake)",
-                endpoint=f"{self.host}:{self.port}",
+                endpoint=self._endpoint(),
                 text=text[:220],
             )
             if "sample_rate=" in text:
@@ -729,12 +867,12 @@ class KiwiSdrSource:
                 value = text.split("badp=", 1)[1].split()[0].strip(",") if "badp=" in text else ""
                 log.info(
                     "kiwisdr auth verdict",
-                    endpoint=f"{self.host}:{self.port}",
+                    endpoint=self._endpoint(),
                     badp=value,
                 )
                 if value not in ("0", ""):
-                    raise RuntimeError(
-                        f"kiwisdr auth refused (badp={value}) at {self.host}:{self.port} "
+                    raise _KiwiPolicyError(
+                        f"kiwisdr auth refused (badp={value}) at {self._endpoint()} "
                         "— server may require a password or be rate-limiting this IP"
                     )
                 # Burst on badp=0 too (slice-120 heppen.be trace): some
@@ -762,7 +900,7 @@ class KiwiSdrSource:
         app keepalive. Failure is non-fatal — the SND stream continues
         without it (logged, never raised).
         """
-        endpoint = f"{self.host}:{self.port}"
+        endpoint = f"{self._endpoint()}"
         try:
             async with websockets.connect(
                 wf_uri, open_timeout=self.connect_timeout, ping_interval=None
@@ -831,16 +969,20 @@ class KiwiSdrSource:
     async def _handle_text(self, connection: Any, message: str) -> None:
         """React to server MSG frames (``MSG k=v k=v`` text payloads).
 
-        The only server→client items that need a reply: ``audio_rate=<n>``
-        (answer ``SET AR OK in=<n> out=<our rate>`` once per rate — the
-        server starts/continues audio only after this) and ``badp=<n>``
-        (auth verdict; non-zero is logged with its code). Everything else
-        (identity/config/load chatter) is informational.
+        ``audio_rate=<n>`` gets ``SET AR OK in=<n> out=<our rate>``
+        once per rate. Terminal owner-policy tokens (``too_busy``,
+        ``down``, ``exclusive_use``, ``inactivity_timeout``,
+        ``ip_limit``, ``password_timeout``, ``reason_disabled``,
+        ``kiwi_kick``/``kick_by_admin``, non-zero ``badp``) raise
+        `_KiwiPolicyError` — honest, never auto-retried (slice-123).
+        ``redirect`` raises `_KiwiRedirect` for the spawn wrapper to
+        follow (hop-limited, ext_api re-checked per hop). Everything
+        else (identity/config/load chatter) is informational.
         """
         text = message[4:] if message.startswith("MSG ") else message
         log.debug(
             "kiwisdr MSG",
-            endpoint=f"{self.host}:{self.port}",
+            endpoint=self._endpoint(),
             text=message[:220],
         )
         for token in text.split():
@@ -854,35 +996,104 @@ class KiwiSdrSource:
                 # receiver refuses third-party apps outright.
                 log.warning(
                     "kiwisdr too_busy",
-                    endpoint=f"{self.host}:{self.port}",
+                    endpoint=self._endpoint(),
                     value=value,
                     text=message[:220],
                 )
                 if value == "0":
-                    raise RuntimeError(
-                        f"Receiver at {self.host}:{self.port} refuses "
+                    raise _KiwiPolicyError(
+                        f"Receiver at {self._endpoint()} refuses "
                         "third-party apps (ext_api=0 owner policy) — "
                         "pick another receiver or ask the owner"
                     )
-                raise RuntimeError(
+                raise _KiwiPolicyError(
                     f"Receiver app channels full (too_busy={value}) "
-                    f"at {self.host}:{self.port}"
+                    f"at {self._endpoint()}"
                 )
             if key == "down":
                 log.warning(
                     "kiwisdr down",
-                    endpoint=f"{self.host}:{self.port}",
+                    endpoint=self._endpoint(),
                     text=message[:220],
                 )
-                raise RuntimeError(f"Receiver at {self.host}:{self.port} is down")
-            if key in ("redirect", "camp_disconnect"):
+                raise _KiwiPolicyError(f"Receiver at {self._endpoint()} is down")
+            if key == "redirect":
+                target = _parse_redirect(value)
+                log.warning(
+                    "kiwisdr redirect",
+                    endpoint=self._endpoint(),
+                    value=value,
+                    target=target,
+                )
+                if target is None:
+                    raise _KiwiPolicyError(
+                        f"Unparseable redirect from {self._endpoint()}: {value[:120]}"
+                    )
+                raise _KiwiRedirect(*target)
+            if key == "camp_disconnect":
                 log.warning(
                     "kiwisdr server notice",
-                    endpoint=f"{self.host}:{self.port}",
+                    endpoint=self._endpoint(),
                     token=key,
                     value=value,
                 )
                 continue
+            # Slice-123: terminal owner-policy tokens (names verified
+            # against the served kiwi.js MSG dispatch). All are policy
+            # refusals — surface honestly, never auto-retry.
+            if key == "exclusive_use":
+                raise _KiwiPolicyError(
+                    f"Receiver at {self._endpoint()} is locked for special "
+                    "use (exclusive_use — e.g. a DRM extension owns all channels)"
+                )
+            if key == "inactivity_timeout":
+                raise _KiwiPolicyError(
+                    f"Receiver at {self._endpoint()} disconnected us: "
+                    f"inactivity timeout ({value} min policy)"
+                )
+            if key == "ip_limit":
+                from urllib.parse import unquote
+
+                mins = unquote(value).split(",")[0].strip()
+                raise _KiwiPolicyError(
+                    f"Receiver at {self._endpoint()} 24-hour IP limit "
+                    f"reached (allowance {mins} min) — owner exemption required"
+                )
+            if key == "password_timeout":
+                raise _KiwiPolicyError(
+                    f"Receiver at {self._endpoint()} timed out waiting "
+                    "for password entry (password_timeout)"
+                )
+            if key == "reason_disabled":
+                from urllib.parse import unquote
+
+                reason = unquote(value).strip()
+                suffix = f": {reason}" if reason else ""
+                raise _KiwiPolicyError(
+                    f"Receiver at {self._endpoint()} disabled user "
+                    f"connections (reason_disabled){suffix}"
+                )
+            if key in ("kiwi_kick", "kick_by_admin"):
+                from urllib.parse import unquote
+
+                reason = unquote(value).strip()
+                raise _KiwiPolicyError(
+                    f"Kicked by admin at {self._endpoint()}"
+                    + (f": {reason}" if reason else " (no reason given)")
+                )
+            if key == "badp" and value not in ("0", ""):
+                # Non-zero badp mid-stream is a terminal refusal too
+                # (slice-123), not a warning to limp past.
+                log.warning(
+                    "kiwisdr auth refused (mid-stream)",
+                    endpoint=self._endpoint(),
+                    badp=value,
+                    text=message[:220],
+                )
+                raise _KiwiPolicyError(
+                    f"Kiwi auth refused (badp={value}) at {self._endpoint()} "
+                    "— bad password, channels busy, or rate-limited"
+                )
             if key == "audio_rate":
                 try:
                     in_rate = int(float(value))
@@ -900,12 +1111,9 @@ class KiwiSdrSource:
                     )
                     log.info(
                         "kiwisdr AR OK sent",
-                        endpoint=f"{self.host}:{self.port}",
+                        endpoint=self._endpoint(),
                         in_rate=in_rate,
                         out_rate=self.iq_sample_rate,
                     )
-            elif key == "badp" and value not in ("0", ""):
-                log.warning("kiwisdr auth refused", badp=value, endpoint=f"{self.host}:{self.port}")
-
     async def close(self) -> None:
         return None
