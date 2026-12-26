@@ -21,6 +21,11 @@ import type { FFTFrame } from '../../sessions/ReceiverSession';
 import { OverlayRenderer, EMPTY_OVERLAYS, type VizOverlays } from './overlay';
 import { AutoRanger } from './autoRange';
 import type { FreqAxis } from '../../visualizations/freqAxis';
+import {
+  FULL_VIEW,
+  visibleAxis,
+  type ViewWindow,
+} from '../viewWindow';
 
 export interface WaterfallRendererConfig {
   minDb: number;
@@ -48,13 +53,14 @@ out vec4 outColor;
 uniform sampler2D u_history;
 uniform sampler2D u_lut;
 uniform float u_fill;
+uniform vec2 u_view;
 void main() {
   // Newest row is at row 0 of the history texture (top of the buffer).
   // WebGL textures have origin at bottom-left, so v_uv.y=0 is the BOTTOM of
   // the displayed quad. We want the newest at the TOP of the display, so flip:
   // u_fill (slice-131) stretches the written rows to full height while
   // the history is still filling (rowsWritten/historyRows).
-  vec2 uv = vec2(v_uv.x, (1.0 - v_uv.y) * u_fill);
+  vec2 uv = vec2(mix(u_view.x, u_view.y, v_uv.x), (1.0 - v_uv.y) * u_fill);
   float v = texture(u_history, uv).r;
   // LUT is 256x1; sample at (v, 0.5).
   outColor = texture(u_lut, vec2(v, 0.5));
@@ -206,6 +212,9 @@ export class WaterfallRenderer {
   private uHistoryLoc: WebGLUniformLocation | null = null;
   private uLutLoc: WebGLUniformLocation | null = null;
   private uFillLoc: WebGLUniformLocation | null = null;
+  private uViewLoc: WebGLUniformLocation | null = null;
+  /** Slice-138: visible sub-window of the span (fractions). */
+  private view: ViewWindow = { ...FULL_VIEW };
   /** Rows actually written since buffer (re)creation (slice-131). */
   private rowsWritten = 0;
   private ranger: AutoRanger | null = null;
@@ -250,9 +259,17 @@ export class WaterfallRenderer {
     console.info('[WaterfallRenderer] initialized', { cfg, worker: typeof window === 'undefined' });
   }
 
-  /** Current frequency axis (null before the first frame). */
+  /** Visible frequency axis (full span narrowed by the view window;
+   *  null before the first frame). Crosshair math uses this so pixel
+   *  fractions map through the zoom (slice-138). */
   getAxis(): FreqAxis | null {
-    return this.axis;
+    return this.axis ? visibleAxis(this.axis, this.view) : null;
+  }
+
+  /** Slice-138: set the visible sub-window and redraw. */
+  setViewWindow(v: ViewWindow): void {
+    this.view = { lo: v.lo, hi: v.hi };
+    this.render();
   }
 
   /** Update crosshair/tuned overlays; redraws on the next RAF (no upload). */
@@ -306,6 +323,7 @@ export class WaterfallRenderer {
     this.uHistoryLoc = gl.getUniformLocation(this.program, 'u_history');
     this.uLutLoc = gl.getUniformLocation(this.program, 'u_lut');
     this.uFillLoc = gl.getUniformLocation(this.program, 'u_fill');
+    this.uViewLoc = gl.getUniformLocation(this.program, 'u_view');
 
     // Overlay pass (own program + VAO; slice-4.6 crosshair/tuned markers).
     this.overlay = new OverlayRenderer(gl);
@@ -510,12 +528,14 @@ export class WaterfallRenderer {
       this.uFillLoc,
       Math.min(1, this.rowsWritten / Math.max(1, this.cfg.historyRows)),
     );
+    gl.uniform2f(this.uViewLoc, this.view.lo, this.view.hi);
 
 
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-    // Crosshair / tuned-marker overlays (slice-4.6).
-    if (this.axis) this.overlay.draw(this.overlays, this.axis);
+    // Crosshair / tuned-marker overlays (slice-4.6) — visible axis
+    // so markers track the zoom window (slice-138).
+    if (this.axis) this.overlay.draw(this.overlays, visibleAxis(this.axis, this.view));
   }
 
   dispose(): void {

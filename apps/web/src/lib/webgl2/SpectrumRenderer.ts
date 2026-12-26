@@ -14,6 +14,11 @@ import type { FFTFrame } from '../../sessions/ReceiverSession';
 import { OverlayRenderer, EMPTY_OVERLAYS, type VizOverlays } from './overlay';
 import { AutoRanger } from './autoRange';
 import type { FreqAxis } from '../../visualizations/freqAxis';
+import {
+  FULL_VIEW,
+  visibleAxis,
+  type ViewWindow,
+} from '../viewWindow';
 
 export interface SpectrumRendererConfig {
   minDb: number;
@@ -64,6 +69,9 @@ export class SpectrumRenderer {
   private ranger: AutoRanger | null = null;
   private axis: FreqAxis | null = null;
   private lastBins: Float32Array | null = null;
+  /** Slice-138: visible sub-window of the span (fractions). */
+  private view: ViewWindow = { ...FULL_VIEW };
+  private lastDispRange: { minDb: number; maxDb: number } | null = null;
 
   constructor(canvas: HTMLCanvasElement, cfg: SpectrumRendererConfig) {
     const gl = canvas.getContext('webgl2', {
@@ -91,9 +99,25 @@ export class SpectrumRenderer {
     }
   }
 
-  /** Current frequency axis (null before the first frame). */
+  /** Visible frequency axis (full span narrowed by the view window;
+   *  null before the first frame — slice-138). */
   getAxis(): FreqAxis | null {
-    return this.axis;
+    return this.axis ? visibleAxis(this.axis, this.view) : null;
+  }
+
+  /** Slice-138: set the visible sub-window and redraw from the last frame. */
+  setViewWindow(v: ViewWindow): void {
+    this.view = { lo: v.lo, hi: v.hi };
+    if (this.lastBins && this.lastDispRange) {
+      this.drawTraces(this.lastDispRange);
+    }
+  }
+
+  /** Bin index → NDC x under the current view window. */
+  private xFor(i: number, n: number): number {
+    const frac = n === 1 ? 0.5 : i / (n - 1);
+    const w = Math.max(1e-9, this.view.hi - this.view.lo);
+    return ((frac - this.view.lo) / w) * 2 - 1;
   }
 
   /** Set crosshair/tuned overlays and redraw immediately (mousemove-rate). */
@@ -168,7 +192,6 @@ export class SpectrumRenderer {
   }
 
   update(frame: FFTFrame): void {
-    const gl = this.gl;
     const bins = frame.bins;
     const n = bins.length;
     this.lastBins = bins;
@@ -197,14 +220,24 @@ export class SpectrumRenderer {
       }
     }
 
-    // Build the trace vertex buffer: X = bin index → [-1, 1], Y = dBFS → [-1, 1].
-    const traceVerts = new Float32Array(n * 2);
+    this.lastDispRange = dispRange;
+    this.drawTraces(dispRange);
+  }
+
+  /** Build trace/peak vertex buffers under the current view window
+   *  and draw (shared by update() and setViewWindow redraws). */
+  private drawTraces(dispRange: { minDb: number; maxDb: number }): void {
+    const gl = this.gl;
+    const bins = this.lastBins;
+    if (!bins) return;
+    const n = bins.length;
     const range = dispRange.maxDb - dispRange.minDb;
+
+    const traceVerts = new Float32Array(n * 2);
     for (let i = 0; i < n; i++) {
-      const x = (n === 1 ? 0 : (i / (n - 1)) * 2 - 1);
       const t = (bins[i] - dispRange.minDb) / range;
       const y = Math.max(-1, Math.min(1, t * 2 - 1));
-      traceVerts[i * 2] = x;
+      traceVerts[i * 2] = this.xFor(i, n);
       traceVerts[i * 2 + 1] = y;
     }
 
@@ -227,10 +260,9 @@ export class SpectrumRenderer {
     if (this.cfg.peakHold && this.peakBuffer) {
       const peakVerts = new Float32Array(n * 2);
       for (let i = 0; i < n; i++) {
-        const x = (n === 1 ? 0 : (i / (n - 1)) * 2 - 1);
         const t = (this.peakBuffer[i] - dispRange.minDb) / range;
         const y = Math.max(-1, Math.min(1, t * 2 - 1));
-        peakVerts[i * 2] = x;
+        peakVerts[i * 2] = this.xFor(i, n);
         peakVerts[i * 2 + 1] = y;
       }
       gl.bindBuffer(gl.ARRAY_BUFFER, this.peakBufferGl);
@@ -274,7 +306,8 @@ export class SpectrumRenderer {
   }
 
   private drawOverlay(): void {
-    if (this.axis) this.overlay.draw(this.overlays, this.axis);
+    // Visible axis so markers track the zoom window (slice-138).
+    if (this.axis) this.overlay.draw(this.overlays, visibleAxis(this.axis, this.view));
   }
 
   dispose(): void {

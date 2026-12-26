@@ -21,6 +21,12 @@ import type { VizOverlays } from '../lib/webgl2/overlay';
 import { attachCrosshair } from './crosshair';
 import type { FreqAxis } from './freqAxis';
 import { BAND_SEGMENTS, placeSegments } from '../lib/bandplan';
+import {
+  FULL_VIEW,
+  visibleAxis,
+  type ViewWindow,
+} from '../lib/viewWindow';
+import { attachViewControl } from './viewControl';
 import { registerViz, type VizProps } from './registry';
 
 export interface WaterfallConfig {
@@ -45,13 +51,16 @@ let nextVizId = 1;
 function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
   // Slice-136: latest frame axis for the bandplan strip.
   const [axisSignal, setAxisSignal] = createSignal<FreqAxis | null>(null);
+  // Slice-138: visible sub-window (wheel-zoom / shift-drag pan).
+  const [viewSignal, setViewSignal] = createSignal<ViewWindow>({ ...FULL_VIEW });
   const placedSegments = createMemo(() => {
     const ax = axisSignal();
     if (!ax) return [];
+    const vis = visibleAxis(ax, viewSignal());
     return placeSegments(
       BAND_SEGMENTS,
-      ax.centerHz - ax.sampleRateHz / 2,
-      ax.centerHz + ax.sampleRateHz / 2,
+      vis.centerHz - vis.sampleRateHz / 2,
+      vis.centerHz + vis.sampleRateHz / 2,
     );
   });
   let canvasRef: HTMLCanvasElement | undefined;
@@ -152,7 +161,8 @@ function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
             canvas: canvasRef,
             chip: chipRef,
             renderer: {
-              getAxis: () => lastAxis,
+              getAxis: () =>
+                lastAxis ? visibleAxis(lastAxis, viewSignal()) : null,
               setOverlays: (ov: VizOverlays) =>
                 worker?.postMessage({ kind: 'overlays', overlays: ov }),
             } as unknown as WaterfallRenderer,
@@ -187,6 +197,19 @@ function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
         detachCrosshair?.();
       });
     }
+
+    // Slice-138: zoom/pan gestures on the canvas (both render paths —
+    // DOM events still fire on the placeholder canvas in worker mode).
+    const applyView = (v: ViewWindow) => {
+      setViewSignal(v);
+      renderer?.setViewWindow(v);
+      worker?.postMessage({ kind: 'view', lo: v.lo, hi: v.hi });
+    };
+    const detachView = attachViewControl(canvasRef, {
+      getView: () => viewSignal(),
+      setView: applyView,
+    });
+    onCleanup(() => detachView());
   });
 
   onCleanup(() => {
@@ -195,7 +218,10 @@ function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
   });
 
   return (
-    <div class="relative h-full w-full bg-base-950">
+    <div
+      class="relative h-full w-full bg-base-950"
+      title="Wheel: zoom · Shift-drag: pan · Double-click: reset view · Click: tune"
+    >
       <canvas ref={canvasRef} class="viz-canvas" />
       <div
         ref={chipRef}

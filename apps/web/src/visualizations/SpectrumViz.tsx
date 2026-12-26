@@ -6,12 +6,14 @@
  *  chip adds a dB readout at the cursor; click tunes.
  */
 
-import { createEffect, onCleanup, onMount } from 'solid-js';
+import { createEffect, createSignal, onCleanup, onMount } from 'solid-js';
 import { TraceAverager, type AveragingMode } from '../lib/averaging';
 import { userSettings } from '../lib/userSettingsStore';
 import { receiverRegistry } from '../sessions/ReceiverSession';
 import { SpectrumRenderer } from '../lib/webgl2/SpectrumRenderer';
 import { attachCrosshair } from './crosshair';
+import { FULL_VIEW, type ViewWindow } from '../lib/viewWindow';
+import { attachViewControl } from './viewControl';
 import { registerViz, type VizProps } from './registry';
 
 export interface SpectrumConfig {
@@ -41,6 +43,8 @@ const DEFAULTS: Required<SpectrumConfig> = {
 let nextVizId = 1;
 
 function SpectrumViz(props: VizProps): import('solid-js').JSX.Element {
+  // Slice-138: visible sub-window (wheel-zoom / shift-drag pan).
+  const [viewSignal, setViewSignal] = createSignal<ViewWindow>({ ...FULL_VIEW });
   let canvasRef: HTMLCanvasElement | undefined;
   let chipRef: HTMLDivElement | undefined;
   let renderer: SpectrumRenderer | undefined;
@@ -90,9 +94,17 @@ function SpectrumViz(props: VizProps): import('solid-js').JSX.Element {
           showPassband: () => userSettings()?.display.show_passband_overlay ?? true,
         })
       : null;
+    const detachView = attachViewControl(canvasRef, {
+      getView: () => viewSignal(),
+      setView: (v) => {
+        setViewSignal(v);
+        renderer?.setViewWindow(v);
+      },
+    });
     onCleanup(() => {
       unsub();
       detachCrosshair?.();
+      detachView();
     });
   });
 
@@ -102,7 +114,10 @@ function SpectrumViz(props: VizProps): import('solid-js').JSX.Element {
   });
 
   return (
-    <div class="relative h-full w-full bg-base-950">
+    <div
+      class="relative h-full w-full bg-base-950"
+      title="Wheel: zoom · Shift-drag: pan · Double-click: reset view · Click: tune"
+    >
       <canvas ref={canvasRef} class="viz-canvas" />
       <div
         ref={chipRef}

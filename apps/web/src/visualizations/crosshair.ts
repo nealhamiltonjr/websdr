@@ -107,6 +107,8 @@ export function attachCrosshair(opts: CrosshairOptions): () => void {
   };
 
   const onClick = (ev: MouseEvent) => {
+    // Slice-138: modified clicks belong to view pan/zoom gestures.
+    if (ev.shiftKey || ev.altKey || ev.metaKey) return;
     const axis = renderer.getAxis();
     if (!axis) return;
     const frac = canvas.clientWidth > 0 ? ev.offsetX / canvas.clientWidth : 0.5;

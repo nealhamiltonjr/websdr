@@ -46,6 +46,7 @@ export type RenderWorkerMessage =
   | { kind: 'hydrate'; frames: Float32Array[] }
   | { kind: 'fft'; bins: Float32Array; centerFreq: number; sampleRate: number }
   | { kind: 'overlays'; overlays: VizOverlays }
+  | { kind: 'view'; lo: number; hi: number }
   | { kind: 'resize'; width: number; height: number }
   | { kind: 'dispose' };
 
@@ -117,6 +118,11 @@ class RenderHost {
   hydrate(frames: Float32Array[]): void {
     this.renderer?.hydrate(frames);
   }
+
+  /** Slice-138: visible sub-window (zoom/pan). */
+  setView(lo: number, hi: number): void {
+    this.renderer?.setViewWindow({ lo, hi });
+  }
 }
 
 const host = new RenderHost();
@@ -136,6 +142,9 @@ self.onmessage = (ev: MessageEvent<RenderWorkerMessage>) => {
       break;
     case 'overlays':
       host.setOverlays(msg.overlays);
+      break;
+    case 'view':
+      host.setView(msg.lo, msg.hi);
       break;
     case 'resize':
       host.resize(msg.width, msg.height);
