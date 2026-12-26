@@ -402,6 +402,14 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Student corrector trained + evaluated 2026-12-26 (slice-117):
+  char-LM + edit-channel model (`student_model.py`) over the teacher
+  corpus, `POST /api/ai/student/correct` endpoint. Three LOTO-CV
+  sweeps: ungated LM hallucinates trained messages onto unseen text
+  (exact 0.36–0.53 vs 0.711 baseline); shipped config (penalty 3,
+  bigram LM, lim 3, callsign augmentation, SNR<0 gate) ties exact
+  0.711, CER 0.203→0.202 — safe, near-neutral at 155 records.
+  Bigger/live corpus is the lever for real gains.
 - [x] Teacher corpus + demod chunk fixes 2026-12-26 (slices 115/116):
   fixed CW/RTTY demodulators corrupting under production chunked
   feeds (RTTY partial-window discard; CW first-batch-median floor

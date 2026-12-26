@@ -17,7 +17,7 @@ The platform is a working, hardware-free, end-to-end SDR receiver with **12 sour
 
 | Gate | Result |
 |---|---|
-| Server tests (`scripts/run-server-tests.sh`) | **856 passed, 1 skipped**, 86% coverage (~191 s, Docker `server-test` stage, 2026-12-26; incl. decoder-registry pin + FFT/calibration + Opus + hubs (timestamped envelopes + cache) + OWRX-Link v1 + multi-slice multiplexing + quality codecs + SpyServer listener + link discovery + Kiwi fork dialect + CW/RTTY chunk fixes + plugin supervisor + audio-stage plugins + AI teacher/dataset + auth/passkeys/admin-UI + satellites/scheduler+persistence/UI + DeepFilterNet3 shipping + connection status/probe/observability + DSP defaults + debug-resize; skips dropped 5→1 because the DFN cdylib now builds into the test image) — was 412+ at slice-14; +316 from slices 15-53 (FT8 +46, SDRangel +24, secondary-FFT +14, dump1090 fork/auto-discovery +21, decoder-event federation +3, bootstrap-fix +0, SDRangel audio +10, RTTY +21, PSK31 +18, SSTV +17, Olivia +17, WSPR +18, AX.25 +18, JT65 +18, JT9 +15, FAX +14, ACARS +15, DAB +15, frontend type guards +6+17+6, etc.) |
+| Server tests (`scripts/run-server-tests.sh`) | **863 passed, 1 skipped**, 86% coverage (~195 s, Docker `server-test` stage, 2026-12-26; incl. decoder-registry pin + FFT/calibration + Opus + hubs (timestamped envelopes + cache) + OWRX-Link v1 + multi-slice multiplexing + quality codecs + SpyServer listener + link discovery + Kiwi fork dialect + CW/RTTY chunk fixes + plugin supervisor + audio-stage plugins + AI teacher/dataset + student corrector + auth/passkeys/admin-UI + satellites/scheduler+persistence/UI + DeepFilterNet3 shipping + connection status/probe/observability + DSP defaults + debug-resize; skips dropped 5→1 because the DFN cdylib now builds into the test image) — was 412+ at slice-14; +316 from slices 15-53 (FT8 +46, SDRangel +24, secondary-FFT +14, dump1090 fork/auto-discovery +21, decoder-event federation +3, bootstrap-fix +0, SDRangel audio +10, RTTY +21, PSK31 +18, SSTV +17, Olivia +17, WSPR +18, AX.25 +18, JT65 +18, JT9 +15, FAX +14, ACARS +15, DAB +15, frontend type guards +6+17+6, etc.) |
 | `mypy openwebrx_plus` (CI invocation via pyproject.toml) | **Success, no issues in 96 source files** (Docker `server-test` stage, 2026-12-25) (was 54 at slice-14; +36 from slices 15-53) |
 | `mypy --strict openwebrx_plus` (CLI override, NOT how CI invokes) | 2 errors in `sources/sdrplay.py` lines 193/207 — NOT a CI failure. See AI-HANDOFF.md §5.1 for the slice-23 + slice-23b resolution. |
 | `ruff check` | **clean** |
@@ -168,12 +168,15 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    (VER maj != 1) use `/kiwi/<ts>/SND`, greeting-led burst on badp=0,
    and 20-byte SND/BE-IQ packets at audio_rate 24000 (resampled
    locally). Verified live against boomerthedog.com (streaming).
-5. **Student-model training** — corpus now exists (slice-116:
-   `datasets/teacher-corpus.jsonl`, 155 synthetic CW/RTTY records with
-   ground-truth teachers, loaded into the live dataset path; export
-   pipeline verified). Training itself still pending a trainer;
-   DFN input conditioning (AGC/dither research, slice-85 notes)
-   before any DeepFilterNet promotion change.
+5. **Student model** — trained + evaluated (slice-117): char-LM +
+   edit-channel corrector (`student_model.py`, endpoint
+   `POST /api/ai/student/correct`). Honest verdict at 155 records:
+   safe-but-near-neutral (LOTO exact 0.711→0.711, CER 0.203→0.202
+   with SNR-gated config; ungated variants hallucinate trained
+   messages onto unseen text). Real gains need a bigger/live corpus
+   (boomerthedog captures) + wiring into decoder events. DFN input
+   conditioning (AGC/dither, slice-85) still gates any DeepFilterNet
+   promotion change.
 
 ### Deferred by decision
 

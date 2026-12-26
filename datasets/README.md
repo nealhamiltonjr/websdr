@@ -34,3 +34,16 @@ docker run --rm -v "$PWD/scripts:/bench:ro" -v "$PWD/datasets:/data" \
     websdr-server-test python3 /bench/generate_teacher_dataset.py \
     --out /data/teacher-corpus.jsonl
 ```
+
+## student-model.json + student-eval.json (slice-117)
+
+Trained by `scripts/train_student.py` (char-LM + edit-channel
+corrector, `openwebrx_plus/student_model.py`). Shipped config:
+edit penalty 3.0, bigram-weighted LM (0.25/0.5/0.2/0.05), max 3
+edits, 20× callsign augmentation, corrections gated to `snr_db < 0`.
+Evaluation (see `student-eval.json`): leave-one-teacher-out exact
+0.711 → 0.711, CER 0.203 → 0.202 vs raw decoder output — safe but
+near-neutral at this corpus size; ungated variants degrade unseen
+text (0.36–0.53 exact) by hallucinating trained messages. Runtime:
+`POST /api/ai/student/correct` loads
+`<recordings_dir>/student-model.json` (503 when absent).

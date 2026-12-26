@@ -16,6 +16,14 @@ from pydantic import BaseModel, Field
 
 from ..ai_teacher import AITeacherService, TeacherUnavailable
 from ..config import Settings
+from ..student_model import StudentModel, edit_distance
+
+
+class StudentCorrectRequest(BaseModel):
+    """Body for POST /api/ai/student/correct (slice-117)."""
+
+    text: str = Field(min_length=1, max_length=2000)
+    snr_db: float | None = None
 
 
 class TeacherAnalyzeRequest(BaseModel):
@@ -66,7 +74,59 @@ def register_ai_routes(
             "recorded": result.recorded,
         }
 
+    # --- Local student corrector (slice-117) ------------------------------
+    # Model artifact: <recordings_dir>/student-model.json, produced by
+    # scripts/train_student.py. Loaded lazily, cached by mtime.
+    import json as _json
+    from pathlib import Path as _Path
+
+    _student_path = _Path(settings.recordings_dir) / "student-model.json"
+    _student_cache: dict[str, Any] = {"mtime": None, "model": None}
+
+    def _load_student() -> StudentModel:
+        try:
+            mtime = _student_path.stat().st_mtime
+        except OSError:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    f"student model not found at {_student_path} — train one with "
+                    "scripts/train_student.py (see datasets/README.md)"
+                ),
+            ) from None
+        if _student_cache["model"] is None or _student_cache["mtime"] != mtime:
+            try:
+                data = _json.loads(_student_path.read_text(encoding="utf-8"))
+                _student_cache["model"] = StudentModel.from_dict(data)
+            except (OSError, ValueError, KeyError) as exc:
+                raise HTTPException(
+                    status_code=503, detail=f"student model unreadable: {exc}"
+                ) from exc
+            _student_cache["mtime"] = mtime
+        cached = _student_cache["model"]
+        assert isinstance(cached, StudentModel)
+        return cached
+
+    @app.post("/api/ai/student/correct")
+    async def student_correct(req: StudentCorrectRequest) -> dict[str, Any]:
+        model = _load_student()
+        # SNR gate (slice-117): above the gate the decoder output is
+        # usually already exact; correcting there only adds risk.
+        gated = (
+            model.snr_gate is not None
+            and req.snr_db is not None
+            and req.snr_db >= model.snr_gate
+        )
+        corrected = req.text if gated else model.correct(req.text)
+        return {
+            "input": req.text,
+            "corrected": corrected,
+            "changed": corrected != req.text,
+            "edit_distance": edit_distance(req.text, corrected),
+            "gated": gated,
+        }
+
     return teacher
 
 
-__all__ = ["TeacherAnalyzeRequest", "register_ai_routes"]
+__all__ = ["StudentCorrectRequest", "TeacherAnalyzeRequest", "register_ai_routes"]

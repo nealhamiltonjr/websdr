@@ -1,0 +1,443 @@
+{
+  "record_split": {
+    "n": 31,
+    "n_no_signal": 0,
+    "baseline": {
+      "exact": 25,
+      "exact_rate": 0.8065,
+      "cer_mean": 0.1323,
+      "by_decoder": {
+        "cw": {
+          "n": 25,
+          "exact_rate": 0.84,
+          "cer_mean": 0.1566
+        },
+        "rtty": {
+          "n": 6,
+          "exact_rate": 0.6667,
+          "cer_mean": 0.031
+        }
+      }
+    },
+    "student": {
+      "exact": 25,
+      "exact_rate": 0.8065,
+      "cer_mean": 0.1323,
+      "by_decoder": {
+        "cw": {
+          "n": 25,
+          "exact_rate": 0.84,
+          "cer_mean": 0.1566
+        },
+        "rtty": {
+          "n": 6,
+          "exact_rate": 0.6667,
+          "cer_mean": 0.031
+        }
+      }
+    }
+  },
+  "leave_one_teacher_out": {
+    "n": 152,
+    "baseline": {
+      "exact": 108,
+      "exact_rate": 0.7105,
+      "cer_mean": 0.203
+    },
+    "student": {
+      "exact": 108,
+      "exact_rate": 0.7105,
+      "cer_mean": 0.2019
+    },
+    "folds": [
+      {
+        "teacher": "CQ CQ DE F8XYZ K",
+        "n": 13,
+        "n_no_signal": 0,
+        "baseline": {
+          "exact": 12,
+          "exact_rate": 0.9231,
+          "cer_mean": 0.0769,
+          "by_decoder": {
+            "cw": {
+              "n": 13,
+              "exact_rate": 0.9231,
+              "cer_mean": 0.0769
+            }
+          }
+        },
+        "student": {
+          "exact": 12,
+          "exact_rate": 0.9231,
+          "cer_mean": 0.0769,
+          "by_decoder": {
+            "cw": {
+              "n": 13,
+              "exact_rate": 0.9231,
+              "cer_mean": 0.0769
+            }
+          }
+        }
+      },
+      {
+        "teacher": "CQ CQ DE G4SJH G4SJH K",
+        "n": 6,
+        "n_no_signal": 0,
+        "baseline": {
+          "exact": 0,
+          "exact_rate": 0.0,
+          "cer_mean": 0.3409,
+          "by_decoder": {
+            "rtty": {
+              "n": 6,
+              "exact_rate": 0.0,
+              "cer_mean": 0.3409
+            }
+          }
+        },
+        "student": {
+          "exact": 0,
+          "exact_rate": 0.0,
+          "cer_mean": 0.3409,
+          "by_decoder": {
+            "rtty": {
+              "n": 6,
+              "exact_rate": 0.0,
+              "cer_mean": 0.3409
+            }
+          }
+        }
+      },
+      {
+        "teacher": "CQ DE DL1ABC DL1ABC K",
+        "n": 20,
+        "n_no_signal": 0,
+        "baseline": {
+          "exact": 11,
+          "exact_rate": 0.55,
+          "cer_mean": 0.2095,
+          "by_decoder": {
+            "cw": {
+              "n": 14,
+              "exact_rate": 0.7857,
+              "cer_mean": 0.1395
+            },
+            "rtty": {
+              "n": 6,
+              "exact_rate": 0.0,
+              "cer_mean": 0.373
+            }
+          }
+        },
+        "student": {
+          "exact": 11,
+          "exact_rate": 0.55,
+          "cer_mean": 0.2071,
+          "by_decoder": {
+            "cw": {
+              "n": 14,
+              "exact_rate": 0.7857,
+              "cer_mean": 0.1395
+            },
+            "rtty": {
+              "n": 6,
+              "exact_rate": 0.0,
+              "cer_mean": 0.3651
+            }
+          }
+        }
+      },
+      {
+        "teacher": "CQ DE JA1XYZ JA1XYZ K",
+        "n": 15,
+        "n_no_signal": 0,
+        "baseline": {
+          "exact": 12,
+          "exact_rate": 0.8,
+          "cer_mean": 0.1968,
+          "by_decoder": {
+            "cw": {
+              "n": 15,
+              "exact_rate": 0.8,
+              "cer_mean": 0.1968
+            }
+          }
+        },
+        "student": {
+          "exact": 12,
+          "exact_rate": 0.8,
+          "cer_mean": 0.1968,
+          "by_decoder": {
+            "cw": {
+              "n": 15,
+              "exact_rate": 0.8,
+              "cer_mean": 0.1968
+            }
+          }
+        }
+      },
+      {
+        "teacher": "CQ DE W1AW W1AW K",
+        "n": 13,
+        "n_no_signal": 0,
+        "baseline": {
+          "exact": 12,
+          "exact_rate": 0.9231,
+          "cer_mean": 0.0769,
+          "by_decoder": {
+            "cw": {
+              "n": 13,
+              "exact_rate": 0.9231,
+              "cer_mean": 0.0769
+            }
+          }
+        },
+        "student": {
+          "exact": 12,
+          "exact_rate": 0.9231,
+          "cer_mean": 0.0769,
+          "by_decoder": {
+            "cw": {
+              "n": 13,
+              "exact_rate": 0.9231,
+              "cer_mean": 0.0769
+            }
+          }
+        }
+      },
+      {
+        "teacher": "DL1ABC DE G4SJH RST 599",
+        "n": 16,
+        "n_no_signal": 0,
+        "baseline": {
+          "exact": 12,
+          "exact_rate": 0.75,
+          "cer_mean": 0.2337,
+          "by_decoder": {
+            "cw": {
+              "n": 16,
+              "exact_rate": 0.75,
+              "cer_mean": 0.2337
+            }
+          }
+        },
+        "student": {
+          "exact": 12,
+          "exact_rate": 0.75,
+          "cer_mean": 0.2337,
+          "by_decoder": {
+            "cw": {
+              "n": 16,
+              "exact_rate": 0.75,
+              "cer_mean": 0.2337
+            }
+          }
+        }
+      },
+      {
+        "teacher": "DL1ABC DE SM6XYZ GM ES 73",
+        "n": 13,
+        "n_no_signal": 0,
+        "baseline": {
+          "exact": 10,
+          "exact_rate": 0.7692,
+          "cer_mean": 0.0892,
+          "by_decoder": {
+            "cw": {
+              "n": 13,
+              "exact_rate": 0.7692,
+              "cer_mean": 0.0892
+            }
+          }
+        },
+        "student": {
+          "exact": 10,
+          "exact_rate": 0.7692,
+          "cer_mean": 0.0862,
+          "by_decoder": {
+            "cw": {
+              "n": 13,
+              "exact_rate": 0.7692,
+              "cer_mean": 0.0862
+            }
+          }
+        }
+      },
+      {
+        "teacher": "G4SJH DE DL1ABC 5NN TNX",
+        "n": 15,
+        "n_no_signal": 0,
+        "baseline": {
+          "exact": 12,
+          "exact_rate": 0.8,
+          "cer_mean": 0.1942,
+          "by_decoder": {
+            "cw": {
+              "n": 15,
+              "exact_rate": 0.8,
+              "cer_mean": 0.1942
+            }
+          }
+        },
+        "student": {
+          "exact": 12,
+          "exact_rate": 0.8,
+          "cer_mean": 0.1942,
+          "by_decoder": {
+            "cw": {
+              "n": 15,
+              "exact_rate": 0.8,
+              "cer_mean": 0.1942
+            }
+          }
+        }
+      },
+      {
+        "teacher": "HELLO WORLD THIS IS A TEST",
+        "n": 17,
+        "n_no_signal": 0,
+        "baseline": {
+          "exact": 11,
+          "exact_rate": 0.6471,
+          "cer_mean": 0.2805,
+          "by_decoder": {
+            "cw": {
+              "n": 17,
+              "exact_rate": 0.6471,
+              "cer_mean": 0.2805
+            }
+          }
+        },
+        "student": {
+          "exact": 11,
+          "exact_rate": 0.6471,
+          "cer_mean": 0.2805,
+          "by_decoder": {
+            "cw": {
+              "n": 17,
+              "exact_rate": 0.6471,
+              "cer_mean": 0.2805
+            }
+          }
+        }
+      },
+      {
+        "teacher": "HELO WORLD THIS IS RTTY",
+        "n": 6,
+        "n_no_signal": 0,
+        "baseline": {
+          "exact": 4,
+          "exact_rate": 0.6667,
+          "cer_mean": 0.2899,
+          "by_decoder": {
+            "rtty": {
+              "n": 6,
+              "exact_rate": 0.6667,
+              "cer_mean": 0.2899
+            }
+          }
+        },
+        "student": {
+          "exact": 4,
+          "exact_rate": 0.6667,
+          "cer_mean": 0.2899,
+          "by_decoder": {
+            "rtty": {
+              "n": 6,
+              "exact_rate": 0.6667,
+              "cer_mean": 0.2899
+            }
+          }
+        }
+      },
+      {
+        "teacher": "PACKET RADIO OVER HF IS FUN",
+        "n": 6,
+        "n_no_signal": 0,
+        "baseline": {
+          "exact": 4,
+          "exact_rate": 0.6667,
+          "cer_mean": 0.2963,
+          "by_decoder": {
+            "rtty": {
+              "n": 6,
+              "exact_rate": 0.6667,
+              "cer_mean": 0.2963
+            }
+          }
+        },
+        "student": {
+          "exact": 4,
+          "exact_rate": 0.6667,
+          "cer_mean": 0.2901,
+          "by_decoder": {
+            "rtty": {
+              "n": 6,
+              "exact_rate": 0.6667,
+              "cer_mean": 0.2901
+            }
+          }
+        }
+      },
+      {
+        "teacher": "RTTY TESTING ONE TWO THREE",
+        "n": 6,
+        "n_no_signal": 0,
+        "baseline": {
+          "exact": 4,
+          "exact_rate": 0.6667,
+          "cer_mean": 0.2949,
+          "by_decoder": {
+            "rtty": {
+              "n": 6,
+              "exact_rate": 0.6667,
+              "cer_mean": 0.2949
+            }
+          }
+        },
+        "student": {
+          "exact": 4,
+          "exact_rate": 0.6667,
+          "cer_mean": 0.2949,
+          "by_decoder": {
+            "rtty": {
+              "n": 6,
+              "exact_rate": 0.6667,
+              "cer_mean": 0.2949
+            }
+          }
+        }
+      },
+      {
+        "teacher": "THE QUICK BROWN FOX JUMPS",
+        "n": 6,
+        "n_no_signal": 0,
+        "baseline": {
+          "exact": 4,
+          "exact_rate": 0.6667,
+          "cer_mean": 0.3,
+          "by_decoder": {
+            "rtty": {
+              "n": 6,
+              "exact_rate": 0.6667,
+              "cer_mean": 0.3
+            }
+          }
+        },
+        "student": {
+          "exact": 4,
+          "exact_rate": 0.6667,
+          "cer_mean": 0.2933,
+          "by_decoder": {
+            "rtty": {
+              "n": 6,
+              "exact_rate": 0.6667,
+              "cer_mean": 0.2933
+            }
+          }
+        }
+      }
+    ]
+  },
+  "full_train_records": 155
+}

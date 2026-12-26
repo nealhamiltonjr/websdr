@@ -2068,6 +2068,21 @@ Stage Summary:
 - Student training now unblocked on data; trainer itself remains future work.
 
 ---
+Task ID: 117
+Agent: Muse Spark (build mode)
+Task: Train + evaluate the student corrector on the teacher corpus; ship guarded config + endpoint.
+
+Work Log:
+- student_model.py: interpolated char-LM (trigram/bigram/unigram/uniform) × learned edit channel (Viterbi alignment probs from teacher↔decode pairs), hill-climbing correction with identity always competing. Tunables persisted in artifact: edit_penalty, lm_w, max_edit_dist, snr_gate; LM training supports callsign-augmentation (random pattern callsigns in callsign slots).
+- Three LOTO-CV sweeps (honest held-out-message eval): ungated student hallucinates trained messages onto unseen text (exact 0.362→best-guarded 0.526 vs 0.711 baseline); SNR gate (<0 dB, where baseline exact=0% vs 90% above) + penalty structure recovers safety. Callsign augmentation alone barely helps (0.434 ungated). Shipped variant C: penalty 3, bigram LM, lim 3, aug 20, gate<0 → LOTO exact 0.711→0.711, CER 0.203→0.202, low-SNR CER 0.931→0.926.
+- Endpoint POST /api/ai/student/correct: lazy mtime-cached model load from <recordings_dir>/student-model.json, SNR gate honoured, honest 503 when missing (live-verified both paths).
+- Retrained final artifact (datasets/student-model.json + student-eval.json), copied into live container; E2E 19/19.
+
+Stage Summary:
+- Server: 863 passed, 1 skipped, ruff/mypy clean. Web: 312 passed (unchanged).
+- Verdict documented honestly: safe-but-near-neutral at 155 records; bigger/live corpus + decoder-event wiring are the follow-ups.
+
+---
 Task ID: 103
 Agent: Muse Spark (build mode)
 Task: Duplicate-endpoint guard in Quick-connect (one connection per server per IP).
