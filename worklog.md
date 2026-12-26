@@ -2291,6 +2291,19 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 146
+Agent: Muse Spark (build mode)
+Task: Stop click-tuning from washing waterfall history away (revises slice-144 retune shift).
+
+Work Log:
+- User report (live Kiwi rx-001bb): waterfall showed a dark void occupying the bottom half, and every click-tune "washes most of the data away". Root causes in slice-144's alignHistory: (1) full-span retune filled all rows with EMPTY_DB but never reset rowsWritten → u_fill stayed 1.0 and EMPTY rows took ~100 s to scroll off (the void); (2) partial shifts filled the exposed wedge with EMPTY_DB (dark wedges accumulating per click); edge-replication fill (first attempt) smeared fake ribbons instead — worse.
+- Fix (reference-client behaviour): centre-frequency changes no longer touch stored rows at all — history keeps scrolling, new rows land at the new centre. Sample-rate changes still clear + reset written count (u_fill stretch regrows). shiftRows deleted; EMPTY_DB retained for the rate-change clear.
+- Verified headless on rx-default: click at 85% span (14.2374 MHz) then back at 15% — history continuous, no wedge/void/ribbons, panel full throughout. (The horizontal streaks in the user's screenshot were the SSB voice sidebands themselves at median-anchored contrast.)
+
+Stage Summary:
+- Web: 363 passed (37 files; historyShift tests removed with shiftRows), tsc clean. Redeployed; pushed to origin/websdr-v2.
+
+---
 Task ID: 145
 Agent: Muse Spark (build mode)
 Task: Post-144 recalibration — median-anchored AutoRanger + dBFS S9 reference.

@@ -20,7 +20,7 @@
 import type { FFTFrame } from '../../sessions/ReceiverSession';
 import { OverlayRenderer, EMPTY_OVERLAYS, type VizOverlays } from './overlay';
 import { AutoRanger } from './autoRange';
-import { EMPTY_DB, shiftRows } from './historyShift';
+import { EMPTY_DB } from './historyShift';
 import type { FreqAxis } from '../../visualizations/freqAxis';
 import {
   FULL_VIEW,
@@ -413,7 +413,17 @@ export class WaterfallRenderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
 
-  /** Keep stored rows at their true frequency when the tuning changes. */
+  /** Track the frame axis history belongs to.
+   *
+   *  Slice-146 (revises slice-144): centre-frequency changes do NOT
+   *  shift stored rows. Shifting carved EMPTY wedges into the
+   *  history on every click-tune ("washes the data away" — user
+   *  report), and edge-fill smeared ribbons instead. Reference
+   *  clients (Kiwi/OpenWebRX) simply keep scrolling: old rows stay
+   *  where they were written, new rows land at the new centre.
+   *  A sample-rate change still clears (the row scale itself
+   *  changed) and resets the written count so the u_fill stretch
+   *  regrows the picture instead of scrolling EMPTY rows off. */
   private alignHistory(centerHz: number, sampleRateHz: number): void {
     const prev = this.historyAxis;
     if (!prev || prev.sampleRateHz !== sampleRateHz) {
@@ -422,16 +432,8 @@ export class WaterfallRenderer {
         this.rowsWritten = 0;
         this.lastRemapRange = null;
       }
-      this.historyAxis = { centerHz, sampleRateHz };
-      return;
     }
-    const binHz = sampleRateHz / this.binCount;
-    const dx = Math.round((prev.centerHz - centerHz) / binHz);
-    if (dx === 0) return;
-    shiftRows(this.historyFloat, this.binCount, dx);
-    // Advance by whole bins only, so small tuning steps add up.
-    this.historyAxis = { centerHz: prev.centerHz - dx * binHz, sampleRateHz };
-    this.lastRemapRange = null;
+    this.historyAxis = { centerHz, sampleRateHz };
   }
 
   /** Shift history down 1 row and blend-write the new frame as row 0. */

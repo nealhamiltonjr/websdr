@@ -216,6 +216,12 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-135: session FFT ring (512) hydrates waterfall panels on
    remount — history survives tab switches instead of regrowing
    from empty (headless-verified).
+   Slice-146: retune no longer shifts waterfall history
+   (revises slice-144) — click-tuning carved EMPTY wedges /
+   smeared ribbons and full-span jumps left a ~100 s void
+   (user report). Centre changes now just keep scrolling
+   (Kiwi/OpenWebRX behaviour); sample-rate changes still clear
+   with written-count reset. Headless click-tune verified.
    Slice-144 (pulled from origin/websdr-v2): true FFT levels (no
    server bin shift), passband-power S-meter, waterfall history
    shifts on retune + axis-aware hydration, fixture bootstrap in
