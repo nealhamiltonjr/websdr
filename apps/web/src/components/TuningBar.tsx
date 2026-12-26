@@ -18,7 +18,12 @@
 
 import { createSignal, createEffect, Show, For } from 'solid-js';
 import type { DSPMode, ReceiverMode } from '@openwebrx-plus/shared-types';
-import { DSP_MODE_OPTIONS, DEFAULT_GAIN_RANGE, formatGainDb } from './tuningControls';
+import {
+  DSP_MODE_OPTIONS,
+  DEFAULT_GAIN_RANGE,
+  formatGainDb,
+  tuneSliderBounds,
+} from './tuningControls';
 import type { ConnectionStatusInfo } from '../lib/api';
 import { connectionDotClass, connectionLabel } from '../lib/connectionStatus';
 import { formatHz } from '../lib/formatFreq';
@@ -55,6 +60,9 @@ export interface TuningBarProps {
   sourceLabel?: string;
   /** Slice-99: source endpoint detail (host:port / device), if any. */
   sourceEndpoint?: string | null;
+  /** Slice-125: capture sample rate + source type — slider bounds. */
+  sampleRate?: number;
+  sourceType?: string;
 }
 
 export const MODES: ReceiverMode[] = [
@@ -113,12 +121,13 @@ const BAND_PRESETS: { label: string; freqHz: number; mode: ReceiverMode }[] = [
   { label: 'DAB', freqHz: 220_000_000, mode: 'DAB' },
 ];
 
-// Slider bounds: 0 to 2 GHz (covers RTL-SDR + most ham bands).
-const SLIDER_MIN_HZ = 0;
-const SLIDER_MAX_HZ = 2_000_000_000;
+// Slider bounds come from tuneSliderBounds() (slice-125): Kiwi
+// 0–30 MHz, everything else ±1 capture span around the current center.
 
 export function TuningBar(props: TuningBarProps) {
   const unit = () => userSettings()?.display.freq_display_unit ?? 'mhz';
+  const sliderBounds = () =>
+    tuneSliderBounds(props.frequency, props.sampleRate ?? 250_000, props.sourceType ?? '');
   // Local input state — tracks what the user typed, only commits on Enter /
   // blur to avoid sending a control message per keystroke.
   const [inputValue, setInputValue] = createSignal(formatHz(props.frequency, unit()));
@@ -224,15 +233,22 @@ export function TuningBar(props: TuningBarProps) {
           title="Quick band presets"
         >
           <option value="">Band presets…</option>
-          <For each={BAND_PRESETS}>{(p) => <option value={p.label}>{p.label}</option>}</For>
+          <For
+            each={BAND_PRESETS.filter(
+              (p) =>
+                p.freqHz >= sliderBounds().min && p.freqHz <= sliderBounds().max,
+            )}
+          >
+            {(p) => <option value={p.label}>{p.label}</option>}
+          </For>
         </select>
 
         {/* Frequency slider */}
         <input
           type="range"
-          min={SLIDER_MIN_HZ}
-          max={SLIDER_MAX_HZ}
-          step={100}
+          min={sliderBounds().min}
+          max={sliderBounds().max}
+          step={sliderBounds().step}
           value={props.frequency}
           onInput={handleSliderChange}
           class="h-1 flex-1 cursor-pointer appearance-none rounded-full bg-base-700 accent-amber-450"

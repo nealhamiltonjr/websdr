@@ -2174,6 +2174,20 @@ Work Log:
 Stage Summary:
 - Server: 879 passed, 1 skipped, ruff/mypy clean. Web: 312 passed (unchanged).
 - If pops persist on correctly tuned signals, next suspect is browser jitter-buffer scheduling (AudioPlayer) — needs a listen test.
+
+---
+Task ID: 125
+Agent: Muse Spark (build mode)
+Task: Frontend multi-receiver routing — worker reconnect, audio reset on switch, bounded tuning slider; Kiwi retune clamp/throttle.
+
+Work Log:
+- Forensics on the user's live Heppen session (server debug ring + browser client-event beacons): server streamed throughout (4513 FFT frames) while the browser showed frozen panels + no audio. Timeline: 04:42-43 rapid receiver switching (audio seq gaps alternating 82↔12666 — two receivers' sequences in one player); 04:44 retune flood (slider 0-2 GHz dragged to 98.5 MHz, 24 retunes/3 s applied server-side); 04:44:43 server logged ws disconnect for the Heppen socket; 04:45+ controls dropped "socket not open" forever — worker had no reconnect, panels froze on stale frames.
+- Fixes: (1) SharedWorker: onclose beacons code/reason + schedules reopen with 1→10 s backoff while subscriptions remain (intentional unsubscribe still closes permanently). (2) AudioPlayer.reset() (stop queued sources, clear seq/jitter state) called on active-receiver change. (3) TuningBar slider bounds via tuneSliderBounds() (kiwi 0–30 MHz step 1000; others center±span step span/200) + band presets filtered to bounds; sampleRate/sourceType plumbed from receiverInfos. (4) Kiwi set_runtime_frequency rejects >32 MHz; retune sends throttled to 150 ms coalescing.
+- Tests: tuneSliderBounds (3), AudioPlayer.reset (stops sources, seq restart gap-free), Kiwi range-clamp unit test; existing suites green.
+
+Stage Summary:
+- Server: 880 passed, 1 skipped, ruff/mypy clean. Web: 316 passed, tsc clean.
+- Live: heppen default-config streaming 30 s post-redeploy (325 FFT frames). User session was disconnected during redeploy (coordinated).
 - Bundle for Claude: /tmp/opencode/heppen-bundle.zip (README with both attempts, full logs, /status+/VER captures, kiwi.py + tests + probe + diff).
 
 Stage Summary:

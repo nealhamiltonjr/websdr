@@ -64,6 +64,8 @@ export interface AudioPlayer {
   /** Queue one Opus packet for WebCodecs decode. Returns false when decode
    *  is unavailable (caller should fall back to PCM on the server). */
   enqueueOpus: (packet: Uint8Array, sampleRate: number, seq?: number) => boolean;
+  /** Drop queued audio + sequence state (receiver switch, slice-125). */
+  reset: () => void;
   /** Set the adaptive jitter-buffer profile (persisted connection_profile). */
   setJitterProfile: (profile: JitterProfile) => void;
   /** Playback health counters for the flight recorder / stream stats. */
@@ -97,6 +99,8 @@ export function createAudioPlayer(opts: AudioPlayerOptions = {}): AudioPlayer {
   let sinkNode: AudioNode | null = null;
   let nextStartTime = 0;
   let lastSeq = -1;
+  /** Scheduled-but-not-yet-played sources (slice-125 reset support). */
+  const liveSources = new Set<AudioBufferSourceNode>();
   let workletRegistered = false;
   let jitterProfile: JitterProfile = 'lan';
   let jitterEmaMs = 0;
@@ -300,6 +304,8 @@ export function createAudioPlayer(opts: AudioPlayerOptions = {}): AudioPlayer {
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.connect(sinkNode);
+    liveSources.add(src);
+    src.onended = () => liveSources.delete(src);
     // Schedule back-to-back with an adaptive lead (jitter buffer depth).
     // Behind schedule → count an underrun and re-prime after the lead.
     const now = ctx.currentTime;
@@ -407,6 +413,28 @@ export function createAudioPlayer(opts: AudioPlayerOptions = {}): AudioPlayer {
     lastArrivalMs = null;
   }
 
+  /** Drop all scheduled audio + sequence state (slice-125).
+   *
+   *  Called when the ACTIVE receiver changes: without this, the old
+   *  receiver's queued buffers play out under the new one and the
+   *  sequence tracker gap-storms (expected N got M from the other
+   *  receiver) — audible as splice pops. Telemetry counters
+   *  (gaps/underruns) intentionally keep accumulating. */
+  function reset(): void {
+    for (const src of liveSources) {
+      try {
+        src.stop();
+      } catch {
+        /* already ended */
+      }
+    }
+    liveSources.clear();
+    lastSeq = -1;
+    nextStartTime = 0;
+    lastArrivalMs = null;
+    jitterEmaMs = 0;
+  }
+
   function getStats(): AudioPlayerStats {
     return {
       gaps: gapCount,
@@ -427,6 +455,7 @@ export function createAudioPlayer(opts: AudioPlayerOptions = {}): AudioPlayer {
     setVolume: setVol,
     enqueue,
     enqueueOpus,
+    reset,
     setJitterProfile,
     getStats,
     enableClientDenoise,

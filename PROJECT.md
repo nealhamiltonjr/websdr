@@ -402,6 +402,12 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Frontend multi-receiver routing fixes 2026-12-26 (slice-125):
+  SharedWorker auto-reconnect (was: one socket death froze panels/
+  audio forever), AudioPlayer reset on receiver switch (seq-splice
+  pops), TuningBar slider bounded per receiver (was 0–2 GHz!),
+  Kiwi retune ≤32 MHz clamp + 150 ms throttle. Diagnosed from the
+  user's live session traces (browser client-event log + server log).
 - [x] Kiwi runtime tuning fixed 2026-12-26 (slice-124): live
   `SET mod=iq` retune on setFrequency (was label-only legacy path →
   aliased static outside the 12 kHz capture); out-of-span tunes on

@@ -56,6 +56,12 @@ const workerScope = self as unknown as SharedWorkerScope;
 
 const subscriptions = new Map<string, Set<MessagePort>>();
 const sockets = new Map<string, WebSocket>();
+// Slice-125: reconnect bookkeeping. A dead socket with live
+// subscriptions tentatively froze that receiver's panels forever
+// (one transient close at 04:44 left Heppen stale while the server
+// kept streaming) — reopen with backoff while anyone listens.
+const reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const reconnectAttempts = new Map<string, number>();
 
 /** Best-effort flight-recorder beacon from worker scope (main-thread
  *  beacon in lib/debugBeacon.ts cannot see worker errors). */
@@ -128,10 +134,25 @@ function openSocket(receiverId: string): void {
   ws.binaryType = 'arraybuffer';
 
   ws.onopen = () => {
+    reconnectAttempts.delete(receiverId);
+    const timer = reconnectTimers.get(receiverId);
+    if (timer) {
+      clearTimeout(timer);
+      reconnectTimers.delete(receiverId);
+    }
     fanout(receiverId, { type: 'open', receiverId });
   };
   ws.onclose = (ev) => {
+    sockets.delete(receiverId);
+    const subs = subscriptions.get(receiverId);
+    const willReconnect = !!subs && subs.size > 0;
+    beacon('warning', `WS closed for ${receiverId} (reconnecting=${willReconnect})`, {
+      receiverId,
+      code: ev.code,
+      reason: ev.reason,
+    });
     fanout(receiverId, { type: 'close', receiverId, code: ev.code, reason: ev.reason });
+    if (willReconnect) scheduleReconnect(receiverId);
   };
   ws.onerror = (ev) => {
     console.error(`[SharedWorker] WS error for ${receiverId}:`, ev);
@@ -180,11 +201,33 @@ function openSocket(receiverId: string): void {
 }
 
 function closeSocket(receiverId: string): void {
+  const timer = reconnectTimers.get(receiverId);
+  if (timer) {
+    clearTimeout(timer);
+    reconnectTimers.delete(receiverId);
+  }
+  reconnectAttempts.delete(receiverId);
   const ws = sockets.get(receiverId);
   if (ws) {
     ws.close();
     sockets.delete(receiverId);
   }
+}
+
+/** Reopen a dead socket while subscribers remain (slice-125). */
+function scheduleReconnect(receiverId: string): void {
+  if (reconnectTimers.has(receiverId)) return;
+  const attempt = (reconnectAttempts.get(receiverId) ?? 0) + 1;
+  reconnectAttempts.set(receiverId, attempt);
+  const delay = Math.min(1000 * 2 ** (attempt - 1), 10_000);
+  const timer = setTimeout(() => {
+    reconnectTimers.delete(receiverId);
+    const subs = subscriptions.get(receiverId);
+    if (subs && subs.size > 0 && !sockets.has(receiverId)) {
+      openSocket(receiverId);
+    }
+  }, delay);
+  reconnectTimers.set(receiverId, timer);
 }
 
 function sendControl(receiverId: string, msg: ClientMessage): void {

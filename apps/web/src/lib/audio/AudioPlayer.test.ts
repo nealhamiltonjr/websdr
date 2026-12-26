@@ -29,7 +29,9 @@ interface MockBufferSource {
   buffer: unknown;
   connect: ReturnType<typeof vi.fn>;
   start: ReturnType<typeof vi.fn>;
+  stop: ReturnType<typeof vi.fn>;
   disconnect: ReturnType<typeof vi.fn>;
+  onended: (() => void) | null;
 }
 interface MockAudioContext {
   state: 'suspended' | 'running';
@@ -53,7 +55,9 @@ function createMockAudioContext(): MockAudioContext {
     buffer: null,
     connect: vi.fn(),
     start: vi.fn(),
+    stop: vi.fn(),
     disconnect: vi.fn(),
+    onended: null,
   };
   return {
     state: 'running',
@@ -161,6 +165,20 @@ describe('AudioPlayer enable/disable', () => {
     player.enqueue(samples, 48000);
     expect(mock.createBuffer).toHaveBeenCalled();
     expect(mock.createBufferSource).toHaveBeenCalled();
+  });
+
+  it('reset() stops queued sources and clears seq state (slice-125)', async () => {
+    await player.enable();
+    const samples = new Int16Array(1024);
+    player.enqueue(samples, 48000, 41);
+    player.enqueue(samples, 48000, 42);
+    player.reset();
+    expect(mock.createBufferSource.mock.results[0].value.stop).toHaveBeenCalled();
+    // New receiver's sequence starts clean — no gap counted.
+    const gapsBefore = player.getStats().gaps;
+    player.enqueue(samples, 48000, 7);
+    player.enqueue(samples, 48000, 8);
+    expect(player.getStats().gaps).toBe(gapsBefore);
   });
 });
 

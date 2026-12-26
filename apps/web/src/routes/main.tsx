@@ -73,6 +73,18 @@ function useSharedWorker() {
     audioPlayer.setVolume(audio.master_volume);
   });
 
+  // Slice-125: on active-receiver switch, flush the player's queue +
+  // sequence state — otherwise the old receiver's audio plays out
+  // under the new one and seq tracking gap-storms (audible pops).
+  let prevActiveId: string | undefined;
+  createEffect(() => {
+    const id = tuning().activeId;
+    if (prevActiveId !== undefined && prevActiveId !== id) {
+      audioPlayer.reset();
+    }
+    prevActiveId = id;
+  });
+
   // Active receivers — starts with just rx-default, grows when the user
   // spawns one through the AddReceiverModal.
   const [receiverIds, setReceiverIds] = createSignal<string[]>([SLICE_1_RECEIVER_ID]);
@@ -622,6 +634,8 @@ export function MainRoute() {
         connection={receiverInfos().find((r) => r.receiver_id === tuning().activeId)?.connection ?? null}
         sourceLabel={receiverInfos().find((r) => r.receiver_id === tuning().activeId)?.source.label}
         sourceEndpoint={receiverInfos().find((r) => r.receiver_id === tuning().activeId)?.source.endpoint}
+        sampleRate={receiverInfos().find((r) => r.receiver_id === tuning().activeId)?.sample_rate ?? 250_000}
+        sourceType={receiverInfos().find((r) => r.receiver_id === tuning().activeId)?.source.type ?? ''}
         frequency={active().frequency}
         mode={active().mode}
         gain={active().gain}

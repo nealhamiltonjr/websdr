@@ -450,6 +450,15 @@ class TestKiwiSdrSource:
                 await gen.aclose()
             await server.stop()
 
+    def test_runtime_retune_rejects_out_of_kiwi_range(self) -> None:
+        """Slice-125: >32 MHz retunes rejected (2 GHz UI slider sent
+        literal 98.5 MHz to a 0–30 MHz Kiwi in the wild)."""
+        src = KiwiSdrSource(host="127.0.0.1", port=8073)
+        assert src.set_runtime_frequency(98_500_000) is False
+        assert src.set_runtime_frequency(32_000_001) is False
+        assert src.set_runtime_frequency(30_000_000) is True
+        assert src.set_runtime_frequency(-5) is False
+
     async def test_auth_refused_raises_with_badp_code(self) -> None:
         """Slice-101: badp!=0 (e.g. 5 = rate-limited) fails fast, naming the code."""
         server = FakeKiwiServer(badp_value="5")

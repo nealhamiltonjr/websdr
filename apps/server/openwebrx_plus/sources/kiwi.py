@@ -312,6 +312,7 @@ class KiwiSdrSource:
         self._ar_replied_rate: int = 0
         # Slice-124: runtime retune queue (drained in the spawn loop).
         self._freq_q: asyncio.Queue[int] = asyncio.Queue(maxsize=1)
+        self._last_retune_at: float = 0.0
         self._cur_low: int = 0
         self._cur_high: int = 0
         # Fork-dialect state (slice-113; set from /VER maj at spawn).
@@ -659,11 +660,15 @@ class KiwiSdrSource:
             snd_n = 0
             async for message in connection:
                 # Slice-124: runtime retune queued by set_runtime_frequency.
-                while True:
-                    try:
-                        hz = self._freq_q.get_nowait()
-                    except asyncio.QueueEmpty:
-                        break
+                # Slice-125: throttle sends to ≥150 ms apart — tuning-bar
+                # drags otherwise flood the server with SET mod bursts
+                # (24 retunes in 3 s observed live). Latest queued wins.
+                while (
+                    not self._freq_q.empty()
+                    and time.monotonic() - self._last_retune_at >= 0.15
+                ):
+                    hz = self._freq_q.get_nowait()
+                    self._last_retune_at = time.monotonic()
                     await connection.send(
                         _SET_MOD_IQ_FMT.format(
                             low=self._cur_low,
@@ -965,9 +970,16 @@ class KiwiSdrSource:
         The Kiwi capture span is only ±iq_sample_rate/2 around the
         spawn center; without this, session tuning fell into the
         legacy label-only path and demodulated garbage (static).
-        Returns False only for nonsensical frequencies.
+        Slice-125: frequencies beyond the KiwiSDR hardware range
+        (0–30 MHz; 32 MHz guard) are rejected — a 2 GHz UI slider
+        sent literal 98.5 MHz retunes in the wild.
         """
-        if hz <= 0:
+        if hz <= 0 or hz > 32_000_000:
+            log.warning(
+                "kiwisdr runtime retune rejected (outside Kiwi range)",
+                endpoint=self._endpoint(),
+                freq=int(hz),
+            )
             return False
         with contextlib.suppress(asyncio.QueueEmpty):
             self._freq_q.get_nowait()
