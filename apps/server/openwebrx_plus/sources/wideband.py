@@ -255,6 +255,10 @@ class IqHub:
         self._subscribers: dict[int, asyncio.Queue[Any]] = {}
         self._next_sub_id = 0
         self._pump_task: asyncio.Task[None] | None = None
+        # Slice-120: first pump failure, surfaced to sessions so the UI
+        # shows the source's real error (e.g. ext_api=0 refusal)
+        # instead of a generic "stream ended".
+        self.pump_error: str = ""
         self.dropped_chunks = 0
         self._stopping = False
         # Slice-105 (M1): per-subscriber drop counts + late-join cache ring.
@@ -389,7 +393,9 @@ class IqHub:
                 await asyncio.sleep(0)
         except asyncio.CancelledError:
             raise
-        except Exception:  # noqa: BLE001 — pump death must not kill the loop
+        except Exception as exc:  # noqa: BLE001 — pump death must not kill the loop
+            if not self.pump_error:
+                self.pump_error = f"{type(exc).__name__}: {exc}"[:300]
             log.exception(
                 "iq hub pump error",
                 receiver_id=self.receiver_id,

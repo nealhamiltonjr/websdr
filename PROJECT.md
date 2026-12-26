@@ -402,6 +402,14 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Kiwi connection robustness 2026-12-26 (slice-120, diagnosis
+  credit Claude): `ping_interval=None` (fork 40 s ping-timeout),
+  1 Hz keepalive, stock W/F companion socket, unified SND-packet
+  decode (stock frames were being misparsed), `/status` ext_api=0
+  gate + `too_busy`/`down` honest errors, `_ar_replied_rate` reset,
+  hub pump-error propagation to UI, comprehensive connection
+  logging. Live: autre streams 65 s+, g3sdr shows the ext_api
+  refusal verbatim, boomerthedog streams 70 s+.
 - [x] Student wiring + live-capture attempts 2026-12-26 (slice-119):
   corrector wired into decoder events (flag-gated, additive
   `student_text`); boomerthedog live captures (FT8/CW/RTTY segments)

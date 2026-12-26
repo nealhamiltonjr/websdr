@@ -2110,6 +2110,21 @@ Stage Summary:
 - Follow-ups: FT8 channelizer+sync for live labeling (or jt9-binary subprocess decoder), daytime captures, enable correction flag after corpus growth.
 
 ---
+Task ID: 120
+Agent: Muse Spark (build mode)
+Task: Kiwi connection robustness — ping-timeout fix, ext_api owner-policy diagnosis (Claude), SND unification, WF companion, full connection logging.
+
+Work Log:
+- Diagnosis chain: stock g3sdr clean-closed at ~10.6-11.1 s repeatedly; instrumentation (added this slice) showed WF+SND both reaped at ~10 s with no server MSG. External review by Claude identified ext_api=0 owner policy (server plays ~10 s, sends too_busy=0, hangs up; 143/873 receivers in Oct data). Verified: `curl g3sdr.com:8079/status` → ext_api=0; autre ext_api=4 streams 65 s+; boomerthedog /status has no ext_api line (tolerated).
+- Fixes: (1) websockets ping_interval=None — fork stack never pongs, library default killed connections at ~40 s despite app keepalive (probe-proven; fork2ka survived 95 s). (2) SND-packet decoder unified for both dialects (stock frames are SND-tagged 20-byte headers per official kiwiclient _process_aud; old stock path stripped 4 bytes and decoded seq/smeter/GPS as audio every frame). Stock fake updated to real SND format. (3) _KEEPALIVE_S 4.0→1.0 (official cadence). (4) Stock-only W/F companion socket (auth-first, SERVER DE + zoom/maxdb/wf_speed, independent keepalive task — v1 tied keepalive to recv timeout and never sent it while WF flowed, caught via live trace). (5) /status ext_api gate fails fast pre-connect with honest message; too_busy/down raise RuntimeError with owner-policy text; redirect/camp_disconnect warning-logged. (6) _ar_replied_rate reset per spawn (Claude's catch) + _snd_iq_warned. (7) IqHub.pump_error captured + propagated to session _stream_error (was generic "stream ended"). (8) Directory captures ext_api into extra when upstream provides it.
+- Logging: full attempt trace (VER/connect/auth/burst/AR/first-frame/heartbeats/classified closes with stage/frames/connected_s/code). Debug bundle for external review built at /tmp/opencode/kiwi-debug-bundle.zip during diagnosis.
+- Live verification: boomerthedog streaming 70 s+ (801 FFT frames, previously dead at 40 s); autre streaming 65 s+ (729 frames); g3sdr connection error now verbatim "refuses third-party apps (ext_api=0 owner policy)".
+
+Stage Summary:
+- Server: 872 passed, 1 skipped, ruff/mypy clean. Web: 312 passed (unchanged).
+- Note: repeated live probes trigger silent rate-limit drops on public servers — test sparingly (one connection, cooldowns).
+
+---
 Task ID: 103
 Agent: Muse Spark (build mode)
 Task: Duplicate-endpoint guard in Quick-connect (one connection per server per IP).

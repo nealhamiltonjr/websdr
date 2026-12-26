@@ -6,7 +6,8 @@ boomerthedog.com's Kiwi-family server): client sends ``WHO`` +
 ``SET auth t=kiwi p=#``; server replies with binary ``MSG`` frames
 (``badp=0``); client tunes with ``SET mod=IQ``; server announces
 ``MSG audio_rate=<n>``; client confirms ``SET AR OK in=<n> out=<rate>``;
-IQ then streams as binary frames behind the 4-byte header. (An earlier
+IQ then streams as SND-tagged binary frames (20-byte header, BE
+int16 — the real stock layout, corrected slice-120). (An earlier
 version of this fake codified guessed literals — root-path socket,
 ``SET auth t=<unix>``, client-initiated ``SET AR out=`` — that no real
 server accepts; live bring-up corrected both sides.)
@@ -43,8 +44,10 @@ class FakeKiwiServer:
         frame_samples: int = 256,
         proposal_rate: int = 12_000,
         badp_value: str = "0",
+        too_busy_after: int | None = None,
     ) -> None:
         self.badp_value = badp_value
+        self.too_busy_after = too_busy_after
         self.messages: list[str] = []
         self.paths: list[str] = []
         self.tuned = asyncio.Event()
@@ -101,13 +104,24 @@ class FakeKiwiServer:
         samples = np.empty(self.frame_samples * 2, dtype=np.int16)
         samples[0::2] = self.i_val
         samples[1::2] = self.q_val
-        payload = samples.tobytes()
+        # Real Kiwi SND frames (both dialects, slice-120): "SND" + flags
+        # + u32 LE seq + smeter BE + 10B subheader + BE int16 payload.
+        payload = samples.astype(">i2").tobytes()
         seq = 0
         try:
             while True:
-                header = struct.pack("<HBB", seq & 0xFFFF, 0, 0)
+                header = (
+                    b"SND"
+                    + bytes([0x08])  # flags: MODE_IQ, big-endian payload
+                    + struct.pack("<I", seq)
+                    + b"\x00\x00"
+                    + b"\x00" * 10
+                )
                 await ws.send(header + payload)
                 seq += 1
+                if self.too_busy_after is not None and seq >= self.too_busy_after:
+                    await ws.send(b"MSG too_busy=0")
+                    return
                 await asyncio.sleep(0.002)
         except ConnectionClosed:
             return
@@ -142,8 +156,13 @@ class TestKiwiSdrSource:
             await asyncio.sleep(0.25)  # let the recorder flush (flake-safe)
             # Official-client sequence (slice-102): auth only on open —
             # no greeting, no WHO — then the setup burst on sample_rate.
+            # Slice-120: the W/F companion legitimately sends its own
+            # greeting ("SERVER DE CLIENT openwebrx.js W/F"); the SND
+            # socket itself must still carry no greeting.
             assert not any(m.startswith("WHO") for m in server.messages)
-            assert not any(m.startswith("SERVER DE CLIENT") for m in server.messages)
+            assert not any(m == "SERVER DE CLIENT openwebrx.js SND" for m in server.messages)
+            assert any(m == "SERVER DE CLIENT openwebrx.js W/F" for m in server.messages)
+            assert any(p.endswith("/W/F") for p in server.paths)
             assert "SET auth t=kiwi p=#" in server.messages
             assert "SET squelch=0 max=0" in server.messages
             assert any(m.startswith("SET ident_user=") for m in server.messages)
@@ -161,6 +180,94 @@ class TestKiwiSdrSource:
         finally:
             if gen is not None:
                 await gen.aclose()
+            await server.stop()
+
+    async def test_connect_disables_ws_pings(self, monkeypatch) -> None:
+        """Slice-120: fork WS stacks never pong — the library's default
+        20s ping + 20s timeout killed boomerthedog connections at ~40s
+        ('sent 1011 keepalive ping timeout') despite app keepalive."""
+        server = FakeKiwiServer(frame_samples=256)
+        await server.start()
+        captured: dict = {}
+        real_connect = websockets.connect
+
+        def spy(uri, **kwargs):
+            captured.update(kwargs)
+            return real_connect(uri, **kwargs)
+
+        monkeypatch.setattr(websockets, "connect", spy)
+        gen = None
+        try:
+            src = KiwiSdrSource(host="127.0.0.1", port=server.port, chunk_size=512)
+            gen = src.spawn(center_freq=7_100_000, sample_rate=12_000)
+            await asyncio.wait_for(gen.__anext__(), timeout=5.0)
+            assert captured.get("ping_interval") is None
+        finally:
+            if gen is not None:
+                await gen.aclose()
+            await server.stop()
+
+    def test_parse_ext_api(self) -> None:
+        from openwebrx_plus.sources.kiwi import _parse_ext_api
+
+        assert _parse_ext_api("status=active\next_api=0\nusers=1\n") == 0
+        assert _parse_ext_api("ext_api=4\n") == 4
+        assert _parse_ext_api("status=active\n") is None
+        assert _parse_ext_api("ext_api=abc\n") is None
+
+    async def test_too_busy_zero_raises_owner_policy(self) -> None:
+        """Slice-120: ext_api=0 receivers play ~10 s then send
+        too_busy=0 and hang up — surface as an honest RuntimeError."""
+        server = FakeKiwiServer(frame_samples=256, too_busy_after=8)
+        await server.start()
+        gen = None
+        try:
+            src = KiwiSdrSource(host="127.0.0.1", port=server.port, chunk_size=512)
+            gen = src.spawn(center_freq=7_100_000, sample_rate=12_000)
+            await asyncio.wait_for(gen.__anext__(), timeout=5.0)
+            # Buffered chunks yield first; too_busy arrives after the
+            # 8th frame — drain until the raise surfaces.
+            with pytest.raises(RuntimeError, match="third-party apps"):
+                for _ in range(8):
+                    await asyncio.wait_for(gen.__anext__(), timeout=5.0)
+        finally:
+            if gen is not None:
+                await gen.aclose()
+            await server.stop()
+
+    async def test_ext_api_gate_blocks_before_connect(self) -> None:
+        """Slice-120: /status ext_api=0 fails fast, no WS attempt."""
+        server = FakeKiwiServer(frame_samples=256)
+        await server.start()
+        try:
+            src = KiwiSdrSource(host="127.0.0.1", port=server.port, chunk_size=512)
+
+            async def fake_ext_api() -> int:
+                return 0
+
+            src._fetch_ext_api = fake_ext_api  # type: ignore[method-assign]
+            gen = src.spawn(center_freq=7_100_000, sample_rate=12_000)
+            with pytest.raises(RuntimeError, match="ext_api=0"):
+                await asyncio.wait_for(gen.__anext__(), timeout=5.0)
+            assert server.paths == []
+        finally:
+            await server.stop()
+
+    async def test_ar_ok_resent_on_respawn_same_object(self, monkeypatch) -> None:
+        """Slice-120 (Claude's catch): _ar_replied_rate resets per spawn,
+        so a reused source object re-sends SET AR OK on reconnect."""
+        server = FakeKiwiServer(frame_samples=256)
+        await server.start()
+        src = KiwiSdrSource(host="127.0.0.1", port=server.port, chunk_size=512)
+        try:
+            for _ in range(2):
+                gen = src.spawn(center_freq=7_100_000, sample_rate=12_000)
+                await asyncio.wait_for(gen.__anext__(), timeout=5.0)
+                await gen.aclose()
+            await asyncio.sleep(0.2)
+            ar_oks = [m for m in server.messages if m.startswith("SET AR OK")]
+            assert ar_oks.count("SET AR OK in=12000 out=12000") == 2
+        finally:
             await server.stop()
 
     async def test_auth_refused_raises_with_badp_code(self) -> None:

@@ -123,6 +123,12 @@ def _parse_kiwi(doc: Any) -> list[RemoteReceiver]:
             )
             if _as_str(v) is not None
         }
+        # Slice-120: surface owner app policy when upstream provides it
+        # (ext_api=0 receivers refuse third-party apps; connect-time
+        # /status gate in sources/kiwi.py is the enforcement).
+        raw_ext_api = e.get("ext_api")
+        if isinstance(raw_ext_api, (int, float)) or _as_str(raw_ext_api) is not None:
+            extra["ext_api"] = str(raw_ext_api)
         receivers.append(
             RemoteReceiver(
                 directory="kiwi",

@@ -58,13 +58,25 @@ SND`` greeting, MSG text rides binary frames (already handled), and IQ
 arrives in 20-byte ``SND`` packets (flags + u32 LE seq + smeter + IQ
 subheader) as **big-endian** int16 pairs at the server's ``audio_rate``
 (24000) regardless of the requested ``out=`` — so fork mode resamples
-the stream to ``iq_sample_rate`` locally. Stock maj==1 behavior above
-is unchanged.
+the stream to ``iq_sample_rate`` locally.
+
+Slice-120 corrections applying to BOTH dialects: (1) ``SND`` packets
+are the frame format on stock servers too (official kiwiclient
+``_process_aud`` layout) — the stock path previously stripped only a
+4-byte header and decoded seq/smeter/GPS bytes as audio every frame;
+both dialects now share ``_decode_snd_frame`` (legacy 4-byte strip
+kept only for untagged frames). (2) ``websockets.connect`` uses
+``ping_interval=None``: embedded fork WS stacks never answer protocol
+pings, so the library default (20 s + 20 s timeout) killed fork
+connections at ~40 s despite app keepalive flowing. (3) Full
+connection-attempt logging (VER/connect/auth/burst/AR/first-frame
+milestones + classified close summaries in stage/frames/connected_s).
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
@@ -86,13 +98,28 @@ _AUTH_FMT = "SET auth t=kiwi p={pwd}"  # t= is the connection TYPE, not a time
 _SET_MOD_IQ_FMT = "SET mod=iq low_cut={low} high_cut={high} freq={freq_khz}"
 _SET_AR_CONFIRM_FMT = "SET AR OK in={in_rate} out={out_rate}"  # reply to MSG audio_rate=
 _AUDIO_HEADER_BYTES = 4  # u16 LE seq + flags + rx-channel
-_KEEPALIVE_S = 4.0
+# Official kiwiclient sends SET keepalive at 1 Hz per stream ("ensure
+# we don't get kicked due to timeouts"); slice-120 live traces showed
+# stock servers reaping SND+WF at ~10 s with 4 s cadence.
+_KEEPALIVE_S = 1.0
+
+
+def _parse_ext_api(status_text: str) -> int | None:
+    """Extract ``ext_api=<n>`` from a Kiwi ``/status`` body (None if absent)."""
+    for line in status_text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip() == "ext_api":
+            try:
+                return int(value.strip())
+            except ValueError:
+                return None
+    return None
 _AUTH_TIMEOUT_S = 5.0
 # Fork dialect (slice-113): "SND"+flags8 + seq32LE + smeter16BE + IQ subhdr.
 _FORK_GREETING = "SERVER DE CLIENT openwebrx.js SND"
-_FORK_IQ_HEADER_BYTES = 20
-_FORK_FLAG_IQ = 0x08
-_FORK_FLAG_LE = 0x80
+_SND_IQ_HEADER_BYTES = 20
+_SND_FLAG_IQ = 0x08
+_SND_FLAG_LE = 0x80
 
 
 class _StreamResampler:
@@ -241,9 +268,9 @@ class KiwiSdrSource:
         self._ar_replied_rate: int = 0
         # Fork-dialect state (slice-113; set from /VER maj at spawn).
         self._fork: bool = False
-        self._fork_rate: int = 0
+        self._snd_rate: int = 0
         self._resampler: _StreamResampler | None = None
-        self._fork_iq_warned: bool = False
+        self._snd_iq_warned: bool = False
 
     @property
     def _scheme(self) -> str:
@@ -273,6 +300,26 @@ class KiwiSdrSource:
         except Exception:  # noqa: BLE001 — fallback below mirrors the web client
             log.debug("kiwi /VER fetch failed — using local timestamp", exc_info=True)
         return str(int(time.time() * 1000)), 1
+
+    async def _fetch_ext_api(self) -> int | None:
+        """GET /status → ext_api app-connection allowance (None = unknown).
+
+        ``ext_api=0`` means the owner refuses third-party apps (the
+        server plays ~10 s, sends ``too_busy=0``, hangs up — slice-120,
+        Claude's diagnosis). Absent/unreachable status (some forks)
+        returns None and the caller proceeds.
+        """
+        try:
+            timeout = min(float(self.connect_timeout), 5.0)
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                resp = await client.get(
+                    f"{self._scheme}://{self.host}:{self.port}/status"
+                )
+                resp.raise_for_status()
+                return _parse_ext_api(resp.text)
+        except Exception:  # noqa: BLE001 — status is advisory; proceed
+            log.debug("kiwi /status fetch failed — ext_api unknown", exc_info=True)
+            return None
 
     async def spawn(
         self,
@@ -310,37 +357,105 @@ class KiwiSdrSource:
             ),
         )
 
+        # Slice-120: full connection-attempt trace. Every milestone logs
+        # (INFO) or handshake chatter (DEBUG); close paths summarise
+        # stage/frames/lifetime so failures are diagnosable from
+        # /api/debug/logs alone, without a wire probe.
+        _started_at = time.monotonic()
+        stage = "ver"
         conn_ts, ver_maj = await self._fetch_conn_info()
+        _elapsed = round(time.monotonic() - _started_at, 2)
+        log.info(
+            "kiwisdr /VER",
+            endpoint=f"{self.host}:{self.port}",
+            maj=ver_maj,
+            elapsed_s=_elapsed,
+        )
+        stage = "connect"
+        # Reset per-connection negotiation state (Claude's slice-120
+        # catch: _ar_replied_rate otherwise suppresses SET AR OK on a
+        # reused source object reconnecting at the same rate).
+        self._ar_replied_rate = 0
+        self._snd_iq_warned = False
+        # Owner-policy gate (slice-120): ext_api=0 receivers refuse
+        # third-party apps — they play ~10 s, send too_busy=0, hang up.
+        # Fail fast from /status instead of a doomed WS session.
+        # Absent/unparseable status (forks) is tolerated as allowed.
+        ext_api = await self._fetch_ext_api()
+        log.info(
+            "kiwisdr ext_api",
+            endpoint=f"{self.host}:{self.port}",
+            ext_api=ext_api,
+        )
+        if ext_api == 0:
+            raise RuntimeError(
+                f"Receiver at {self.host}:{self.port} refuses third-party "
+                "apps (ext_api=0 owner policy) — pick another receiver "
+                "or ask the owner"
+            )
         # Vanilla KiwiSDR web clients connect at /ws/kiwi/<ts>/SND
         # (verified against the v1.902 client JS, slice-100). Forks
         # (maj != 1) use /kiwi/<ts>/SND + greeting dialect (slice-113,
         # wire-probed against boomerthedog's own served client JS).
         self._fork = ver_maj != 1
-        self._fork_rate = 0
+        self._snd_rate = 0
         self._resampler = None
         prefix = "" if self._fork else "/ws"
         uri = f"{self._scheme}://{self.host}:{self.port}{prefix}/kiwi/{conn_ts}/SND"
+        log.info(
+            "kiwisdr connecting",
+            endpoint=f"{self.host}:{self.port}",
+            path=f"{prefix}/kiwi/*/SND",
+            dialect="fork" if self._fork else "stock",
+        )
         if self._fork:
             log.info("kiwisdr fork dialect detected", endpoint=f"{self.host}:{self.port}", maj=ver_maj)
+        # ping_interval=None (slice-120): embedded fork WS stacks don't
+        # answer protocol pings, so the library's default 20 s ping +
+        # 20 s timeout killed fork connections at ~40 s ("sent 1011
+        # keepalive ping timeout") even though the app-level SET
+        # keepalive was flowing. Liveness is covered by that keepalive
+        # loop + read failure on real closes.
         try:
             connection: Any = await asyncio.wait_for(
-                websockets.connect(uri, open_timeout=self.connect_timeout),
+                websockets.connect(
+                    uri, open_timeout=self.connect_timeout, ping_interval=None
+                ),
                 timeout=self.connect_timeout + 2.0,
             )
             # Slice-6.5: stash the connection so set_runtime_gain() can
             # send 'SET agc=.. manGain=..' text messages on the live ws.
             self._connection = connection
+            log.info(
+                "kiwisdr websocket open",
+                endpoint=f"{self.host}:{self.port}",
+                handshake_s=round(time.monotonic() - _started_at, 2),
+            )
         except TimeoutError:
+            log.warning(
+                "kiwisdr websocket open timed out",
+                endpoint=f"{self.host}:{self.port}",
+                timeout_s=self.connect_timeout,
+            )
             raise RuntimeError(
                 f"KiwiSDR {self.host}:{self.port} did not open a websocket "
                 f"within {self.connect_timeout:.0f}s"
             ) from None
         except OSError as exc:
+            log.warning(
+                "kiwisdr websocket connect failed",
+                endpoint=f"{self.host}:{self.port}",
+                error=str(exc),
+            )
             raise RuntimeError(
                 f"cannot reach KiwiSDR {self.host}:{self.port}: {exc}"
             ) from exc
 
         keepalive: asyncio.Task[None] | None = None
+        wf_task: asyncio.Task[None] | None = None
+        frames_seen = 0
+        bytes_seen = 0
+        first_frame_logged = False
         try:
             # Slice-102: mirror the official KiwiSDR python client
             # (jks-prv/kiwiclient) — auth immediately on open (no greeting,
@@ -351,6 +466,13 @@ class KiwiSdrSource:
 
             pwd = quote(self.password, safe="") if self.password else "#"
             await connection.send(_AUTH_FMT.format(pwd=pwd))
+            stage = "auth"
+            log.debug(
+                "kiwisdr auth sent",
+                endpoint=f"{self.host}:{self.port}",
+                password_set=bool(self.password),
+                elapsed_s=round(time.monotonic() - _started_at, 2),
+            )
             setup_messages = ([_FORK_GREETING] if self._fork else []) + [
                 "SET squelch=0 max=0",
                 "SET genattn=0",
@@ -362,10 +484,26 @@ class KiwiSdrSource:
                 "SET agc=1 hang=0 thresh=-100 slope=6 decay=1000 manGain=50",
                 "SET keepalive",
             ]
+            stage = "handshake"
             await self._wait_for_auth(
                 connection, setup_messages, burst_on_badp=self._fork
             )
+            stage = "streaming"
             keepalive = asyncio.create_task(self._keepalive_loop(connection))
+            # WF companion socket (slice-120, stock dialect only):
+            # reference clients (browser, official kiwiclient) always
+            # open SND + W/F pairs; SND-only sessions were cleanly
+            # closed by stock servers at ~11 s in live probes. Fork
+            # servers survived 75-95 s without WF (and a WF open
+            # preceded an SND death there), so fork stays SND-only.
+            if not self._fork:
+                wf_uri = (
+                    f"{self._scheme}://{self.host}:{self.port}"
+                    f"{prefix}/kiwi/{conn_ts}/W/F"
+                )
+                wf_task = asyncio.create_task(
+                    self._wf_companion_loop(wf_uri, pwd)
+                )
             log.info(
                 "kiwisdr streaming",
                 endpoint=f"{self.host}:{self.port}",
@@ -376,31 +514,56 @@ class KiwiSdrSource:
 
             buf = bytearray()
             need = self.chunk_size * 4  # int16 stereo pair = 4 bytes/sample
-            fork_pending: list[np.ndarray] = []
-            fork_n = 0
+            snd_pending: list[np.ndarray] = []
+            snd_n = 0
             async for message in connection:
                 text = self._msg_text(message)
                 if text is not None:
                     await self._handle_text(connection, text)
                     continue
-                if self._fork:
-                    chunk = self._decode_fork_frame(message)
+                frames_seen += 1
+                bytes_seen += len(message)
+                if not first_frame_logged:
+                    first_frame_logged = True
+                    log.info(
+                        "kiwisdr first audio frame",
+                        endpoint=f"{self.host}:{self.port}",
+                        frame_bytes=len(message),
+                        header_hex=bytes(message[:8]).hex(),
+                        after_s=round(time.monotonic() - _started_at, 2),
+                    )
+                elif frames_seen % 1000 == 0:
+                    log.debug(
+                        "kiwisdr frames",
+                        endpoint=f"{self.host}:{self.port}",
+                        frames=frames_seen,
+                        bytes=bytes_seen,
+                        elapsed_s=round(time.monotonic() - _started_at, 1),
+                    )
+                # SND-tagged packets are the frame format on BOTH
+                # dialects (slice-120: stock frames carry the same
+                # 20-byte header — the old 4-byte strip decoded
+                # seq/smeter/GPS bytes as audio every frame).
+                if isinstance(message, (bytes, bytearray)) and bytes(message[:3]) == b"SND":
+                    chunk = self._decode_snd_frame(message)
                     if chunk is None or not chunk.size:
                         continue
-                    fork_pending.append(chunk)
-                    fork_n += int(chunk.size)
-                    while fork_n >= self.chunk_size:
+                    snd_pending.append(chunk)
+                    snd_n += int(chunk.size)
+                    while snd_n >= self.chunk_size:
                         joined = (
-                            fork_pending[0]
-                            if len(fork_pending) == 1
-                            else np.concatenate(fork_pending)
+                            snd_pending[0]
+                            if len(snd_pending) == 1
+                            else np.concatenate(snd_pending)
                         )
                         out = joined[: self.chunk_size]
                         rest = joined[self.chunk_size :]
-                        fork_pending = [rest] if rest.size else []
-                        fork_n = int(rest.size)
+                        snd_pending = [rest] if rest.size else []
+                        snd_n = int(rest.size)
                         yield np.ascontiguousarray(out, dtype=np.complex64)
                     continue
+                if self._fork:
+                    continue  # unknown binary on fork dialect: skip
                 if len(message) <= _AUDIO_HEADER_BYTES:
                     continue  # header-only keepalive
                 buf += message[_AUDIO_HEADER_BYTES:]
@@ -410,53 +573,84 @@ class KiwiSdrSource:
                     )
                     del buf[:need]
                     yield chunk
-        except ConnectionClosed:
-            log.info(
-                "kiwisdr closed the connection", endpoint=f"{self.host}:{self.port}"
+        except ConnectionClosed as exc:
+            # Slice-120: log the close code/reason + lifetime — bare
+            # "closed" hid the fork ping-timeout failure for weeks.
+            log.warning(
+                "kiwisdr closed the connection",
+                endpoint=f"{self.host}:{self.port}",
+                code=getattr(exc, "close_code", getattr(exc, "code", None)),
+                reason=str(getattr(exc, "close_reason", getattr(exc, "reason", ""))),
+                stage=stage,
+                dialect="fork" if self._fork else "stock",
+                frames=frames_seen,
+                bytes=bytes_seen,
+                connected_s=round(time.monotonic() - _started_at, 1),
             )
             return
+        else:
+            # Clean server close (async iteration exhausted without an
+            # exception) — previously completely silent (slice-120).
+            log.warning(
+                "kiwisdr stream ended by server (clean close)",
+                endpoint=f"{self.host}:{self.port}",
+                stage=stage,
+                dialect="fork" if self._fork else "stock",
+                frames=frames_seen,
+                bytes=bytes_seen,
+                connected_s=round(time.monotonic() - _started_at, 1),
+            )
         finally:
             if keepalive is not None:
                 keepalive.cancel()
+            if wf_task is not None:
+                wf_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await wf_task
             await connection.close()
             # Slice-6.5: clear the runtime-gain connection handle.
             self._connection = None
 
-    def _decode_fork_frame(self, message: Any) -> np.ndarray | None:
-        """Decode one fork ``SND`` IQ packet (20-byte header, BE int16).
+    def _decode_snd_frame(self, message: Any) -> np.ndarray | None:
+        """Decode one ``SND`` IQ packet (20-byte header, BE int16).
+
+        Used by both dialects (slice-120): stock KiwiSDR frames are
+        ``SND``-tagged with the identical layout (flags + u32 LE seq +
+        smeter BE + 10-byte GPS/IQ subheader), per the official
+        kiwiclient ``_process_aud`` format.
 
         Returns complex64 at ``iq_sample_rate`` (resampled from the
         server's audio_rate when they differ), or None for non-IQ /
         malformed frames.
         """
-        if not isinstance(message, (bytes, bytearray)) or len(message) <= _FORK_IQ_HEADER_BYTES:
+        if not isinstance(message, (bytes, bytearray)) or len(message) <= _SND_IQ_HEADER_BYTES:
             return None
         frame = bytes(message)
         if frame[:3] != b"SND":
             return None
         flags = frame[3]
-        if not (flags & _FORK_FLAG_IQ):
-            if not self._fork_iq_warned:
-                self._fork_iq_warned = True
+        if not (flags & _SND_FLAG_IQ):
+            if not self._snd_iq_warned:
+                self._snd_iq_warned = True
                 log.warning(
-                    "kiwisdr fork frame without IQ flag — skipping (mod=iq not active?)",
+                    "kiwisdr SND frame without IQ flag — skipping (mod=iq not active?)",
                     endpoint=f"{self.host}:{self.port}",
                     flags=flags,
                 )
             return None
-        payload = frame[_FORK_IQ_HEADER_BYTES:]
+        payload = frame[_SND_IQ_HEADER_BYTES:]
         payload = payload[: len(payload) - (len(payload) % 4)]
         if not payload:
             return None
-        dtype = "<i2" if (flags & _FORK_FLAG_LE) else ">i2"
+        dtype = "<i2" if (flags & _SND_FLAG_LE) else ">i2"
         raw = np.frombuffer(payload, dtype=dtype).astype(np.int16)
         chunk = cs16_to_cf32(raw)
-        in_rate = self._fork_rate or self.iq_sample_rate
+        in_rate = self._snd_rate or self.iq_sample_rate
         if in_rate != self.iq_sample_rate:
             if self._resampler is None:
                 self._resampler = _StreamResampler(in_rate, self.iq_sample_rate)
                 log.info(
-                    "kiwisdr fork rate adaptation",
+                    "kiwisdr SND rate adaptation",
                     endpoint=f"{self.host}:{self.port}",
                     server_rate=in_rate,
                     target_rate=self.iq_sample_rate,
@@ -502,6 +696,12 @@ class KiwiSdrSource:
             setup_sent = True
             for msg in setup_messages:
                 await connection.send(msg)
+            log.info(
+                "kiwisdr setup burst sent",
+                endpoint=f"{self.host}:{self.port}",
+                count=len(setup_messages),
+                mod=setup_messages[-3] if len(setup_messages) > 2 else "",
+            )
 
         deadline = asyncio.get_running_loop().time() + _AUTH_TIMEOUT_S
         while asyncio.get_running_loop().time() < deadline:
@@ -515,6 +715,13 @@ class KiwiSdrSource:
             text = self._msg_text(message)
             if text is None:
                 continue  # pre-auth binary: discard
+            # INFO (not DEBUG): the debug ring runs at INFO in prod, so
+            # handshake chatter must be INFO to be diagnosable later.
+            log.info(
+                "kiwisdr MSG (handshake)",
+                endpoint=f"{self.host}:{self.port}",
+                text=text[:220],
+            )
             if "sample_rate=" in text:
                 await _send_setup()
             await self._handle_text(connection, text)
@@ -523,6 +730,11 @@ class KiwiSdrSource:
                 # fast with the code instead of tuning into a dead socket
                 # (slice-101; observed badp=5 when servers rate-limit us).
                 value = text.split("badp=", 1)[1].split()[0].strip(",") if "badp=" in text else ""
+                log.info(
+                    "kiwisdr auth verdict",
+                    endpoint=f"{self.host}:{self.port}",
+                    badp=value,
+                )
                 if value not in ("0", ""):
                     raise RuntimeError(
                         f"kiwisdr auth refused (badp={value}) at {self.host}:{self.port} "
@@ -542,6 +754,48 @@ class KiwiSdrSource:
                 await connection.send("SET keepalive")
         except Exception:  # noqa: BLE001 — closed/cancelled sockets end the loop
             return
+
+    async def _wf_companion_loop(self, wf_uri: str, pwd: str) -> None:
+        """Stock-dialect W/F companion socket (slice-120).
+
+        Mirrors the browser/official-client pairing: auth, SERVER DE
+        greeting, minimal waterfall setup, drained continuously with
+        app keepalive. Failure is non-fatal — the SND stream continues
+        without it (logged, never raised).
+        """
+        endpoint = f"{self.host}:{self.port}"
+        try:
+            async with websockets.connect(
+                wf_uri, open_timeout=self.connect_timeout, ping_interval=None
+            ) as wf:
+                await wf.send(_AUTH_FMT.format(pwd=pwd))
+                for msg in (
+                    "SERVER DE CLIENT openwebrx.js W/F",
+                    "SET send_dB=1",
+                    "SET zoom=0 cf=0.000000",
+                    "SET maxdb=0 mindb=-100",
+                    "SET wf_speed=1",
+                ):
+                    await wf.send(msg)
+                log.info("kiwisdr WF companion open", endpoint=endpoint)
+                # Independent keepalive task: tying it to recv timeout
+                # (first attempt) meant keepalive was never sent while
+                # WF frames flowed — the server reaped WF, then SND,
+                # at ~10 s (slice-120 live trace).
+                ka = asyncio.create_task(self._keepalive_loop(wf))
+                try:
+                    while True:
+                        await wf.recv()  # drain; content unused
+                finally:
+                    ka.cancel()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — companion is best-effort
+            log.warning(
+                "kiwisdr WF companion ended (SND unaffected)",
+                endpoint=endpoint,
+                error=str(exc),
+            )
 
     def set_runtime_gain(self, gain_db: float | None) -> bool:
         """Apply a gain change while streaming (slice-6.5 RuntimeGainSource).
@@ -585,9 +839,50 @@ class KiwiSdrSource:
         (identity/config/load chatter) is informational.
         """
         text = message[4:] if message.startswith("MSG ") else message
+        log.debug(
+            "kiwisdr MSG",
+            endpoint=f"{self.host}:{self.port}",
+            text=message[:220],
+        )
         for token in text.split():
             key, sep, value = token.partition("=")
             if not sep:
+                continue
+            if key == "too_busy":
+                # Owner policy (slice-120, ext_api=0): server plays
+                # ~10 s, sends too_busy and hangs up. Fail honestly
+                # instead of a silent clean-close. value=0 means the
+                # receiver refuses third-party apps outright.
+                log.warning(
+                    "kiwisdr too_busy",
+                    endpoint=f"{self.host}:{self.port}",
+                    value=value,
+                    text=message[:220],
+                )
+                if value == "0":
+                    raise RuntimeError(
+                        f"Receiver at {self.host}:{self.port} refuses "
+                        "third-party apps (ext_api=0 owner policy) — "
+                        "pick another receiver or ask the owner"
+                    )
+                raise RuntimeError(
+                    f"Receiver app channels full (too_busy={value}) "
+                    f"at {self.host}:{self.port}"
+                )
+            if key == "down":
+                log.warning(
+                    "kiwisdr down",
+                    endpoint=f"{self.host}:{self.port}",
+                    text=message[:220],
+                )
+                raise RuntimeError(f"Receiver at {self.host}:{self.port} is down")
+            if key in ("redirect", "camp_disconnect"):
+                log.warning(
+                    "kiwisdr server notice",
+                    endpoint=f"{self.host}:{self.port}",
+                    token=key,
+                    value=value,
+                )
                 continue
             if key == "audio_rate":
                 try:
@@ -596,13 +891,19 @@ class KiwiSdrSource:
                     continue
                 if in_rate and in_rate != self._ar_replied_rate:
                     self._ar_replied_rate = in_rate
-                    if self._fork and in_rate != self._fork_rate:
-                        self._fork_rate = in_rate
+                    if in_rate != self._snd_rate:
+                        self._snd_rate = in_rate
                         self._resampler = None  # rebuild on next frame
                     await connection.send(
                         _SET_AR_CONFIRM_FMT.format(
                             in_rate=in_rate, out_rate=self.iq_sample_rate
                         )
+                    )
+                    log.info(
+                        "kiwisdr AR OK sent",
+                        endpoint=f"{self.host}:{self.port}",
+                        in_rate=in_rate,
+                        out_rate=self.iq_sample_rate,
                     )
             elif key == "badp" and value not in ("0", ""):
                 log.warning("kiwisdr auth refused", badp=value, endpoint=f"{self.host}:{self.port}")

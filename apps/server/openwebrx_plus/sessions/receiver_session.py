@@ -636,8 +636,13 @@ class ReceiverSession:
             # Loop ended without cancellation: the source/hub closed underneath
             # us (e.g. remote server dropped the connection) — surface it as a
             # stream error instead of a misleading idle (slice-99).
+            # Slice-120: prefer the hub pump's captured source error
+            # (e.g. ext_api=0 refusal) over the generic text.
             if not self._stream_error:
-                self._stream_error = "stream ended (source closed the connection)"
+                pump_error = self._hub.pump_error if self._hub is not None else ""
+                self._stream_error = pump_error or (
+                    "stream ended (source closed the connection)"
+                )
         except Exception as exc:
             self._stream_error = f"{type(exc).__name__}: {exc}"[:300]
             log.exception("receiver stream error", receiver_id=self.receiver_id, error=str(exc))

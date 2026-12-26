@@ -119,6 +119,31 @@ class TestIqHub:
         with pytest.raises(StopAsyncIteration):
             await asyncio.wait_for(gen.__anext__(), timeout=2.0)
 
+    async def test_pump_error_is_captured_for_sessions(self) -> None:
+        """Slice-120: source spawn failures land in hub.pump_error so
+        sessions surface the real message (e.g. ext_api=0 refusal)
+        instead of a generic 'stream ended'."""
+
+        class _BoomSource:
+            sample_rate = 12_000
+
+            async def spawn(self, center_freq, sample_rate, gain=None):  # type: ignore[no-untyped-def]
+                raise RuntimeError("refuses third-party apps (ext_api=0)")
+                yield  # pragma: no cover - makes this an async generator
+
+        hub = IqHub(
+            receiver_id="rx-pump-err",
+            source=_BoomSource(),  # type: ignore[arg-type]
+            center_freq=7_100_000,
+            sample_rate=12_000,
+        )
+        q = hub.subscribe()
+        await hub.start()
+        sentinel = await asyncio.wait_for(q.get(), timeout=5.0)
+        assert sentinel is None  # _SENTINEL ends subscriber streams
+        assert "ext_api=0" in hub.pump_error
+        await hub.stop()
+
     async def test_subscriber_budget_enforced(self) -> None:
         hub = IqHub(
             receiver_id="rx-budget",
