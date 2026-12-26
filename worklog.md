@@ -2125,6 +2125,19 @@ Stage Summary:
 - Note: repeated live probes trigger silent rate-limit drops on public servers — test sparingly (one connection, cooldowns).
 
 ---
+Task ID: 121
+Agent: Muse Spark (build mode)
+Task: FT8 live-labeling channelizer + sync scan in capture tooling (no lock on live capture; documented).
+
+Work Log:
+- capture_live_corpus.py label_ft8 rewritten: PSD carrier clustering (base-tone estimates), per-carrier channelization to the plugin's 1500 Hz baseline, brute-force slot-offset scan (960-sample steps, fresh-plugin single-slot trials, synthetic-validated against synthesize_audio-embedded traffic at known carrier/offset: exact decode found).
+- Live 40 m capture scan: 2820 trials across carrier bases (~780/989/2316 Hz clusters × ±12.5 Hz base candidates) — no sync lock, 0 CRC messages. Possible causes: base estimates off by >12.5 Hz, carriers are non-FT8 digital signals, or plugin timing tolerance < scan step. Corpus unchanged (still 155 synthetic); live labeling remains blocked on a proper Costas-sync/channelizer or an external jt9-class decoder binary.
+- Tooling-only change (scripts/), no product code touched.
+
+Stage Summary:
+- Ruff clean on the script. No server/web code changes in this slice (slice-120 carries the product fixes and 872-test gate).
+
+---
 Task ID: 103
 Agent: Muse Spark (build mode)
 Task: Duplicate-endpoint guard in Quick-connect (one connection per server per IP).

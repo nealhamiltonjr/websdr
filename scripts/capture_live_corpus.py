@@ -92,96 +92,130 @@ def _add_noise(rng: np.random.Generator, sig: np.ndarray, snr_db: float) -> np.n
 
 # --- FT8 ---------------------------------------------------------------------
 
-def _ft8_slot_phase(audio_power: np.ndarray, rate: int = RATE) -> int:
-    """Find the 15 s slot phase maximising burstiness (FT8 gates on/off)."""
-    period = 15 * rate
-    n = (audio_power.size // period) * period
-    if n == 0:
-        return 0
-    folded = audio_power[:n].reshape(-1, period).mean(axis=0)
-    # Smooth with 0.5 s window, pick offset maximising variance (on/off gating).
-    k = rate // 2
-    kernel = np.ones(k) / k
-    sm = np.convolve(folded, kernel, mode="same")
-    # Variance in 2.5 s blocks over the phase circle: shift so the quiet
-    # gap lands at the boundary. Cheap proxy: minimising mean power in
-    # the first 0.5 s after the phase point.
-    best_phase, best_val = 0, math.inf
-    for phase in range(0, period - rate // 2, 2400):
-        val = float(sm[phase : phase + rate // 2].mean())
-        if val < best_val:
-            best_val, best_phase = val, phase
-    return best_phase
+def _ft8_carriers(shifted: np.ndarray, top: int = 3) -> list[float]:
+    """FT8 carrier base-tone estimates (Hz, dial-relative) from PSD clusters.
+
+    An FT8 signal occupies base..base+43.75 Hz; over a long Welch
+    average every tone appears, so the cluster's low edge estimates
+    the base. Clusters are strongest-first.
+    """
+    seg_len = 4096
+    win = np.hanning(seg_len)
+    acc = np.zeros(seg_len)
+    for i in range(0, shifted.size - seg_len, seg_len // 2):
+        acc += np.abs(np.fft.fft(shifted[i : i + seg_len] * win)) ** 2
+    freqs = np.fft.fftfreq(seg_len, 1.0 / RATE)
+    band = (freqs > 150) & (freqs < 3100)
+    idx = np.where(band)[0]
+    floor = float(np.median(acc[idx]))
+    strong = idx[acc[idx] > floor * 31]  # >15 dB over floor
+    if strong.size == 0:
+        return []
+    # Cluster strong bins by <80 Hz gaps; rank by peak power.
+    clusters: list[list[int]] = [[int(strong[0])]]
+    for b in strong[1:]:
+        if freqs[b] - freqs[clusters[-1][-1]] < 80:
+            clusters[-1].append(int(b))
+        else:
+            clusters.append([int(b)])
+    clusters.sort(key=lambda c: -max(acc[c]))
+    bases: list[float] = []
+    for cluster in clusters[:top]:
+        bases.append(float(freqs[cluster[0]]))
+    return bases
 
 
-def _ft8_decode(iq_shifted: np.ndarray) -> list[dict]:
-    """Decode shifted complex IQ with a fresh FT8 plugin; return messages."""
+def _ft8_try_slot(channelized: np.ndarray, off: int) -> list[dict]:
+    """One fresh-plugin slot decode attempt at ``off`` (slice-120 sync scan)."""
+    from openwebrx_plus.plugins.ft8 import FT8DecoderPlugin
+
+    plugin = FT8DecoderPlugin()
+    slot = channelized[off : off + 15 * RATE]
+    if slot.size < 15 * RATE:
+        return []
+    return [e for e in plugin.feed_iq(slot) if e.get("kind") == "message"]
+
+
+def _ft8_decode_from(channelized: np.ndarray, off: int) -> list[dict]:
+    """Decode from ``off`` to end with a fresh plugin; return messages."""
     from openwebrx_plus.plugins.ft8 import FT8DecoderPlugin
 
     plugin = FT8DecoderPlugin()
     msgs: list[dict] = []
-    for i in range(0, iq_shifted.size, 4096):
-        for ev in plugin.feed_iq(iq_shifted[i : i + 4096]):
+    stream = channelized[off:]
+    for i in range(0, stream.size, 4096):
+        for ev in plugin.feed_iq(stream[i : i + 4096]):
             if ev.get("kind") == "message":
                 msgs.append(ev)
     return msgs
 
 
 def label_ft8(npz_path: Path) -> list[dict]:
+    """Channelize per carrier + brute-force slot/symbol sync scan.
+
+    Our FT8 plugin demodulates ONE channelized signal whose base tone
+    sits at 1500 Hz with slot-aligned symbols (slice-120). For each
+    PSD carrier cluster we try base estimates around the cluster low
+    edge and scan slot offsets every 960 samples (half symbol; the
+    plugin tolerates ~±480 samples timing error — validated
+    synthetically against synthesize_audio-embedded traffic).
+    CRC-verified clean decodes become teachers; AWGN-degraded
+    re-decodes at the same sync point become student inputs.
+    """
     data = np.load(npz_path)
     iq = data["iq"].astype(np.complex64)
     seg = SEGMENTS["ft8"]
-    shift_hz = seg["center_freq"] - seg["dial_hz"]  # +4000: dial tones to 0..3k
+    shift_hz = seg["center_freq"] - seg["dial_hz"]  # dial tones to 0..3k
     shifted = _shift(iq, shift_hz)
-    power = (np.abs(shifted) ** 2).astype(np.float64)
-    phase = _ft8_slot_phase(power)
-    print(f"ft8 slot phase estimate: {phase} samples ({phase / RATE:.2f}s)")
-
-    clean: list[dict] = []
-    best_off, best_msgs = 0, []
-    offsets = [phase - 1920, phase - 960, phase, phase + 960, phase + 1920]
-    for off in offsets:
-        trial = shifted[max(off, 0):]
-        msgs = _ft8_decode(trial)
-        print(f"  offset {off}: {len(msgs)} CRC messages")
-        if len(msgs) > len(best_msgs):
-            best_msgs, best_off = msgs, max(off, 0)
-    if not best_msgs:
-        # Estimator failed: coarse scan every 1.25 s across the slot.
-        print("  phase estimate failed — scanning offsets")
-        for off in range(0, 15 * RATE, 15000):
-            msgs = _ft8_decode(shifted[off:])
-            print(f"  scan offset {off}: {len(msgs)} CRC messages")
-            if len(msgs) > len(best_msgs):
-                best_msgs, best_off = msgs, off
-            if len(best_msgs) >= 8:
-                break
-    clean = best_msgs
-    if not clean:
-        print("ft8: no clean decodes — nothing to pair")
+    carriers = _ft8_carriers(shifted)
+    print(f"ft8 carrier bases (Hz): {[round(c) for c in carriers]}")
+    if not carriers:
+        print("ft8: no carriers over threshold — nothing to pair")
         return []
-    shifted_best = shifted[best_off:]
-    print(f"ft8 clean messages: {len(clean)} (offset {best_off})")
+
+    found: tuple[np.ndarray, int, float, int] | None = None  # chan, off, base, tries
+    tries_total = 0
+    for base_est in carriers:
+        for delta in (-12.5, -6.25, 0.0, 6.25, 12.5):
+            base = base_est + delta
+            channelized = _shift(shifted, 1500.0 - base)
+            hit_off: int | None = None
+            for off in range(0, 15 * RATE, 960):
+                tries_total += 1
+                if _ft8_try_slot(channelized, off):
+                    hit_off = off
+                    break
+            print(f"  base {base:.2f} Hz: {'hit at ' + str(hit_off) if hit_off is not None else 'no sync'}")
+            if hit_off is not None:
+                found = (channelized, hit_off, base, tries_total)
+                break
+        if found is not None:
+            break
+    if found is None:
+        print(f"ft8: no sync lock ({tries_total} trials) — nothing to pair")
+        return []
+    channelized, best_off, best_base, _ = found
+    clean = _ft8_decode_from(channelized, best_off)
+    print(f"ft8 locked: base {best_base:.2f} Hz off {best_off} -> {len(clean)} clean CRC messages")
+    if not clean:
+        return []
 
     rng = np.random.default_rng(SEED)
     records: list[dict] = []
-    clean_by_slot: dict[int, list[str]] = {}
+    clean_by_slot: dict[int, str] = {}
     for m in clean:
-        clean_by_slot.setdefault(int(m.get("slot_utc") or 0), []).append(str(m.get("text") or ""))
+        clean_by_slot[int(m.get("slot_utc") or 0)] = str(m.get("text") or "").strip()
     for snr in (-12.0, -6.0, 0.0, 6.0):
-        degraded = _add_noise(rng, shifted_best, snr)
-        for msg in _ft8_decode(degraded):
+        degraded = _add_noise(rng, channelized, snr)
+        for msg in _ft8_decode_from(degraded, best_off):
             text = str(msg.get("text") or "").strip()
             slot = int(msg.get("slot_utc") or 0)
-            teacher = next(
-                (t for t in clean_by_slot.get(slot, [])
-                 if set(t.split()) & set(text.split()) and t != text),
-                "",
-            )
-            if text and teacher:
+            teacher = clean_by_slot.get(slot, "")
+            if text and teacher and text != teacher:
                 records.append(_record(
                     "ft8", "FT8", seg["dial_hz"], snr, text, teacher,
-                    "live-capture-ft8-crc", {"band": "20m"},
+                    "live-capture-ft8-crc",
+                    {"band": "40m", "carrier_hz": int(best_base + seg["dial_hz"])},
                 ))
     print(f"ft8 paired records: {len(records)}")
     return records
