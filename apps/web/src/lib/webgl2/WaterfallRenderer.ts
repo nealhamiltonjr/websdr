@@ -145,7 +145,7 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
-function colormapLut(name: WaterfallRendererConfig['colorMap']): Uint8Array {
+export function colormapLut(name: WaterfallRendererConfig['colorMap']): Uint8Array {
   switch (name) {
     case 'viridis':
       return lutViridis();

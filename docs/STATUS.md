@@ -217,6 +217,9 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    (no baked-range seam), floor-anchored AutoRanger targets, row
    temporal blending — reference-grade dark-floor presentation,
    headless-verified full-height structured waterfall.
+   Slice-133: Audio Terrain 3D viz (post-demod audio spectrum
+   surface, orbit/zoom) as a per-receiver panel option alongside
+   2D waterfall/spectrum — headless-verified on heppen.be.
    Slice-131: waterfall fill-fraction UV (young panels fill height)
    + AutoRanger display ranges in both renderers (reference-client
    contrast); headless-verified full-height structured waterfall.

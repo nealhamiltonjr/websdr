@@ -2276,6 +2276,21 @@ Stage Summary:
 - Next per plan: slice-133 AudioTerrain3D panel option.
 
 ---
+Task ID: 133
+Agent: Muse Spark (build mode)
+Task: Audio Terrain 3D visualization (per-receiver panel option alongside 2D).
+
+Work Log:
+- lib/audioSpectrum.ts: radix-2 FFT (256pt, Hann, dBFS magnitudes) + AudioSpectrumHistory ring (128-sample hop, ≤2000 Hz cols, 64 rows); unit-tested (impulse/sine fixtures, cadence, ring cap). One test bug fixed en route (filled-array ≠ impulse).
+- lib/webgl2/TerrainRenderer.ts: WebGL2 mesh surface from AutoRanger-scaled grid; pure buildTerrainGeometry (positions/normals/heights, unit-tested); orbit camera (drag yaw/pitch, wheel zoom), aspect-compensated default distance (wide panels framed correctly after headless screenshot showed a tiny corner diamond at 8:1).
+- visualizations/AudioTerrainViz.tsx: subscribes session.audioStream (PCM only; opus documented skip), registers 'audio-terrain-3d' builtin; builtins.ts + registry pin test updated (14 types).
+- Verified via headless Chromium drive: spawn heppen → 80m preset → "+ viz" → Audio Terrain 3D panel added alongside waterfall/spectrum → orbit drag changes view; terrain surface fills panel with live audio-spectrum relief.
+
+Stage Summary:
+- Web: 335 passed (31 files), tsc/eslint clean. Server unchanged (883).
+- Test receivers cleaned up after verification (Heppen channel freed).
+
+---
 Task ID: 130
 Agent: Muse Spark (build mode)
 Task: Kiwi chunk rate + dark prefill; headless-browser visual verification.

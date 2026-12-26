@@ -402,6 +402,10 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Audio Terrain 3D viz 2026-12-26 (slice-133): per-receiver
+  panel option (2D, 3D, or both) — post-demod audio spectrum
+  surface, orbit/zoom camera, pure-FFT history core. Headless-
+  verified on heppen.be (spawn → +viz → orbit screenshot).
 - [x] Waterfall clarity pass 2026-12-26 (slice-132): float history
   + remap-through-range (seam eliminated), floor-anchored
   AutoRanger, row blending. Headless-verified vs reference look.

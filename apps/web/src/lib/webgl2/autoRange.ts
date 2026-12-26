@@ -39,7 +39,7 @@ export class AutoRanger {
     // least 45 dB of headroom above it, width capped at 90 dB by
     // raising the floor (peaks stay in frame, floor stays low).
     let tMin = p5 - 6;
-    let tMax = Math.max(p99 + 8, tMin + 45);
+    const tMax = Math.max(p99 + 8, tMin + 45);
     if (tMax - tMin > 90) {
       tMin = tMax - 90;
     }

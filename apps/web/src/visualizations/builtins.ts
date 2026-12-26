@@ -17,6 +17,7 @@
  */
 
 import './WaterfallViz';
+import './AudioTerrainViz';
 import './SpectrumViz';
 import './SMeterViz';
 import './FrequencyCounterViz';

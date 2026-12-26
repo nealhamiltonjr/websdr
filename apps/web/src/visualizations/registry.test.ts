@@ -27,6 +27,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 
 const EXPECTED_MODULES = [
   'AircraftListViz',
+  'AudioTerrainViz',
   'AircraftMapViz',
   'DabServiceListViz',
   'DigiMessageListViz',
@@ -43,6 +44,7 @@ const EXPECTED_MODULES = [
 
 const EXPECTED_TYPES = [
   'aircraft-list',
+  'audio-terrain-3d',
   'aircraft-map',
   'dab-service-list',
   'digi-message-list',
