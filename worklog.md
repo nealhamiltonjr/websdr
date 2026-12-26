@@ -2291,6 +2291,37 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 142
+Agent: Muse Spark (build mode)
+Task: Stop SharedWorker reconnect loop on terminal close codes (4401).
+
+Work Log:
+- Audit-v2 forensics: a tab subscribed to a deleted receiver received RECEIVER_NOT_FOUND + close 4401 every retry; ws.onopen reset reconnectAttempts each cycle, so backoff never grew past 1 s — beacon spam ~1/s indefinitely.
+- Fix: TERMINAL_CLOSE_CODES={4401}; onclose marks terminalReceivers, skips scheduleReconnect; explicit resubscribe (subscribe() with existing subs + terminal flag) revives via openSocket; unsubscribe cleans the flag.
+
+---
+Task ID: 141
+Agent: Muse Spark (build mode)
+Task: Dispatch server error frames distinctly (were misrouted as metadata).
+
+Work Log:
+- Flight recorder showed repeated '[main] failed to parse metadata TypeError: Cannot read properties of undefined (reading type)'. Root cause: SharedWorker forwarded every non-decoder JSON frame as 'metadata', including server {"type":"error"} frames; main dereferenced env.source.type.
+- Fix: worker fanouts type:'error' separately; main logs '[rx …] server error: <message>'; defensive !env.source guards in main + popout metadata cases.
+
+---
+Task ID: 140
+Agent: Muse Spark (build mode)
+Task: Complete re-audit v2 (post-incorporation) — docs/code-audit-2026-12-v2.md.
+
+Work Log:
+- Fresh evidence: 46,557 non-test LOC; server 885+1skip full, web 358; except-pass/TODO/shell sweeps clean (7 bare-pass bodies all specific-exception guards, reviewed); git tree clean post-139.
+- Runtime evidence: E2E harness 19/19 live; simulated peer discovery main→peer reachable + peer health ok; ONE heppen.be connection (cooldown-respecting): streaming confirmed via /api/receivers, slice-137 prime fix visually confirmed (no saturated band), receiver deleted after.
+- Flight-recorder forensics found F1/F2 (fixed in 141/142): worker forwarded server error frames as metadata (parse-error beacons), and 4401 terminal closes looped the reconnect at 1 s forever because onopen reset backoff. Also F3 queued: stale-tab version banner.
+
+Stage Summary:
+- Audit doc committed; fixes in slices 141–142. Gates: server full green (137), web green (139–142), E2E 19/19.
+
+---
 Task ID: 139
 Agent: Muse Spark (build mode)
 Task: Propagation heat-map panel from WSPR/FT8 spots (sdroxide borrow).

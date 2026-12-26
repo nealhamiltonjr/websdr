@@ -216,6 +216,12 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-135: session FFT ring (512) hydrates waterfall panels on
    remount — history survives tab switches instead of regrowing
    from empty (headless-verified).
+   Slice-140/141/142: audit v2 (`docs/code-audit-2026-12-v2.md`)
+   + two live-forensics fixes — worker error-frame dispatch
+   (141, was misrouted as metadata → parse-error beacons) and
+   terminal-close (4401) reconnect stop (142, was a 1 s retry
+   loop on deleted receivers). E2E 19/19, sim peer reachable,
+   heppen real-data check clean. Open: stale-tab version banner.
    Slice-139: propagation heat-map panel (sdroxide borrow) —
    WSPR/FT8 spot grids → Maidenhead cells on MapLibre
    (`propagation-map` viz; cells sized by spot count).
