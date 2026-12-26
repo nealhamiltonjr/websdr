@@ -9,34 +9,49 @@ function frame(floor: number, peak: number): Float32Array {
   return a;
 }
 
-describe('AutoRanger (slice-131/132)', () => {
-  it('first update snaps to the floor-anchored target [p5-6, max(p99+8, min+45)]', () => {
+describe('AutoRanger (slice-131/132, median-anchored 145)', () => {
+  it('first update snaps to median@15% with spread-derived width', () => {
+    // frame(-80,-40): median=-80, p5=-80, p99=-40 → width=(-32)-(-86)=54
+    // tMin = -80 - 0.15*54 = -88.1, tMax = -34.1
     const r = new AutoRanger(-100, -20);
     const out = r.update(frame(-80, -40));
-    expect(out.minDb).toBeCloseTo(-86, 5);
-    expect(out.maxDb).toBeCloseTo(-32, 5);
+    expect(out.minDb).toBeCloseTo(-88.1, 5);
+    expect(out.maxDb).toBeCloseTo(-34.1, 5);
   });
 
-  it('gives narrow distributions the 45 dB minimum width (floor-anchored)', () => {
+  it('gives narrow distributions the 45 dB minimum width (median-anchored)', () => {
     const r = new AutoRanger(-100, -20);
     const out = r.update(frame(-60, -58));
-    expect(out.minDb).toBeCloseTo(-66, 5);
+    expect(out.minDb).toBeCloseTo(-66.75, 5);
     expect(out.maxDb - out.minDb).toBeCloseTo(45, 5);
   });
 
-  it('clamps over-wide distributions to 90 dB by raising the floor', () => {
+  it('clamps over-wide distributions to 90 dB width', () => {
     const r = new AutoRanger(-100, -20);
     const out = r.update(frame(-140, 10));
     expect(out.maxDb - out.minDb).toBeCloseTo(90, 5);
-    expect(out.maxDb).toBeCloseTo(18, 5);
+    expect(out.minDb).toBeCloseTo(-153.5, 5);
+    expect(out.maxDb).toBeCloseTo(-63.5, 5);
+  });
+
+  it('puts a wide-spread noise median low in the range (144 regression)', () => {
+    // Bins spread like real single-frame FFT noise (p5 ≈ median−11 dB).
+    const a = new Float32Array(1024);
+    for (let i = 0; i < 1024; i++) a[i] = -15 + (i % 100) * 0.22 - 5; // ≈ -20..1.8
+    const sorted = Float32Array.from(a).sort();
+    const median = sorted[Math.floor(0.5 * (a.length - 1))];
+    const r = new AutoRanger(-100, -20);
+    const out = r.update(a);
+    const frac = (median - out.minDb) / (out.maxDb - out.minDb);
+    expect(frac).toBeCloseTo(0.15, 2);
   });
 
   it('glides (EMA) toward new targets instead of snapping', () => {
     const r = new AutoRanger(-100, -20);
-    r.update(frame(-80, -40)); // snap to [-86, -32]
-    const stepped = r.update(frame(-40, 0)); // target [-46, 8], k=0.08
-    expect(stepped.minDb).toBeCloseTo(-86 + 40 * 0.08, 5);
-    expect(stepped.maxDb).toBeCloseTo(-32 + 40 * 0.08, 5);
+    r.update(frame(-80, -40)); // snap to [-88.1, -34.1]
+    const stepped = r.update(frame(-40, 0)); // target [-48.1, 5.9], k=0.08
+    expect(stepped.minDb).toBeCloseTo(-88.1 + 40 * 0.08, 5);
+    expect(stepped.maxDb).toBeCloseTo(-34.1 + 40 * 0.08, 5);
   });
 
   it('empty bins leave the range untouched', () => {

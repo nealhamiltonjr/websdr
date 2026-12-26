@@ -2291,6 +2291,27 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 145
+Agent: Muse Spark (build mode)
+Task: Post-144 recalibration — median-anchored AutoRanger + dBFS S9 reference.
+
+Work Log:
+- Pulled origin/websdr-v2 slice-144 (true FFT levels — server shift removed; passband S-meter; retune history shift; fixture bootstrap; OPENWEBRX_BIND). Reviewed diff first (bind default unchanged 0.0.0.0; translation-invariance means presentation should carry over).
+- Testing found two issues: (1) Heppen waterfall flat teal wash — slice-132 floor anchor (p5−6, width≥45) puts the median at ~38% of LUT for wide-spread single-frame noise (live tap: median −15.2, p5 −27.0, p99 −7.1); (2) S-meter pinned S15.0 on mere noise (−37 dBFS) because levelToSUnits still used the old −73 mean-bin reference against slice-144's passband-summed dBFS.
+- Fixes: AutoRanger anchors median at 15% of width (width from p5..p99 spread clamped [45,90]); levelToSUnits takes calibrated flag — measured dBm keeps S9=−73, uncalibrated dBFS uses S9=−20.
+- Verified: web 365 passed (new ranger regression test); fixture dark-floored with bright carriers; Heppen (one connection, deleted after): dark floor, S6.3 noise reading, tap stats median_t=0.15/max_t=0.38 (genuinely quiet span). E2E 19/19 on the 144 build.
+
+---
+Task ID: 144
+Agent: WebSDR Dev (external, via origin/websdr-v2)
+Task: True FFT levels, passband S-meter, waterfall history follows retunes, fixture bootstrap.
+
+Work Log:
+- Server no longer shifts FFT bins (browser AutoRanger levels); S-meter sums passband power → dBFS (lib/signalLevel.ts); waterfall history shifts sideways on retune (historyShift.ts, EMPTY_DB=-200 sentinel + blend guard) and hydration replays per-frame axes; run-server-tests.sh generates missing fixtures; compose OPENWEBRX_BIND override (default 0.0.0.0 unchanged).
+- Pulled into master/websdr-v2 by fast-forward (parent = slice-143). Gates: server targeted 27 passed, web 364 passed, E2E 19/19.
+- Follow-up recalibration in slice-145 (above).
+
+---
 Task ID: 143
 Agent: Muse Spark (build mode)
 Task: Apply external-review waterfall fixes (Claude diff on the waterfall bundle).

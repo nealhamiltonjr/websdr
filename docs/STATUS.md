@@ -216,6 +216,16 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-135: session FFT ring (512) hydrates waterfall panels on
    remount — history survives tab switches instead of regrowing
    from empty (headless-verified).
+   Slice-144 (pulled from origin/websdr-v2): true FFT levels (no
+   server bin shift), passband-power S-meter, waterfall history
+   shifts on retune + axis-aware hydration, fixture bootstrap in
+   run-server-tests.sh, OPENWEBRX_BIND compose override.
+   Slice-145: AutoRanger median-anchored (median at 15% of range;
+   the p5−6 floor anchor washed Kiwi-class noise to mid-LUT once
+   144 removed the server shift) + S9 reference for uncalibrated
+   dBFS passband readings (was pinned S15 on noise). Verified on
+   heppen.be: dark floor, sane S6 noise reading; tap stats
+   confirm median_t=0.15, max_t=0.38 on a quiet span.
    Slice-143: external-review waterfall fixes (Claude diff on the
    bundle) — upload-buffer scroll on the row-0-only remap path
    (rows 1+ previously froze between remaps, masked by ranger

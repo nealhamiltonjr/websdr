@@ -1,13 +1,18 @@
-/** Auto-ranging display levels for FFT renderers (slice-131/132).
+/** Auto-ranging display levels for FFT renderers (slice-131/132, revised 145).
  *
  *  Reference clients (TRXdeck/KiwiSDR UI) auto-scale the spectrum/
  *  waterfall dB window to the actual signal levels ("Auto" scale).
  *  A fixed −100..−20 dB window crushes contrast when a source's
- *  noise floor sits far from mid-scale. This tracker anchors the
- *  window FLOOR near the noise (p5−6) with ≥45 dB of headroom
- *  (slice-132: symmetric p5/p99 hug put the median mid-scale and
- *  made the noise texture fill the colormap — fuzzy background).
- *  Width clamped to [45, 90] dB, EMA glide 0.08/frame.
+ *  noise floor sits far from mid-scale.
+ *
+ *  Slice-145: anchor the window on the MEDIAN (noise level) at 15%
+ *  of the range. The slice-132 floor anchor (p5−6, width ≥45 dB)
+ *  put the median at ~38% whenever the noise spread was wide
+ *  (single-frame FFT bins: p5 sits 11–19 dB below the median) —
+ *  the noise texture filled the colormap as a flat teal wash,
+ *  visible on Kiwi-class sources once slice-144 removed the
+ *  server-side bin shift. Width comes from the p5..p99 spread
+ *  clamped to [45, 90] dB, EMA glide 0.08/frame.
  */
 
 export interface DbRange {
@@ -34,15 +39,14 @@ export class AutoRanger {
     if (n === 0) return this.range;
     const sorted = Float32Array.from(bins as ArrayLike<number>).sort();
     const p5 = sorted[Math.floor(0.05 * (n - 1))];
+    const median = sorted[Math.floor(0.5 * (n - 1))];
     const p99 = sorted[Math.floor(0.99 * (n - 1))];
-    // Floor-anchored (slice-132): floor just below noise p5, at
-    // least 45 dB of headroom above it, width capped at 90 dB by
-    // raising the floor (peaks stay in frame, floor stays low).
-    let tMin = p5 - 6;
-    const tMax = Math.max(p99 + 8, tMin + 45);
-    if (tMax - tMin > 90) {
-      tMin = tMax - 90;
-    }
+    // Median-anchored (slice-145): width from the p5..p99 spread
+    // (+8 dB headroom, clamped [45, 90]), window placed so the
+    // median — the noise level — sits at 15% of the range.
+    const width = Math.max(45, Math.min(90, p99 + 8 - (p5 - 6)));
+    const tMin = median - 0.15 * width;
+    const tMax = tMin + width;
     if (!this.ready) {
       this.range = { minDb: tMin, maxDb: tMax };
       this.ready = true;

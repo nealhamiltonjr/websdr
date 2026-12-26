@@ -30,15 +30,21 @@ const DEFAULTS: Required<SMeterConfig> = {
 };
 
 /** S9 reference and dB-per-S-unit below S9 — IARU Region 1 convention
- *  (-73 dBm into 50 Ω). Applied to calibrated dBm when a measured
- *  calibration profile exists (slice-73); otherwise to raw dBFS bins
- *  (legacy behavior, labelled dBFS so the approximation is visible). */
-const S9_REF = -73;
+ *  (-73 dBm into 50 Ω) for calibrated dBm (slice-73 measured profiles).
+ *  Slice-145: the uncalibrated path now reads passband-summed dBFS
+ *  (slice-144), where a full-scale tone in the passband is ≈0 dBFS
+ *  and Kiwi-class noise floors sit ≈−37 dBFS — the old −73 reference
+ *  pinned every reading at S15. Uncalibrated S9 is taken as
+ *  −20 dBFS (a strong signal), so noise reads ≈S6 and strong
+ *  carriers ≈S9–S10. The numeric readout stays labelled dBFS. */
+const S9_REF_DBM = -73;
+const S9_REF_DBFS = -20;
 const DB_PER_S_UNIT = 6;
 
-/** Level (dBm calibrated, or dBFS uncalibrated) → S-units, capped S0..S9+40. */
-function levelToSUnits(level: number): number {
-  const sUnits = (level - S9_REF) / DB_PER_S_UNIT + 9;
+/** Level → S-units, capped S0..S9+40 (displayed as S15 max). */
+function levelToSUnits(level: number, calibrated: boolean): number {
+  const ref = calibrated ? S9_REF_DBM : S9_REF_DBFS;
+  const sUnits = (level - ref) / DB_PER_S_UNIT + 9;
   return Math.max(0, Math.min(15, sUnits));
 }
 
@@ -83,7 +89,7 @@ function SMeterViz(props: VizProps): import('solid-js').JSX.Element {
       if (v === null) return;
       const level = v - ref + offset;
       setRms(level);
-      setSignal(levelToSUnits(level));
+      setSignal(levelToSUnits(level, c?.measured ?? false));
       setSource(atCursor !== null ? 'cursor' : 'tuned');
     };
 

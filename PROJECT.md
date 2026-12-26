@@ -413,6 +413,9 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
 - [x] Waterfall clarity pass 2026-12-26 (slice-132): float history
   + remap-through-range (seam eliminated), floor-anchored
   AutoRanger, row blending. Headless-verified vs reference look.
+- [x] Pull slice-144 from origin/websdr-v2 + ranger/S-meter
+  recalibration 2026-12-26 (slice-145): median-anchored
+  AutoRanger, dBFS S9 reference.
 - [x] External-review waterfall fixes 2026-12-26 (slice-143):
   upload-buffer scroll, worker resize observer, resize redraw.
 - [x] Audit v2 + live-forensics fixes 2026-12-26 (slices
