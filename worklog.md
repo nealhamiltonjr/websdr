@@ -2217,6 +2217,20 @@ Work Log:
 Stage Summary:
 - Web: 316 passed, tsc/eslint clean (Docker). Server unchanged (883).
 - Live verification is visual — user retest after respawn (redeploy disconnected the prior session).
+
+---
+Task ID: 128
+Agent: Muse Spark (build mode)
+Task: Reference-look presentation pass — normalization target + viridis default.
+
+Work Log:
+- User shared a TRXdeck reference screenshot (dark floor, teal FT8 bursts, trace riding low). Against our rendering: normalization target was mid-range+8 (noise median mid-bright, washed look); default colormap turbo (loud-looking floor).
+- Changes: _pack_fft_frame target = min + 30% of range (median sits low, peaks pop); offset clamp ±80→±120 dB (hot 80 m band measured −61 vs −76 target under old clamp); waterfall_colormap defaults turbo→viridis (server user-settings + WaterfallViz DEFAULTS; persisted user settings keep their choice until reset/changed in Settings).
+- Live check: heppen @3.8 MHz median-of-medians −61 dB after 8 s (EMA converging from 0 offset; clamp widened for hot bands).
+
+Stage Summary:
+- Server: 883 passed, 1 skipped, ruff/mypy clean. Web: 316 passed (unchanged count), tsc clean.
+- Visual confirmation pending user retest (hard reload for new JS).
 - Bundle for Claude: /tmp/opencode/heppen-bundle.zip (README with both attempts, full logs, /status+/VER captures, kiwi.py + tests + probe + diff).
 
 Stage Summary:

@@ -1156,12 +1156,17 @@ class ReceiverSession:
         if arr.size:
             median = float(np.median(arr))
             if math.isfinite(median):
-                target = (float(self.min_db) + float(self.max_db)) / 2.0 + 8.0
+                # Slice-128: sit the median at min+30% of range (laminar
+                # dark floor, signals pop above it — reference-client
+                # look) instead of mid-scale+8 (washed-out noise).
+                target = float(self.min_db) + 0.30 * (
+                    float(self.max_db) - float(self.min_db)
+                )
                 self._fft_level_offset += (
                     target - (median + self._fft_level_offset)
                 ) * 0.05
                 self._fft_level_offset = max(
-                    -80.0, min(80.0, self._fft_level_offset)
+                    -120.0, min(120.0, self._fft_level_offset)
                 )
         if self._fft_level_offset:
             arr = arr + np.float32(self._fft_level_offset)

@@ -32,7 +32,7 @@ export interface WaterfallConfig {
 const DEFAULTS: Required<WaterfallConfig> = {
   minDb: -100,
   maxDb: -20,
-  colorMap: 'turbo',
+  colorMap: 'viridis',
   historyRows: 1024,
 };
 

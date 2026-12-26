@@ -145,9 +145,10 @@ class TestIqHub:
         bins = (
             np.frombuffer(frame[56:], dtype="<i2").astype(np.float32) / 100.0
         )
-        # Header hash + range preserved; median landed near target −52.
+        # Header hash + range preserved; median landed near the
+        # slice-128 target (min + 30% of range = −76).
         assert _struct.unpack_from("<I", frame, 8)[0] == sess._receiver_id_hash
-        assert abs(float(np.median(bins)) - (-52.0)) < 4.0
+        assert abs(float(np.median(bins)) - (-76.0)) < 4.0
 
     async def test_pump_error_is_captured_for_sessions(self) -> None:
         """Slice-120: source spawn failures land in hub.pump_error so

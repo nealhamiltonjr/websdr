@@ -402,6 +402,9 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
   train.jsonl + before/after stats; verified live on synthetic
   JSONL in Docker). Gates: server 825 passed, web 304 passed,
   ruff/mypy/eslint clean (Docker).
+- [x] Reference-look presentation pass 2026-12-26 (slice-128):
+  FFT normalization target min+30% (dark floor, signals pop),
+  viridis default colormap, ±120 dB offset clamp.
 - [x] Waterfall render starvation fix 2026-12-26 (slice-127):
   history texture pre-filled from first frame (was ~100 s of blue
   zero-rows) + render-worker renders synchronously instead of
