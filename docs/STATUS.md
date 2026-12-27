@@ -216,6 +216,12 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-135: session FFT ring (512) hydrates waterfall panels on
    remount — history survives tab switches instead of regrowing
    from empty (headless-verified).
+   Slice-154: modes that mean something + discoverable
+   displays — control-panel mode grid splits Demodulator
+   (USB…WBFM, setMode) vs Decoders (attach/detach the plugin +
+   tune to dial freq; honest errors on rate mismatch);
+   Displays quick-add buttons (Waterfall/Spectrum/3D RF Scope/
+   Audio Terrain/Propagation) via workspaceContext.addVizPanel.
    Slice-153: AI made visible + DeepFilterNet3 enabled —
    compose OPENWEBRX_DSP__ENABLE_DEEPFILTERNET=1 (ai/cascade now
    run the Rust DFN3 instead of numpy spectral subtraction),

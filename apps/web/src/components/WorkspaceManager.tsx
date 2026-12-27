@@ -45,9 +45,11 @@ import {
 /** Module-scoped context the watermark reads. Dockview instantiates the
  *  watermark component itself with only containerApi props, so live state
  *  (receiver ids / restore action) flows through this object instead. */
-const workspaceContext = {
+export const workspaceContext = {
   receiverIds: (): string[] => [],
   restoreDefaults: (): void => {},
+  /** Slice-154: quick-add a viz panel for a receiver (control panel). */
+  addVizPanel: (_vizType: string, _receiverId: string): void => {},
 };
 
 const WorkspaceWatermark: Component<IWatermarkPanelProps> = () => (
@@ -269,6 +271,30 @@ export function WorkspaceManager(props: WorkspaceManagerProps) {
   onMount(() => {
     workspaceContext.receiverIds = () => props.receiverIds();
     workspaceContext.restoreDefaults = () => reconcile();
+    // Slice-154: quick-add (ControlPanel Displays section) — same
+    // addPanel shape as the GroupActions "+ viz" picker, anchored
+    // within the receiver's first existing group.
+    workspaceContext.addVizPanel = (vizType: string, receiverId: string) => {
+      if (!api) return;
+      const manifest = getViz(vizType);
+      if (!manifest) return;
+      const baseId = panelIdFor(receiverId, vizType);
+      const taken = new Set(api.panels.map((p) => p.id));
+      const id = taken.has(baseId) ? `${baseId}-${Date.now() % 100000}` : baseId;
+      const anchor = api.panels.find(
+        (p) => (p.params as VizPanelParams | undefined)?.receiverId === receiverId,
+      );
+      api.addPanel({
+        id,
+        component: 'viz',
+        params: { vizType, receiverId },
+        title: panelTitle(manifest.displayName, receiverId),
+        ...(anchor
+          ? { position: { referencePanel: anchor.id, direction: 'within' as const } }
+          : {}),
+      });
+      applyAutoScale(true);
+    };
     // Slice-135: container resize → enforce panel minimums.
     if (wrapperEl && typeof ResizeObserver !== 'undefined') {
       let resizeTimer: ReturnType<typeof setTimeout> | undefined;

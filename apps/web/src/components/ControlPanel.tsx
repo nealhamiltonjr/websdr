@@ -13,15 +13,18 @@
 import {
   createEffect,
   createSignal,
+  onCleanup,
   For,
   Show,
   type JSX,
 } from 'solid-js';
 import type { DSPMode, ReceiverMode } from '@openwebrx-plus/shared-types';
 import { api, type DSPParams } from '../lib/api';
-import { BAND_PRESETS, MODES, parseFreqHz } from './TuningBar';
+import { BAND_PRESETS, parseFreqHz } from './TuningBar';
 import { tuneSliderBounds } from './tuningControls';
 import {
+  DECODER_BUTTONS,
+  DEMOD_MODES,
   FILTER_PRESETS,
   WHEEL_STEP_OPTIONS,
   addBookmark,
@@ -36,6 +39,7 @@ import {
   type Bookmark,
 } from '../lib/controlPanelModel';
 import { formatHz } from '../lib/formatFreq';
+import { workspaceContext } from './WorkspaceManager';
 
 export interface ControlPanelProps {
   receiverId: string;
@@ -101,6 +105,41 @@ export function ControlPanel(props: ControlPanelProps): JSX.Element {
   const [bookmarks, setBookmarks] = createSignal<Bookmark[]>(loadBookmarks());
   const [copied, setCopied] = createSignal(false);
   const [rnnoiseError, setRnnoiseError] = createSignal('');
+  const [attachedDecoders, setAttachedDecoders] = createSignal<string[]>([]);
+  const [decoderError, setDecoderError] = createSignal('');
+
+  // Slice-154: attached-decoder state for THIS receiver (polled;
+  // the server is truth — attach/detach may come from other panels).
+  const refreshDecoders = async (rx: string) => {
+    try {
+      const list = await api.listReceiverDecoders(rx);
+      setAttachedDecoders(list.map((d) => d.name));
+    } catch {
+      /* transient — next poll retries */
+    }
+  };
+  createEffect(() => {
+    const rx = props.receiverId;
+    void refreshDecoders(rx);
+    const t = setInterval(() => void refreshDecoders(rx), 5000);
+    onCleanup(() => clearInterval(t));
+  });
+
+  const toggleDecoder = async (plugin: string, dialHz?: number, demodMode?: string) => {
+    setDecoderError('');
+    try {
+      if (attachedDecoders().includes(plugin)) {
+        await api.detachDecoder(props.receiverId, plugin);
+      } else {
+        await api.attachDecoder(props.receiverId, plugin);
+        if (dialHz) props.onSetFrequency(dialHz);
+        if (demodMode) props.onSetMode(demodMode as ReceiverMode);
+      }
+      await refreshDecoders(props.receiverId);
+    } catch (e) {
+      setDecoderError(e instanceof Error ? e.message : String(e));
+    }
+  };
 
   createEffect(() => {
     setFreqText(formatHz(props.frequency, 'mhz'));
@@ -305,15 +344,65 @@ export function ControlPanel(props: ControlPanelProps): JSX.Element {
       </Section>
 
       <Section title="Mode">
+        <div class="font-mono text-[10px] text-base-500">Demodulator</div>
         <div class="flex flex-wrap gap-1">
-          <For each={MODES}>
+          <For each={DEMOD_MODES}>
             {(m) => (
               <button
                 type="button"
                 class={props.mode === m ? btnActive : btn}
-                onClick={() => props.onSetMode(m)}
+                onClick={() => props.onSetMode(m as ReceiverMode)}
               >
                 {m}
+              </button>
+            )}
+          </For>
+        </div>
+        <div class="font-mono text-[10px] text-base-500">
+          Decoders <span class="text-base-600">(attach + tune to dial)</span>
+        </div>
+        <div class="flex flex-wrap gap-1">
+          <For each={DECODER_BUTTONS}>
+            {(d) => (
+              <button
+                type="button"
+                class={attachedDecoders().includes(d.plugin) ? btnActive : btn}
+                title={
+                  attachedDecoders().includes(d.plugin)
+                    ? `${d.plugin} attached — click to detach`
+                    : `Attach ${d.plugin} decoder${d.dialHz ? ` and tune ${formatHz(d.dialHz, 'mhz')}` : ''}`
+                }
+                onClick={() => void toggleDecoder(d.plugin, d.dialHz, d.demodMode)}
+              >
+                {d.label}
+              </button>
+            )}
+          </For>
+        </div>
+        <Show when={decoderError()}>
+          <div class="font-mono text-[10px] text-rose-400">{decoderError()}</div>
+        </Show>
+      </Section>
+
+      <Section title="Displays">
+        <div class="flex flex-wrap gap-1">
+          <For
+            each={[
+              { type: 'waterfall', label: 'Waterfall 2D' },
+              { type: 'spectrum', label: 'Spectrum 2D' },
+              { type: 'spectrum-3d', label: '3D RF Scope' },
+              { type: 'audio-terrain-3d', label: 'Audio Terrain 3D' },
+              { type: 'propagation-map', label: 'Propagation Map' },
+            ]}
+          >
+            {(v) => (
+              <button
+                type="button"
+                class={btn}
+                onClick={() => workspaceContext.addVizPanel(v.type, props.receiverId)}
+                title={`Add a ${v.label} panel for this receiver`}
+              >
+                + {v.label}
               </button>
             )}
           </For>

@@ -98,6 +98,46 @@ export function getWheelStepHz(mode: string | undefined | null): number {
   return getStoredWheelStepHz() ?? tuneStepHz(mode);
 }
 
+// ---- Decoder-mode buttons (slice-154) ---------------------------------------
+
+export interface DecoderButton {
+  label: string;
+  /** Decoder plugin name (server registry). */
+  plugin: string;
+  /** Conventional dial frequency to tune on attach (Hz), if any. */
+  dialHz?: number;
+  /** Demod mode to set alongside the dial frequency. */
+  demodMode?: string;
+}
+
+/** Protocol modes are decoder plugins, not demodulators (slice-151
+ *  rejects them as setMode targets). Clicking one attaches the
+ *  plugin and tunes to the conventional dial frequency. */
+export const DECODER_BUTTONS: readonly DecoderButton[] = [
+  { label: 'FT8', plugin: 'ft8', dialHz: 14_074_000, demodMode: 'USB' },
+  { label: 'JT65', plugin: 'jt65', dialHz: 14_076_000, demodMode: 'USB' },
+  { label: 'JT9', plugin: 'jt9', dialHz: 14_078_000, demodMode: 'USB' },
+  { label: 'WSPR', plugin: 'wspr', dialHz: 14_095_600, demodMode: 'USB' },
+  { label: 'RTTY', plugin: 'rtty', dialHz: 14_080_000, demodMode: 'USB' },
+  { label: 'PSK31', plugin: 'psk31', dialHz: 14_070_000, demodMode: 'USB' },
+  { label: 'Olivia', plugin: 'olivia', dialHz: 14_072_500, demodMode: 'USB' },
+  { label: 'SSTV', plugin: 'sstv', dialHz: 14_230_000, demodMode: 'USB' },
+  { label: 'FAX', plugin: 'fax', dialHz: 14_230_000, demodMode: 'USB' },
+  { label: 'Packet', plugin: 'ax25', dialHz: 145_010_000, demodMode: 'NBFM' },
+  { label: 'ADS-B', plugin: 'adsb' },
+  { label: 'UAT', plugin: 'dump978' },
+  { label: 'AIS', plugin: 'ais' },
+  { label: 'ATC', plugin: 'atc' },
+  { label: 'ACARS', plugin: 'acars' },
+  { label: 'DAB', plugin: 'dab' },
+];
+
+/** Demodulator modes for the mode grid (everything the audio chain
+ *  can actually demodulate after slice-151 aliasing). */
+export const DEMOD_MODES: readonly string[] = [
+  'USB', 'LSB', 'CW', 'AM', 'SAM', 'FM', 'NBFM', 'WBFM',
+];
+
 // ---- Bookmarks --------------------------------------------------------------
 
 export interface Bookmark {

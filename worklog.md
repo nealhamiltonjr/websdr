@@ -2291,6 +2291,16 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 154
+Agent: Muse Spark (build mode)
+Task: Decoder-mode buttons + Displays quick-add (3D scope discoverability).
+
+Work Log:
+- MODE section split: Demodulator grid (USB LSB CW AM SAM FM NBFM WBFM → setMode, now honest after 151) and Decoders grid (FT8/JT65/JT9/WSPR/RTTY/PSK31/Olivia/SSTV/FAX/Packet/ADS-B/UAT/AIS/ATC/ACARS/DAB → attach/detach plugin via REST, tune to conventional dial + USB/NBFM demod on attach; attached state polled from listReceiverDecoders; failures shown verbatim, e.g. FT8-on-2.4 MHz rate mismatch).
+- Displays section in ControlPanel: +Waterfall 2D / +Spectrum 2D / +3D RF Scope / +Audio Terrain 3D / +Propagation Map via new workspaceContext.addVizPanel (WorkspaceManager implements with the GroupActions addPanel shape, anchored within the receiver's first group, timestamp-suffixed ids on duplicates).
+- Verified headless: FT8 click → honest API 400 surfaced in panel; "+ 3D RF Scope" → panel tab added and rendering. Test receiver deleted after.
+
+---
 Task ID: 153
 Agent: Muse Spark (build mode)
 Task: AI visibility — DeepFilterNet3 promotion + RNNoise toggle.
