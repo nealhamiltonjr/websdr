@@ -679,9 +679,17 @@ class ReceiverSession:
                 async with self._chain_lock:
                     # A source with its own spectrum feed (Kiwi W/F) drives
                     # the scopes; the local FFT is the fallback if it stops.
-                    take = getattr(self.source, "take_spectrum", None)
-                    row = take() if callable(take) else None
-                    if row is not None:
+                    # Slice-159: drain ALL queued rows per chunk — taking
+                    # only the newest dropped burst rows (hang-then-jump).
+                    wf_rows: list[tuple[np.ndarray, int, int]] = []
+                    take_many = getattr(self.source, "take_spectrums", None)
+                    if callable(take_many):
+                        wf_rows = take_many()
+                    if not wf_rows:
+                        take = getattr(self.source, "take_spectrum", None)
+                        single = take() if callable(take) else None
+                        wf_rows = [single] if single is not None else []
+                    for row in wf_rows:
                         wf_seen = now
                         bins, center, span = row
                         await self._broadcast(

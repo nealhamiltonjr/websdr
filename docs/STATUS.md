@@ -216,6 +216,13 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-135: session FFT ring (512) hydrates waterfall panels on
    remount — history survives tab switches instead of regrowing
    from empty (headless-verified).
+   Slice-159: scope smoothness — Kiwi W/F companion retries
+   forever with backoff (was one-shot: a single drop silently
+   demoted the session to slow local FFT for life), session
+   drains ALL queued W/F rows per chunk (was newest-only:
+   burst drops read as hang-then-jump), wf_speed 3→6. Measured
+   on heppen.be: steady 257 ms median gaps, max 343 ms (was
+   385 ms median / 1146 ms max on the user's session tap).
    Slice-158: mode/filter sanity after user report (LSB click
    "does nothing", can't tune in) — live logs showed aperture
    drags had set cuts [-2850,-8] (right edge across the carrier),

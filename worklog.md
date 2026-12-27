@@ -2291,6 +2291,17 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 159
+Agent: Muse Spark (build mode)
+Task: Scope smoothness — W/F companion retry + drain-all rows.
+
+Work Log:
+- User: scopes flow, then hang, then pick back up. Tap of the user's live session (25 s, read-only): 61 frames, median gap 385 ms, max 1146 ms — hang-then-jump confirmed. Fresh Heppen spawn measured steady 257 ms median / 343 ms max with all frames W/F.
+- Root causes: (1) _wf_companion_loop was one-shot — any drop (server reaps WF sockets) silently demoted the session to local FFT fallback for life; (2) session took only the newest W/F row per hub chunk, dropping bursts between chunks.
+- Fixes: companion retries forever with 2 s→30 s backoff (reset when flowing; B023-safe state dict for zoom/max_khz); KiwiSource queues rows in a deque, session drains ALL per chunk via take_spectrums(); wf_speed 3→6 (no effect on Heppen — server caps ~4 rows/s either way; kept for servers that scale).
+- Note: first tap's wf=0 reading was a tap-script header-offset bug (40 vs 44); corrected measurement shows 100% W/F frames.
+
+---
 Task ID: 158
 Agent: Muse Spark (build mode)
 Task: Fix "LSB click does nothing / can't tune in" — cross-carrier filter cuts.

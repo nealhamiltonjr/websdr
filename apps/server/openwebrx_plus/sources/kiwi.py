@@ -675,6 +675,9 @@ class KiwiSdrSource:
             # preceded an SND death there), so fork stays SND-only.
             self._wf_target_hz = center_freq
             self._wf_row: tuple[np.ndarray, int, int] | None = None
+            from collections import deque as _deque
+
+            self._wf_rows: _deque[tuple[np.ndarray, int, int]] = _deque(maxlen=32)
             if not self._fork and (self.wf_enabled or self.wf_companion):
                 wf_uri = f"{scheme}://{host}:{port}{prefix}/kiwi/{conn_ts}/W/F"
                 wf_task = asyncio.create_task(
@@ -961,6 +964,17 @@ class KiwiSdrSource:
         row, self._wf_row = getattr(self, "_wf_row", None), None
         return row
 
+    def take_spectrums(self) -> list[tuple[np.ndarray, int, int]]:
+        """All queued W/F rows (slice-159): draining only the newest
+        dropped burst rows, which read as waterfall hang-then-jump."""
+        rows = getattr(self._wf_rows, "copy", None)
+        if rows is None:
+            return []
+        out = list(self._wf_rows)
+        self._wf_rows.clear()
+        self._wf_row = None
+        return out
+
     async def _wf_companion_loop(self, wf_uri: str, pwd: str) -> None:
         """Stock-dialect W/F companion socket (slice-120).
 
@@ -970,69 +984,90 @@ class KiwiSdrSource:
         without it (logged, never raised).
         """
         endpoint = f"{self._endpoint()}"
-        try:
-            async with websockets.connect(
-                wf_uri, open_timeout=self.connect_timeout, ping_interval=None
-            ) as wf:
-                await wf.send(_AUTH_FMT.format(pwd=pwd))
-                zoom = max(0, min(14, int(self.wf_zoom))) if self.wf_enabled else 0
-                max_khz = _WF_MAX_KHZ
+        # Slice-159: retry forever with backoff. Servers reap idle/
+        # long-lived WF sockets; the previous one-shot loop meant a
+        # single drop silently demoted the session to the slow local
+        # FFT fallback for the rest of its life (2.4 fps waterfall).
+        backoff = 2.0
+        while True:
+            try:
+                async with websockets.connect(
+                    wf_uri, open_timeout=self.connect_timeout, ping_interval=None
+                ) as wf:
+                    await wf.send(_AUTH_FMT.format(pwd=pwd))
+                    # Per-attempt state dict: view() closure binds the
+                    # dict (not loop vars — ruff B023), bandwidth=
+                    # tokens update it in place.
+                    view_state = {
+                        "zoom": max(0, min(14, int(self.wf_zoom))) if self.wf_enabled else 0,
+                        "max_khz": _WF_MAX_KHZ,
+                    }
+                    zoom = view_state["zoom"]
 
-                def view(hz: int) -> str:
-                    half = max_khz / 2**zoom / 2
-                    khz = max(half, min(max_khz - half, hz / 1000.0)) if zoom else 0.0
-                    return f"SET zoom={zoom} cf={khz:.6f}"
+                    def view(hz: int, _st: dict[str, float] = view_state) -> str:
+                        z = int(_st["zoom"])
+                        mk = _st["max_khz"]
+                        half = mk / 2**z / 2
+                        khz = max(half, min(mk - half, hz / 1000.0)) if z else 0.0
+                        return f"SET zoom={z} cf={khz:.6f}"
 
-                viewed = getattr(self, "_wf_target_hz", 0)
-                setup = [
-                    "SERVER DE CLIENT openwebrx.js W/F",
-                    "SET send_dB=1",
-                    view(viewed),
-                    "SET maxdb=0 mindb=-100",
-                    f"SET wf_speed={3 if self.wf_enabled else 1}",
-                    "SET wf_comp=0",
-                ]
-                for msg in setup:
-                    await wf.send(msg)
-                log.info("kiwisdr WF companion open", endpoint=endpoint)
-                # Independent keepalive task: tying it to recv timeout
-                # (first attempt) meant keepalive was never sent while
-                # WF frames flowed — the server reaped WF, then SND,
-                # at ~10 s (slice-120 live trace).
-                ka = asyncio.create_task(self._keepalive_loop(wf))
-                try:
-                    while True:
-                        message = await wf.recv()
-                        text = self._msg_text(message)
-                        if text is not None:
-                            for token in text.split():
-                                if token.startswith("bandwidth="):
-                                    with contextlib.suppress(ValueError):
-                                        max_khz = float(token[10:]) / 1000.0
-                                elif token == "wf_setup":
-                                    # Official client configures on this.
-                                    for msg in setup[1:]:
-                                        await wf.send(msg)
-                        elif self.wf_enabled:
-                            assert not isinstance(message, str)
-                            row = parse_wf_frame(bytes(message), max_khz)
-                            if row is not None:
-                                self._wf_row = row
-                        # Follow tuning once it nears the edge of the view.
-                        target = getattr(self, "_wf_target_hz", viewed)
-                        if zoom and abs(target - viewed) > max_khz * 1000 / 2**zoom * 0.4:
-                            viewed = target
-                            await wf.send(view(viewed))
-                finally:
-                    ka.cancel()
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001 — companion is best-effort
-            log.warning(
-                "kiwisdr WF companion ended (SND unaffected)",
-                endpoint=endpoint,
-                error=str(exc),
-            )
+                    viewed = getattr(self, "_wf_target_hz", 0)
+                    setup = [
+                        "SERVER DE CLIENT openwebrx.js W/F",
+                        "SET send_dB=1",
+                        view(viewed),
+                        "SET maxdb=0 mindb=-100",
+                        f"SET wf_speed={6 if self.wf_enabled else 1}",
+                        "SET wf_comp=0",
+                    ]
+                    for msg in setup:
+                        await wf.send(msg)
+                    log.info("kiwisdr WF companion open", endpoint=endpoint)
+                    # Independent keepalive task: tying it to recv timeout
+                    # (first attempt) meant keepalive was never sent while
+                    # WF frames flowed — the server reaped WF, then SND,
+                    # at ~10 s (slice-120 live trace).
+                    ka = asyncio.create_task(self._keepalive_loop(wf))
+                    try:
+                        while True:
+                            message = await wf.recv()
+                            backoff = 2.0  # flowing — reset retry delay
+                            text = self._msg_text(message)
+                            if text is not None:
+                                for token in text.split():
+                                    if token.startswith("bandwidth="):
+                                        with contextlib.suppress(ValueError):
+                                            view_state["max_khz"] = float(token[10:]) / 1000.0
+                                    elif token == "wf_setup":
+                                        # Official client configures on this.
+                                        for msg in setup[1:]:
+                                            await wf.send(msg)
+                            elif self.wf_enabled:
+                                assert not isinstance(message, str)
+                                row = parse_wf_frame(bytes(message), view_state["max_khz"])
+                                if row is not None:
+                                    self._wf_row = row
+                                    queue = getattr(self, "_wf_rows", None)
+                                    if queue is not None:
+                                        queue.append(row)
+                            # Follow tuning once it nears the edge of the view.
+                            target = getattr(self, "_wf_target_hz", viewed)
+                            if zoom and abs(target - viewed) > view_state["max_khz"] * 1000 / 2**zoom * 0.4:
+                                viewed = target
+                                await wf.send(view(viewed))
+                    finally:
+                        ka.cancel()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 — companion is best-effort
+                log.warning(
+                    "kiwisdr WF companion ended (SND unaffected, retrying)",
+                    endpoint=endpoint,
+                    error=str(exc),
+                    retry_in_s=backoff,
+                )
+                await asyncio.sleep(backoff)
+                backoff = min(backoff * 2, 30.0)
 
     def set_runtime_frequency(self, hz: int) -> bool:
         """Queue a capture retune on the live connection (slice-124).
