@@ -115,9 +115,13 @@ function useSharedWorker() {
     onCleanup(() => clearTimeout(timer));
   });
 
-  // Active receivers — starts with just rx-default, grows when the user
-  // spawns one through the AddReceiverModal.
-  const [receiverIds, setReceiverIds] = createSignal<string[]>([SLICE_1_RECEIVER_ID]);
+  // Active receivers — slice-149: clean slate. Nothing is opened on
+  // load (no auto-subscribed test/default radio); receivers appear
+  // only when the user spawns one via the AddReceiverModal (the
+  // simulated/file fixture lives in its Test section now). The
+  // server still pre-creates rx-default idle for tests/dev; it is
+  // adopted only if explicitly spawned/reused.
+  const [receiverIds, setReceiverIds] = createSignal<string[]>([]);
   // Slice-99: polled receiver infos (source identity + connection health).
   const [receiverInfos, setReceiverInfos] = createSignal<ReceiverInfo[]>([]);
   // AddReceiverModal visibility + the section it opens on ('+vfo' tab
@@ -182,6 +186,11 @@ function useSharedWorker() {
         const list = (await res.json()) as ReceiverInfo[];
         setReceiverInfos(Array.isArray(list) ? list : []);
         for (const r of Array.isArray(list) ? list : []) {
+          // Slice-149: clean slate — the server-pre-created test
+          // default (rx-default) is NOT re-adopted on boot. Real
+          // spawned receivers from a previous page session still
+          // are. Test receivers spawn fresh from the Test section.
+          if (r.receiver_id === SLICE_1_RECEIVER_ID) continue;
           adoptSpawned(r.receiver_id);
         }
       } catch (e) {
@@ -361,22 +370,9 @@ function useSharedWorker() {
       }
     };
 
-    // Subscribe to the default receiver (will trigger SharedWorker to open WS).
-    port.postMessage({ type: 'subscribe', receiverId: SLICE_1_RECEIVER_ID });
-
-    // Slice-6.3 — wire the cursor forward sink on every receiver the main
-    // window knows about. Called from `ReceiverSession.setCursor` (mouse over
-    // a canvas), forwards to the SharedWorker which fans out to popouts.
-    // Attach to existing + future receivers via a registry hook.
-    const installCursorForward = (rxId: string) => {
-      const sess = receiverRegistry.getOrCreate(rxId);
-      sess.setCursorForward((hz, sourceVizId) => {
-        port?.postMessage({ type: 'cursor', receiverId: rxId, hz, sourceVizId });
-      });
-    };
-    // Default receiver. Re-adopted receivers set their own forward in
-    // adoptSpawned (the same wiring) — calling it twice is idempotent.
-    installCursorForward(SLICE_1_RECEIVER_ID);
+    // Slice-149: no default subscription at boot (clean slate).
+    // Spawned receivers are subscribed + cursor-wired in
+    // adoptSpawned below.
 
     // Slice-4.6: click-to-tune — waterfall/spectrum canvas clicks arrive via
     // the tune bus (viz components have no port access). Tuning the clicked
@@ -503,8 +499,8 @@ function useSharedWorker() {
   };
 
   const removeReceiver = async (id: string) => {
-    // Don't allow removing the default — it's the entry point.
-    if (id === SLICE_1_RECEIVER_ID) return;
+    // Slice-149: every receiver is removable, including the test
+    // default if one was adopted — clean slate means clean slate.
     // Tell the backend to destroy the session.
     try {
       await fetch(`/api/receivers/${id}`, { method: 'DELETE' });
@@ -517,9 +513,12 @@ function useSharedWorker() {
     // Slice-6.3 — detach the cursor forward sink before destroying.
     const sess = receiverRegistry.get(id);
     if (sess) sess.setCursorForward(null);
-    // Drop from the list; if it was active, tuning falls back to rx-default.
-    setReceiverIds((prev) => prev.filter((rid) => rid !== id));
-    setTuning((m) => dropReceiver(m, id, SLICE_1_RECEIVER_ID));
+    // Drop from the list; if it was active, tuning falls back to the
+    // first remaining receiver (or the placeholder id when none —
+    // TuningBar hides with zero receivers).
+    const remaining = receiverIds().filter((rid) => rid !== id);
+    setReceiverIds(remaining);
+    setTuning((m) => dropReceiver(m, id, remaining[0] ?? SLICE_1_RECEIVER_ID));
     receiverRegistry.destroy(id);
   };
 
@@ -673,7 +672,9 @@ export function MainRoute() {
 
       {/* Tuning bar — edits the ACTIVE receiver (click a receiver tab to
           switch). The chip shows which receiver is on the knob. Row 2 carries
-          the gain knob + DSP mode (slice-4.7). */}
+          the gain knob + DSP mode (slice-4.7). Hidden with zero receivers
+          (slice-149 clean slate). */}
+      <Show when={receiverIds().length > 0}>
       <TuningBar
         receiverLabel={tuning().activeId}
         connection={receiverInfos().find((r) => r.receiver_id === tuning().activeId)?.connection ?? null}
@@ -692,6 +693,7 @@ export function MainRoute() {
         onSetGain={sendSetGain}
         onSetDSPMode={sendSetDSPMode}
       />
+      </Show>
 
       {/* Receiver tabs — click to select the active receiver (tuning +
           audio); each chip shows the receiver's tuned frequency. */}
@@ -734,16 +736,14 @@ export function MainRoute() {
                 >
                   +vfo
                 </button>
-                <Show when={rid !== SLICE_1_RECEIVER_ID}>
-                  <button
-                    type="button"
-                    class="ml-1 text-rose-450 hover:text-rose-350"
-                    onClick={() => void removeReceiver(rid)}
-                    title="Destroy this receiver"
-                  >
-                    ×
-                  </button>
-                </Show>
+                <button
+                  type="button"
+                  class="ml-1 text-rose-450 hover:text-rose-350"
+                  onClick={() => void removeReceiver(rid)}
+                  title="Destroy this receiver"
+                >
+                  ×
+                </button>
               </span>
             )}
           </For>

@@ -130,3 +130,25 @@ export function passbandAround(mode: string | undefined | null, tunedHz: number)
   const [lo, hi] = passbandFor(mode);
   return [tunedHz + lo, tunedHz + hi];
 }
+
+/** Fine-tune step (Hz per wheel notch) by mode (slice-149):
+ *  narrow modes get 10 Hz steps for easy in-tuning, everything
+ *  else 25 Hz. */
+export function tuneStepHz(mode: string | undefined | null): number {
+  const m = (mode ?? '').toUpperCase();
+  if (
+    m.includes('CW') ||
+    m.includes('FT8') ||
+    m.includes('FT4') ||
+    m.includes('FT2') ||
+    m.includes('RTTY') ||
+    m.includes('PSK') ||
+    m.includes('JT65') ||
+    m.includes('JT9') ||
+    m.includes('WSPR') ||
+    m.includes('DIG')
+  ) {
+    return 10;
+  }
+  return 25;
+}

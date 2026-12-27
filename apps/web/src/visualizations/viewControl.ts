@@ -1,8 +1,11 @@
-/** attachViewControl — wheel-zoom / drag-pan / dbl-click-reset for scope
- *  canvases (slice-138, sdroxide/Thetis panadapter borrow).
+/** attachViewControl — wheel-tune / wheel-zoom / drag-pan for scope
+ *  canvases (slice-138 zoom/pan; slice-149 wheel fine-tuning).
  *
  *  Gestures (chosen to not fight click-to-tune):
- *    - wheel: zoom around the cursor
+ *    - wheel: fine-tune frequency (host.tune), steps of the
+ *      mode's tuneStepHz — click sets coarse, wheel nudges in
+ *    - ctrl/meta+wheel: zoom around the cursor (pinch gestures
+ *      arrive as ctrl+wheel in browsers)
  *    - shift-drag / alt-drag / middle-drag: pan
  *    - double-click: reset to the full span
  *  Crosshair click-to-tune ignores clicks with shift/alt/meta held.
@@ -18,6 +21,9 @@ import {
 export interface ViewControlHost {
   getView: () => ViewWindow;
   setView: (v: ViewWindow) => void;
+  /** Slice-149: wheel fine-tune — (cursor fraction, signed notches;
+   *  positive = frequency up). Omit to make plain wheel zoom. */
+  tune?: (frac: number, steps: number) => void;
 }
 
 export function attachViewControl(
@@ -31,6 +37,11 @@ export function attachViewControl(
     const frac =
       canvas.clientWidth > 0 ? ev.offsetX / canvas.clientWidth : 0.5;
     const step = ev.deltaMode === 1 ? ev.deltaY * 16 : ev.deltaY;
+    if (host.tune && !ev.ctrlKey && !ev.metaKey) {
+      const notches = Math.max(1, Math.min(5, Math.round(Math.abs(step) / 120)));
+      host.tune(frac, (step < 0 ? 1 : -1) * notches);
+      return;
+    }
     const factor = step < 0 ? 1.25 : 1 / 1.25;
     host.setView(zoomViewAt(host.getView(), frac, factor));
   };

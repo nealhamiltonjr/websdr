@@ -8,6 +8,7 @@ import {
   binPowerAtHz,
   passbandFor,
   passbandAround,
+  tuneStepHz,
   DEFAULT_PASSBAND,
   type FreqAxis,
 } from './freqAxis';
@@ -147,5 +148,14 @@ describe('binAtHz / binPowerAtHz (slice-6.2 linked readout)', () => {
 
   it('binPowerAtHz returns null when the bins array is empty', () => {
     expect(binPowerAtHz(AXIS, new Float32Array(0), 14_150_000)).toBeNull();
+  });
+
+  it('tuneStepHz: narrow modes step 10 Hz, others 25 Hz (slice-149)', () => {
+    for (const m of ['CW', 'FT8', 'FT4', 'RTTY', 'PSK31', 'JT65']) {
+      expect(tuneStepHz(m)).toBe(10);
+    }
+    for (const m of ['USB', 'LSB', 'AM', 'FM', undefined, null]) {
+      expect(tuneStepHz(m)).toBe(25);
+    }
   });
 });

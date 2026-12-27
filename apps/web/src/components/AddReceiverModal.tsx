@@ -38,7 +38,7 @@ import { RemoteBrowser } from './RemoteBrowser';
 import { MODES, parseFreqHz } from './TuningBar';
 import type { ReceiverMode } from '@openwebrx-plus/shared-types';
 
-export type Section = 'quick' | 'catalog' | 'remote' | 'vfo';
+export type Section = 'quick' | 'catalog' | 'test' | 'remote' | 'vfo';
 
 export interface AddReceiverModalProps {
   onClose: () => void;
@@ -54,7 +54,8 @@ export interface AddReceiverModalProps {
 
 const SECTIONS: { id: Section; label: string; hint: string }[] = [
   { id: 'quick', label: 'Quick connect', hint: 'paste a receiver URL' },
-  { id: 'catalog', label: 'Source catalog', hint: 'local hardware · files · simulated' },
+  { id: 'catalog', label: 'Source catalog', hint: 'local hardware · remote sources' },
+  { id: 'test', label: 'Test / simulated', hint: 'synthetic IQ — no hardware (slice-149)' },
   { id: 'remote', label: 'Remote receivers', hint: 'public directory browser' },
   { id: 'vfo', label: 'VFO sub-receiver', hint: 'tap a wideband parent (ADR-005)' },
 ];
@@ -133,6 +134,9 @@ export function AddReceiverModal(props: AddReceiverModalProps): JSX.Element {
             </Show>
             <Show when={section() === 'catalog'}>
               <Catalog onSpawn={spawn} connecting={connecting()} />
+            </Show>
+            <Show when={section() === 'test'}>
+              <Catalog testOnly onSpawn={spawn} connecting={connecting()} />
             </Show>
             <Show when={section() === 'remote'}>
               <RemoteBrowser
@@ -335,6 +339,8 @@ function QuickConnect(props: {
 function Catalog(props: {
   onSpawn: (req: Parameters<typeof api.spawnReceiver>[0]) => Promise<void>;
   connecting: boolean;
+  /** Slice-149: restrict to simulated/file test sources. */
+  testOnly?: boolean;
 }): JSX.Element {
   const [sources] = createResource(() => api.listSources());
   const [hardware] = createResource(() => api.listHardware());
@@ -345,19 +351,24 @@ function Catalog(props: {
   const [showAdvanced, setShowAdvanced] = createSignal(false);
   const [rateText, setRateText] = createSignal('');
 
-  const manifests = (): SourceManifest[] =>
-    (sources.latest ?? sources() ?? []).slice().sort((a, b) => {
-      // Offline-friendly first, then hardware, then remote.
-      const rank = (m: SourceManifest) =>
-        m.source_type === 'simulated' || m.source_type === 'file'
-          ? 0
-          : m.hardware_required
-            ? 1
-            : 2;
-      return rank(a) - rank(b) || a.label.localeCompare(b.label);
-    });
+  const manifests = (): SourceManifest[] => {
+    const isTest = (m: SourceManifest) =>
+      m.source_type === 'simulated' || m.source_type === 'file';
+    return (sources.latest ?? sources() ?? [])
+      .slice()
+      .sort((a, b) => {
+        // Offline-friendly first, then hardware, then remote.
+        const rank = (m: SourceManifest) =>
+          isTest(m) ? 0 : m.hardware_required ? 1 : 2;
+        return rank(a) - rank(b) || a.label.localeCompare(b.label);
+      })
+      // Slice-149: test sources live only in the Test section;
+      // the main catalog is hardware/remote only (clean slate).
+      .filter((m) => (props.testOnly ? isTest(m) : !isTest(m)));
+  };
 
-  const manifest = () => manifests().find((m) => m.source_type === selected());
+  const manifest = () =>
+    manifests().find((m) => m.source_type === selected()) ?? manifests()[0];
 
   const selectSource = (sourceType: string) => {
     setSelected(sourceType);
@@ -383,7 +394,7 @@ function Catalog(props: {
   const spawn = () => {
     const freq = parseFreqHz(freqText()) ?? 14_205_000;
     const req: Parameters<typeof api.spawnReceiver>[0] = {
-      source_type: selected(),
+      source_type: manifest()?.source_type ?? selected(),
       source_kwargs: collectKwargs(selected(), values()),
       center_freq: Math.round(freq),
       mode: mode(),
@@ -404,7 +415,7 @@ function Catalog(props: {
             <button
               type="button"
               class={`flex w-full flex-col gap-0.5 border-b border-base-800 px-3 py-2 text-left ${
-                selected() === m.source_type
+                manifest()?.source_type === m.source_type
                   ? 'bg-cyan-450/10'
                   : 'hover:bg-base-900'
               }`}
@@ -421,7 +432,7 @@ function Catalog(props: {
                 </Show>
                 <span
                   class={`font-mono text-xs ${
-                    selected() === m.source_type ? 'text-cyan-450' : 'text-base-100'
+                    manifest()?.source_type === m.source_type ? 'text-cyan-450' : 'text-base-100'
                   }`}
                 >
                   {m.label}

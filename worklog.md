@@ -2291,6 +2291,21 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 149
+Agent: Muse Spark (build mode)
+Task: Clean-slate startup (no auto-opened test radio) + mouse-wheel fine-tuning.
+
+Work Log:
+- User: tired of the default test radio opening every start — want a clean slate, test receiver only in a test section; and wheel-to-tune for easy in-tuning without overshoot.
+- Clean slate: receiverIds starts empty; boot re-adoption skips the server-pre-created rx-default (still adopted: real spawned receivers from earlier page sessions); TuningBar hidden at zero receivers (existing watermark empty-state shows); removeReceiver no longer refuses rx-default and falls back to first remaining; tab × shown for every receiver. Server still pre-creates rx-default idle (tests/dev unchanged; nothing streams until subscribed).
+- Test section: AddReceiverModal gains a "Test / simulated" section; Catalog gains testOnly filtering (main catalog now hardware/remote only, selected-manifest fallback fixed).
+- Wheel tuning: viewControl plain wheel now calls host.tune (ctrl/meta+wheel retains zoom; pinch gestures arrive as ctrl+wheel); waterfall + spectrum fine-tune current frequency by tuneStepHz(mode) — 10 Hz CW/digital, 25 Hz otherwise (freqAxis.tuneStepHz + unit test). Tooltips updated.
+- Verified headless: fresh load = empty workspace/watermark/0-receiver status, no TuningBar; Test section lists only File + Simulated; spawn simulated → panels; 4 wheel-up notches → 14.2050→14.2051 MHz exactly. Test receiver deleted after.
+
+Stage Summary:
+- Web: 368 passed (38 files), tsc clean. Redeployed; pushed to origin/websdr-v2.
+
+---
 Task ID: 148
 Agent: Muse Spark (build mode)
 Task: Integrate Claude's pushed patches (3D scope + Kiwi W/F scopes); fix FFT header bin count.

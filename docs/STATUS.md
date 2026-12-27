@@ -216,6 +216,14 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-135: session FFT ring (512) hydrates waterfall panels on
    remount — history survives tab switches instead of regrowing
    from empty (headless-verified).
+   Slice-149: clean-slate startup + wheel fine-tuning — no
+   auto-opened/default receiver on load (boot re-adoption skips
+   the server-pre-created rx-default; TuningBar hides at zero
+   receivers; every receiver removable), simulated/file sources
+   moved to a Test / simulated section in Add Receiver, and
+   plain mouse-wheel on waterfall/spectrum fine-tunes by
+   mode-sized steps (10 Hz CW/digital, 25 Hz else; ctrl+wheel
+   keeps zoom). Headless-verified end-to-end.
    Slice-148 (Claude patches pulled from origin/websdr-v2 —
    their slices 146/147 reuse our numbers: 3D RF Scope panel +
    Kiwi W/F-sourced waterfall/S-meter in dBm + "radio" palette):

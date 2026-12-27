@@ -19,7 +19,8 @@ import { WaterfallRenderer } from '../lib/webgl2/WaterfallRenderer';
 import { reportClientEvent } from '../lib/debugBeacon';
 import type { VizOverlays } from '../lib/webgl2/overlay';
 import { attachCrosshair } from './crosshair';
-import type { FreqAxis } from './freqAxis';
+import { tuneStepHz, type FreqAxis } from './freqAxis';
+import { requestTune } from '../sessions/tuneBus';
 import { BAND_SEGMENTS, placeSegments } from '../lib/bandplan';
 import {
   FULL_VIEW,
@@ -221,6 +222,15 @@ function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
     const detachView = attachViewControl(canvasRef, {
       getView: () => viewSignal(),
       setView: applyView,
+      // Slice-149: plain wheel fine-tunes the current frequency by
+      // mode-sized steps (ctrl+wheel still zooms).
+      tune: (_frac, steps) => {
+        const sess = receiverRegistry.getOrCreate(props.receiverId);
+        const meta = sess.getCurrentMetadata();
+        if (!meta) return;
+        const hz = Math.max(0, meta.frequency + steps * tuneStepHz(meta.mode));
+        requestTune(props.receiverId, Math.round(hz));
+      },
     });
     onCleanup(() => detachView());
   });
@@ -233,7 +243,7 @@ function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
   return (
     <div
       class="relative h-full w-full bg-base-950"
-      title="Wheel: zoom · Shift-drag: pan · Double-click: reset view · Click: tune"
+      title="Wheel: fine-tune · Ctrl+wheel: zoom · Shift-drag: pan · Double-click: reset view · Click: tune"
     >
       <canvas ref={canvasRef} class="viz-canvas" />
       <div

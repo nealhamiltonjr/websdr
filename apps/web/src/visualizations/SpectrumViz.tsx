@@ -14,6 +14,8 @@ import { SpectrumRenderer } from '../lib/webgl2/SpectrumRenderer';
 import { attachCrosshair } from './crosshair';
 import { FULL_VIEW, type ViewWindow } from '../lib/viewWindow';
 import { attachViewControl } from './viewControl';
+import { tuneStepHz } from './freqAxis';
+import { requestTune } from '../sessions/tuneBus';
 import { registerViz, type VizProps } from './registry';
 
 export interface SpectrumConfig {
@@ -100,6 +102,13 @@ function SpectrumViz(props: VizProps): import('solid-js').JSX.Element {
         setViewSignal(v);
         renderer?.setViewWindow(v);
       },
+      // Slice-149: plain wheel fine-tunes (ctrl+wheel zooms).
+      tune: (_frac, steps) => {
+        const meta = session.getCurrentMetadata();
+        if (!meta) return;
+        const hz = Math.max(0, meta.frequency + steps * tuneStepHz(meta.mode));
+        requestTune(props.receiverId, Math.round(hz));
+      },
     });
     onCleanup(() => {
       unsub();
@@ -116,7 +125,7 @@ function SpectrumViz(props: VizProps): import('solid-js').JSX.Element {
   return (
     <div
       class="relative h-full w-full bg-base-950"
-      title="Wheel: zoom · Shift-drag: pan · Double-click: reset view · Click: tune"
+      title="Wheel: fine-tune · Ctrl+wheel: zoom · Shift-drag: pan · Double-click: reset view · Click: tune"
     >
       <canvas ref={canvasRef} class="viz-canvas" />
       <div
