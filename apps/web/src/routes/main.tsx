@@ -619,6 +619,8 @@ export function MainRoute() {
     dspControlsOpen,
     setDspControlsOpen,
     activeDspParams,
+    activeDspCuts,
+    activeDenoiser,
     sendSetDSPParams,
     activeFftSize,
     activeFftFps,
@@ -804,6 +806,8 @@ export function MainRoute() {
             mode={active().mode}
             dspMode={active().dspMode}
             dspParams={activeDspParams()}
+            dspCuts={activeDspCuts()}
+            denoiser={activeDenoiser()}
             connectionState={
               receiverInfos().find((r) => r.receiver_id === tuning().activeId)?.connection
                 ?.state ?? null

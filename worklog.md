@@ -2291,6 +2291,17 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 152
+Agent: Muse Spark (build mode)
+Task: Mode-aware filter width UI + spectrum passband from effective cuts.
+
+Work Log:
+- filterWidthToCuts(width, mode) now anchors per server profile (USB [150,150+W], LSB mirrored, CW [600,600+W], others symmetric) — the slice-150 symmetric presets admitted the mirrored SSB sideband and chopped voice tops. modeDefaultWidthHz mirrors profiles for display.
+- ControlPanel FILTER: continuous width slider (300–6000 Hz) bound to effective width (metadata dspCuts), preset chips mode-aware, Default button sends explicit nulls (works since slice-151 merge). Label shows effective width + "(mode default)" when manual cuts absent.
+- OverlayRenderer: passband rectangle restored behind showPassbandRect (spectrum only, translucent cyan); SpectrumRenderer enables it; crosshair prefers metadata dspCuts over the static mode table. Waterfall stays marker-only (slice-129 lesson).
+- Verified headless: panel shows 2.7 kHz (mode default) + slider + Default active on simulated USB; rect is a sliver at 2.4 MHz span (correct — true 2.7 kHz width), wide on Kiwi spans. Test receiver deleted after.
+
+---
 Task ID: 151
 Agent: Muse Spark (build mode)
 Task: DSP truthfulness — merge clears, mode aliases/rejection, metadata echoes.

@@ -6,6 +6,7 @@ import {
   filterWidthToCuts,
   formatFreqDigits,
   getWheelStepHz,
+  modeDefaultWidthHz,
   setStoredWheelStepHz,
   type Bookmark,
 } from './controlPanelModel';
@@ -19,11 +20,16 @@ describe('controlPanelModel (slice-150)', () => {
     expect(formatFreqDigits(0)).toBe('00.000.000');
   });
 
-  it('filter presets are symmetric cuts; width round-trips', () => {
+  it('filter presets anchor per mode (slice-152); width round-trips', () => {
     expect(filterWidthToCuts(2800)).toEqual({ low_cut_hz: -1400, high_cut_hz: 1400 });
-    expect(currentFilterWidth(filterWidthToCuts(2800))).toBe(2800);
+    expect(filterWidthToCuts(2800, 'USB')).toEqual({ low_cut_hz: 150, high_cut_hz: 2950 });
+    expect(filterWidthToCuts(2800, 'LSB')).toEqual({ low_cut_hz: -2950, high_cut_hz: -150 });
+    expect(filterWidthToCuts(500, 'CW')).toEqual({ low_cut_hz: 600, high_cut_hz: 1100 });
+    expect(currentFilterWidth(filterWidthToCuts(2800, 'USB'))).toBe(2800);
     expect(currentFilterWidth(undefined)).toBeNull();
     expect(currentFilterWidth({ low_cut_hz: null, high_cut_hz: 1400 })).toBeNull();
+    expect(modeDefaultWidthHz('USB')).toBe(2700);
+    expect(modeDefaultWidthHz('CW')).toBe(300);
   });
 
   it('wheel step falls back to mode step without storage (node)', () => {

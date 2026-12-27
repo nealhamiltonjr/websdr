@@ -306,8 +306,14 @@ export class SpectrumRenderer {
   }
 
   private drawOverlay(): void {
-    // Visible axis so markers track the zoom window (slice-138).
-    if (this.axis) this.overlay.draw(this.overlays, visibleAxis(this.axis, this.view));
+    // Visible axis so markers track the zoom window (slice-138);
+    // passband rectangle on the spectrum only (slice-152).
+    if (this.axis) {
+      this.overlay.draw(
+        { ...this.overlays, showPassbandRect: true },
+        visibleAxis(this.axis, this.view),
+      );
+    }
   }
 
   dispose(): void {

@@ -216,6 +216,11 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-135: session FFT ring (512) hydrates waterfall panels on
    remount — history survives tab switches instead of regrowing
    from empty (headless-verified).
+   Slice-152: mode-aware filter width — control-panel width
+   slider + presets anchored per mode (USB 150…150+W etc.),
+   working Default (explicit-null clear), spectrum passband
+   rectangle from effective server cuts (waterfall stays
+   marker-only). Headless-verified.
    Slice-151: DSP truthfulness — DSPParams.merge honors explicit
    clears (Wide/Default actually work; was None=unchanged),
    SAM/NBFM/WBFM alias onto AM/NFM/WFM profiles, protocol mode

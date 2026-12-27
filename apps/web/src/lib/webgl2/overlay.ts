@@ -21,6 +21,9 @@ export interface VizOverlays {
   tunedHz: number | null;
   /** Absolute passband [loHz, hiHz], or null to skip the band. */
   passbandHz: readonly [number, number] | null;
+  /** Slice-152: draw the passband as a translucent rectangle (spectrum
+   *  only; waterfall keeps marker-only per slice-129). */
+  showPassbandRect?: boolean;
 }
 
 export const EMPTY_OVERLAYS: VizOverlays = {
@@ -130,11 +133,19 @@ export class OverlayRenderer {
       quads.push({ n: 6, color });
     };
 
-    // 1) Passband band — removed (slice-129): at narrow spans (Kiwi
-    // 12 kHz) the band covered ~22% of the panel as a solid block;
-    // reference clients show only the thin tuned marker. The
-    // passbandHz field remains in VizOverlays for compat/no-op.
-    void overlays.passbandHz;
+    // 1) Passband band — slice-129 removed this from the waterfall
+    // (solid block at Kiwi spans). Slice-152 restores it for the
+    // SPECTRUM only (showPassbandRect), drawn from the *effective*
+    // cuts (server metadata), TRXdeck-style: a translucent window
+    // showing exactly what the channel filter passes.
+    if (overlays.showPassbandRect && overlays.passbandHz) {
+      const [loHz, hiHz] = overlays.passbandHz;
+      pushQuad(
+        fractionAtFreq(axis, loHz) * 2 - 1,
+        fractionAtFreq(axis, hiHz) * 2 - 1,
+        [0.133, 0.827, 0.933, 0.12],
+      );
+    }
     // 2) Tuned marker (amber).
     if (overlays.tunedHz != null) {
       const x = fractionAtFreq(axis, overlays.tunedHz) * 2 - 1;

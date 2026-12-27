@@ -30,6 +30,7 @@ import {
   formatFreqDigits,
   getStoredWheelStepHz,
   loadBookmarks,
+  modeDefaultWidthHz,
   saveBookmarks,
   setStoredWheelStepHz,
   type Bookmark,
@@ -43,6 +44,10 @@ export interface ControlPanelProps {
   mode: ReceiverMode;
   dspMode: DSPMode;
   dspParams: DSPParams | undefined;
+  /** Effective server cuts (slice-151 metadata echo), if landed. */
+  dspCuts?: { low: number; high: number };
+  /** Active server denoiser engine name (slice-151 metadata echo). */
+  denoiser?: string;
   connectionState: string | null;
   sourceLabel: string;
   sourceEndpoint: string | null;
@@ -112,7 +117,14 @@ export function ControlPanel(props: ControlPanelProps): JSX.Element {
     BAND_PRESETS.filter((b) => b.freqHz >= bounds().min && b.freqHz <= bounds().max);
 
   const filterWidth = () => currentFilterWidth(props.dspParams);
-  const applyFilter = (w: number) => props.onPatchDSP(filterWidthToCuts(w));
+  // Slice-152: mode-anchored widths (symmetric cuts were wrong for SSB).
+  const applyFilter = (w: number) => props.onPatchDSP(filterWidthToCuts(w, props.mode));
+  const hasManualCuts = () =>
+    props.dspParams?.low_cut_hz != null || props.dspParams?.high_cut_hz != null;
+  const effectiveWidth = () =>
+    props.dspCuts
+      ? props.dspCuts.high - props.dspCuts.low
+      : (filterWidth() ?? modeDefaultWidthHz(props.mode));
 
   const agcOn = () => props.dspParams?.agc_enabled === true;
 
@@ -305,10 +317,18 @@ export function ControlPanel(props: ControlPanelProps): JSX.Element {
 
       <Section
         title="Filter"
-        right={
-          filterWidth() != null ? `${((filterWidth() as number) / 1000).toFixed(1)} kHz` : 'wide'
-        }
+        right={`${(effectiveWidth() / 1000).toFixed(1)} kHz${hasManualCuts() ? '' : ' (mode default)'}`}
       >
+        <input
+          type="range"
+          min={300}
+          max={6000}
+          step={100}
+          value={Math.max(300, Math.min(6000, effectiveWidth()))}
+          class="w-full accent-amber-450"
+          title="Channel filter width — anchored to the mode's passband edge"
+          onInput={(e) => applyFilter(Number(e.currentTarget.value))}
+        />
         <div class="grid grid-cols-3 gap-1">
           <For each={FILTER_PRESETS}>
             {(w) => (
@@ -323,11 +343,11 @@ export function ControlPanel(props: ControlPanelProps): JSX.Element {
           </For>
           <button
             type="button"
-            class={filterWidth() == null ? btnActive : btn}
-            onClick={() => props.onPatchDSP({ low_cut_hz: undefined, high_cut_hz: undefined })}
-            title="Clear bandpass cuts (wide open)"
+            class={!hasManualCuts() ? btnActive : btn}
+            onClick={() => props.onPatchDSP({ low_cut_hz: null, high_cut_hz: null })}
+            title="Clear manual cuts — back to the mode profile filter"
           >
-            Wide
+            Default
           </button>
         </div>
       </Section>
@@ -378,7 +398,10 @@ export function ControlPanel(props: ControlPanelProps): JSX.Element {
             Noise blanker <span class="text-base-500">(NB)</span>
           </label>
           <div>
-            <div class="mb-1 font-mono text-[10px] text-base-400">Noise reduction</div>
+            <div class="mb-1 flex items-center justify-between font-mono text-[10px] text-base-400">
+              <span>Noise reduction</span>
+              <span class="text-base-500">{props.denoiser ?? 'off'}</span>
+            </div>
             <div class="grid grid-cols-3 gap-1">
               <For each={['off', 'nr1', 'nr2'] as const}>
                 {(v) => (

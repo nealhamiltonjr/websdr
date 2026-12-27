@@ -65,10 +65,18 @@ export function attachCrosshair(opts: CrosshairOptions): () => void {
     const cursorHz = localHz ?? remoteCursorHz;
     const showPb =
       typeof opts.showPassband === 'function' ? opts.showPassband() : opts.showPassband !== false;
+    // Slice-152: prefer the *effective* server cuts (profile +
+    // manual overrides echoed in metadata) over the static mode
+    // table, so the spectrum rectangle shows the real filter.
+    const pb = meta?.dspCuts
+      ? ([meta.frequency + meta.dspCuts.low, meta.frequency + meta.dspCuts.high] as const)
+      : meta
+        ? passbandAround(meta.mode, meta.frequency)
+        : null;
     renderer.setOverlays?.({
       cursorHz,
       tunedHz: meta ? meta.frequency : null,
-      passbandHz: meta && showPb ? passbandAround(meta.mode, meta.frequency) : null,
+      passbandHz: meta && showPb ? pb : null,
     });
   };
 

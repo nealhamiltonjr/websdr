@@ -24,13 +24,38 @@ export const FILTER_PRESETS: readonly number[] = [
   1800, 2200, 2400, 2600, 2800, 3000, 3200, 3400, 3600,
 ];
 
-/** Symmetric DSP cuts for a preset width (mode-relative offsets). */
-export function filterWidthToCuts(widthHz: number): {
+/** Mode-anchored DSP cuts for a preset width (slice-152).
+ *
+ *  Cuts are mode-relative offsets into the complex baseband, so a
+ *  width must anchor at the mode's profile edge — symmetric cuts
+ *  on USB admit the mirrored LSB sideband and chop the top of the
+ *  voice (the "filters make it worse" bug). Anchors mirror the
+ *  server profiles in dsp/audio.py: USB [150, 150+W], LSB mirrored,
+ *  CW [600, 600+W], everything else symmetric. */
+export function filterWidthToCuts(
+  widthHz: number,
+  mode?: string | null,
+): {
   low_cut_hz: number;
   high_cut_hz: number;
 } {
+  const m = (mode ?? '').toUpperCase();
+  if (m === 'USB') return { low_cut_hz: 150, high_cut_hz: 150 + widthHz };
+  if (m === 'LSB') return { low_cut_hz: -(150 + widthHz), high_cut_hz: -150 };
+  if (m === 'CW') return { low_cut_hz: 600, high_cut_hz: 600 + widthHz };
   const half = Math.round(widthHz / 2);
   return { low_cut_hz: -half, high_cut_hz: half };
+}
+
+/** Profile default width per mode (matches dsp/audio.py profiles). */
+export function modeDefaultWidthHz(mode?: string | null): number {
+  const m = (mode ?? '').toUpperCase();
+  if (m === 'USB' || m === 'LSB') return 2700;
+  if (m === 'CW') return 300;
+  if (m === 'AM' || m === 'SAM') return 10_000;
+  if (m === 'NFM' || m === 'NBFM') return 12_000;
+  if (m === 'WFM' || m === 'WBFM') return 200_000;
+  return 2700;
 }
 
 /** Current filter width from DSP params, or null when unset/wide. */
