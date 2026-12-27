@@ -413,6 +413,9 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
 - [x] Waterfall clarity pass 2026-12-26 (slice-132): float history
   + remap-through-range (seam eliminated), floor-anchored
   AutoRanger, row blending. Headless-verified vs reference look.
+- [x] Claude patches pulled + header fix 2026-12-27 (extern.
+  slices 146/147 + our 148): 3D RF Scope, Kiwi W/F scopes in
+  dBm, radio palette, FFT header bin-count correctness.
 - [x] TRXdeck presentation pass 2026-12-26 (slice-147): ranger
   median@8%, width [35,80] dB, stronger temporal smoothing.
 - [x] Retune history fix 2026-12-26 (slice-146): click-tuning no

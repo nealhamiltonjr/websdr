@@ -216,6 +216,13 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-135: session FFT ring (512) hydrates waterfall panels on
    remount — history survives tab switches instead of regrowing
    from empty (headless-verified).
+   Slice-148 (Claude patches pulled from origin/websdr-v2 —
+   their slices 146/147 reuse our numbers: 3D RF Scope panel +
+   Kiwi W/F-sourced waterfall/S-meter in dBm + "radio" palette):
+   header bin-count fix (W/F 1024-bin frames on non-1024 sessions
+   stamped self.fft_size — framing corruption) + regression
+   test. Verified: E2E 19/19, 3D scope visual, heppen.be W/F
+   tap (dBm headers, 29.3 kHz zoom-10 span, count==body).
    Slice-147: TRXdeck-comparison presentation pass — AutoRanger
    median anchor 15%→8%, width clamp [45,90]→[35,80] dB, temporal
    blend 0.6→0.45. Dark floor, voice-level signals at ~50% LUT,

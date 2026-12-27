@@ -140,6 +140,26 @@ class TestIqHub:
             bins = np.frombuffer(frame[56:], dtype="<i2").astype(np.float32) / 100.0
             assert np.allclose(bins, level, atol=0.01)
 
+    def test_fft_pack_view_header_counts_actual_bins(self) -> None:
+        """Slice-148: a 1024-bin source view on a 2048-bin session must
+        stamp 1024 in the header (Claude W/F patch regression)."""
+        import struct as _struct
+
+        sess = ReceiverSession(
+            receiver_id="rx-view-count", source=_make_parent(), fft_size=2048
+        )
+        frame = sess._pack_fft_frame(
+            np.full(1024, -90.0, dtype=np.float32), 3, 3072, (7_100_000, 29_297)
+        )
+        magic, _ver, _hash, center, span, seq, sidx, min_db, max_db, count = (
+            _struct.unpack_from("<IIIQQQQffI", frame, 0)
+        )
+        assert (center, span) == (7_100_000, 29_297)
+        assert (min_db, max_db) == (-137.0, -13.0)
+        assert count == 1024
+        assert len(frame) == 56 + 1024 * 2
+        assert seq == 3 and sidx == 3072
+
     async def test_pump_error_is_captured_for_sessions(self) -> None:
         """Slice-120: source spawn failures land in hub.pump_error so
         sessions surface the real message (e.g. ext_api=0 refusal)

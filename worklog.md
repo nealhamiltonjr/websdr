@@ -2291,6 +2291,20 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 148
+Agent: Muse Spark (build mode)
+Task: Integrate Claude's pushed patches (3D scope + Kiwi W/F scopes); fix FFT header bin count.
+
+Work Log:
+- User: "Claude gave some patches in the repo". origin/websdr-v2 had advanced with two commits reusing our slice numbers: 5331ad5 "slice-146: 3D RF spectrum scope panel" (Spectrum3DRenderer + spectrum3dMath/Shift + Spectrum3DViz, GPU row ring, per-row median floor, shift-on-retune, click-tune, wheel=gain) and 15e58f4 "slice-147: waterfall from Kiwi W/F feed, radio palette, dBm-aware S-meter" (KiwiSource W/F companion now default-on for stock dialect with zoom-10 view following + parse_wf_frame; session prefers source spectrum rows with 3 s fallback to local FFT; dBm header range −137..−13 marks frames; new "radio" colormap default).
+- Reviewed diffs before merging: bind/defaults safe; W/F failure non-fatal to SND (logged once, local FFT fallback after 3 s) ✓. Found framing bug: _pack_fft_frame stamped self.fft_size while W/F bodies are always 1024 bins — corrupt on any non-1024 session (e.g. live-resized 2048). Fixed to len(arr) + regression test (2048 session, 1024 view: count/body/seq assertions).
+- Gates: targeted server 62 passed; full server 887 passed/1 skipped, ruff/mypy clean; web 367 passed. E2E 19/19 live.
+- Visual: 3D RF Scope on fixture renders correctly (perspective curtains, labels, tuned marker). Heppen single connection (deleted after): WF companion open in logs; tap proves W/F drives scopes (center 14204999, rate 29297 zoom-10 span, dBm header range, count==body_bins); S-meter reads dBm path (−129.3 dBm noise ⇒ S0.0 with −73 S9 ref — honest, if unflattering); span quiet (max ≈ median+10 dB).
+
+Stage Summary:
+- Server 887+1skip full; web 367. Redeployed healthy; pushed to origin/websdr-v2.
+
+---
 Task ID: 147
 Agent: Muse Spark (build mode)
 Task: TRXdeck-comparison waterfall presentation pass.

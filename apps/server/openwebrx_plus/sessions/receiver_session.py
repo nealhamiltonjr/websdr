@@ -1182,7 +1182,9 @@ class ReceiverSession:
             # A source-supplied view is in dBm; this range marks it.
             float(DBM_MIN_DB if view else self.min_db),
             float(DBM_MAX_DB if view else self.max_db),
-            self.fft_size,
+            # Header bin count must describe THIS body: source views
+            # (Kiwi W/F) carry 1024 bins regardless of session fft_size.
+            int(arr.size),
         )
         return header + self._quantize_bins(arr)
 
