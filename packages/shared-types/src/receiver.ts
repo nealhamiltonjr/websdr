@@ -50,6 +50,12 @@ export interface ReceiverMetadata {
   gain?: number | null;
   /** Server-side DSP mode of the audio chain (ADR-002, slice-4.7). */
   dspMode?: DSPMode;
+  /** Effective bandpass cuts (Hz, mode-relative) after profile/param
+   *  resolution (slice-151). */
+  dspCuts?: { low: number; high: number };
+  /** Active AI denoiser engine name (slice-151): 'off' |
+   *  'spectral-subtraction' | 'deepfilternet3' | audio-stage name. */
+  denoiser?: string;
   /** FFT size (bins) + broadcast fps for this receiver (slice-73). */
   fftSize?: number;
   fftFps?: number;

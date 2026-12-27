@@ -143,6 +143,9 @@ function useSharedWorker() {
   const [activeDspParams, setActiveDspParams] = createSignal<
     import('../lib/api').DSPParams | undefined
   >(undefined);
+  // Slice-151: effective DSP cuts + active denoiser engine (metadata echo).
+  const [activeDspCuts, setActiveDspCuts] = createSignal<{ low: number; high: number } | undefined>(undefined);
+  const [activeDenoiser, setActiveDenoiser] = createSignal<string>('off');
   // Active receiver's FFT parameters (slice-73), echoed in metadata.
   const [activeFftSize, setActiveFftSize] = createSignal(1024);
   const [activeFftFps, setActiveFftFps] = createSignal(10);
@@ -326,6 +329,8 @@ function useSharedWorker() {
               fftFps: (env as { fftFps?: number }).fftFps,
               audioCodec: (env as { audioCodec?: 'pcm' | 'opus' }).audioCodec,
               calibration: (env as { calibration?: ReceiverMetadata['calibration'] }).calibration,
+              dspCuts: (env as { dspCuts?: ReceiverMetadata['dspCuts'] }).dspCuts,
+              denoiser: (env as { denoiser?: string }).denoiser,
               source: {
                 type: env.source.type as ReceiverMetadata['source']['type'],
                 label: env.source.label,
@@ -355,6 +360,10 @@ function useSharedWorker() {
             // Update the active receiver's dsp_params when its metadata lands.
             if (dspParamsRaw && env.receiverId === tuning().activeId) {
               setActiveDspParams(dspParamsRaw);
+            }
+            if (env.receiverId === tuning().activeId) {
+              if (meta.dspCuts) setActiveDspCuts(meta.dspCuts);
+              if (meta.denoiser) setActiveDenoiser(meta.denoiser);
             }
             if (env.receiverId === tuning().activeId) {
               const fftSizeRaw = (env as { fftSize?: number }).fftSize;
@@ -576,6 +585,8 @@ function useSharedWorker() {
     dspControlsOpen,
     setDspControlsOpen,
     activeDspParams,
+    activeDspCuts,
+    activeDenoiser,
     sendSetDSPParams,
     activeFftSize,
     activeFftFps,

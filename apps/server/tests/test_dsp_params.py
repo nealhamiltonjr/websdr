@@ -103,6 +103,18 @@ def test_dsp_params_merge_overrides_only_non_none() -> None:
     assert base.agc_enabled is True
 
 
+def test_dsp_params_merge_explicit_none_clears() -> None:
+    """Slice-151: an explicitly-sent null clears the field back to
+    mode default (model_fields_set semantics) — the old merge made
+    Wide/clear impossible once a cut was set."""
+    base = DSPParams(low_cut_hz=300.0, high_cut_hz=3000.0, squelch_db=-40.0)
+    patch = DSPParams.from_dict({"low_cut_hz": None, "squelch_db": None})
+    merged = base.merge(patch)
+    assert merged.low_cut_hz is None
+    assert merged.squelch_db is None
+    assert merged.high_cut_hz == 3000.0  # untouched
+
+
 def test_dsp_params_merge_no_changes_when_patch_all_none() -> None:
     base = DSPParams(low_cut_hz=300.0, agc_enabled=True)
     patch = DSPParams()  # all None

@@ -216,6 +216,11 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-135: session FFT ring (512) hydrates waterfall panels on
    remount — history survives tab switches instead of regrowing
    from empty (headless-verified).
+   Slice-151: DSP truthfulness — DSPParams.merge honors explicit
+   clears (Wide/Default actually work; was None=unchanged),
+   SAM/NBFM/WBFM alias onto AM/NFM/WFM profiles, protocol mode
+   labels rejected honestly (no more silent old-demod), metadata
+   echoes effective cuts + active denoiser engine.
    Slice-150: TRXdeck-style left control column — big digit
    readout with step buttons/select, band buttons (in-range),
    mode grid, filter-width presets, AGC on/off, interference

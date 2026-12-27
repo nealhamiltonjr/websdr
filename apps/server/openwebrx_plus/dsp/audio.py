@@ -138,6 +138,37 @@ _MODE_PROFILES: dict[str, _ModeProfile] = {
     ),
 }
 
+# UI mode labels that map onto a supported demod profile (slice-151).
+# Anything not resolvable here is NOT a demodulator mode (decoder
+# protocols like FT8/RTTY attach as plugins instead) and set_mode
+# rejects it honestly instead of silently keeping the old chain.
+MODE_ALIASES: dict[str, str] = {
+    "SAM": "AM",
+    "NBFM": "NFM",
+    "WBFM": "WFM",
+}
+
+
+def resolve_demod_mode(mode: str) -> str | None:
+    """Map a UI mode label to a supported demod profile name."""
+    if mode in _MODE_PROFILES:
+        return mode
+    return MODE_ALIASES.get(mode)
+
+
+def effective_cuts(mode: str, dsp_params: DSPParams | None) -> tuple[float, float]:
+    """(low_hz, high_hz) the chain will actually use for ``mode``:
+    manual DSPParams cuts win, else the mode profile defaults."""
+    profile = _MODE_PROFILES[resolve_demod_mode(mode) or "USB"]
+    low = profile.low_cut
+    high = profile.high_cut
+    if dsp_params is not None:
+        if dsp_params.low_cut_hz is not None:
+            low = float(dsp_params.low_cut_hz)
+        if dsp_params.high_cut_hz is not None:
+            high = float(dsp_params.high_cut_hz)
+    return low, high
+
 
 class AudioChain:
     """Push-in / drain-out pycsdr audio demodulation chain.

@@ -10,7 +10,7 @@ imports.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(slots=True, frozen=True)
@@ -124,6 +124,11 @@ class DSPParams:
     notch_q: float | None = None
     noise_blanker_enabled: bool | None = None
     noise_blanker_threshold: float | None = None
+    # Slice-151: fields explicitly present in the source dict (set by
+    # from_dict). merge() uses this to distinguish "clear back to
+    # mode default" (explicit None) from "unchanged" (absent key).
+    # Direct constructions leave it empty → legacy merge semantics.
+    _explicit: frozenset[str] = field(default=frozenset(), repr=False, compare=False)
 
     def to_dict(self) -> dict[str, object]:
         """Serialize for WS metadata echoes + REST responses."""
@@ -169,26 +174,42 @@ class DSPParams:
                 "noise_blanker_threshold",
             }
         }
-        return cls(**known)  # type: ignore[arg-type]
+        obj = cls(**known)  # type: ignore[arg-type]
+        obj._explicit = frozenset(known.keys())
+        return obj
 
     def merge(self, patch: DSPParams) -> DSPParams:
-        """Return a new DSPParams with non-None fields from ``patch``
-        overriding the corresponding fields on ``self``. Used by the
-        WS ``setDSPParams`` handler so partial updates don't blow away
-        previously-set values."""
+        """Merge ``patch`` onto ``self`` field-by-field (slice-151).
+
+        Patches built via from_dict carry ``_explicit`` (the keys the
+        client actually sent): those fields win — including explicit
+        ``None``, which CLEARS the field back to the mode default.
+        Previously None meant "unchanged", so there was no way to
+        unset a cut/squelch once applied (the broken Wide button).
+        Direct constructions (``_explicit`` empty) keep the legacy
+        non-None-wins semantics.
+        """
+        fs = patch._explicit
+
+        def pick(name: str):  # type: ignore[no-untyped-def]
+            if fs:
+                return getattr(patch, name) if name in fs else getattr(self, name)
+            value = getattr(patch, name)
+            return value if value is not None else getattr(self, name)
+
         return DSPParams(
-            low_cut_hz=patch.low_cut_hz if patch.low_cut_hz is not None else self.low_cut_hz,
-            high_cut_hz=patch.high_cut_hz if patch.high_cut_hz is not None else self.high_cut_hz,
-            agc_enabled=patch.agc_enabled if patch.agc_enabled is not None else self.agc_enabled,
-            squelch_db=patch.squelch_db if patch.squelch_db is not None else self.squelch_db,
-            dc_block_enabled=patch.dc_block_enabled if patch.dc_block_enabled is not None else self.dc_block_enabled,
-            deemphasis_enabled=patch.deemphasis_enabled if patch.deemphasis_enabled is not None else self.deemphasis_enabled,
-            manual_gain_db=patch.manual_gain_db if patch.manual_gain_db is not None else self.manual_gain_db,
-            notch_enabled=patch.notch_enabled if patch.notch_enabled is not None else self.notch_enabled,
-            notch_freq_hz=patch.notch_freq_hz if patch.notch_freq_hz is not None else self.notch_freq_hz,
-            notch_q=patch.notch_q if patch.notch_q is not None else self.notch_q,
-            noise_blanker_enabled=patch.noise_blanker_enabled if patch.noise_blanker_enabled is not None else self.noise_blanker_enabled,
-            noise_blanker_threshold=patch.noise_blanker_threshold if patch.noise_blanker_threshold is not None else self.noise_blanker_threshold,
+            low_cut_hz=pick("low_cut_hz"),
+            high_cut_hz=pick("high_cut_hz"),
+            agc_enabled=pick("agc_enabled"),
+            squelch_db=pick("squelch_db"),
+            dc_block_enabled=pick("dc_block_enabled"),
+            deemphasis_enabled=pick("deemphasis_enabled"),
+            manual_gain_db=pick("manual_gain_db"),
+            notch_enabled=pick("notch_enabled"),
+            notch_freq_hz=pick("notch_freq_hz"),
+            notch_q=pick("notch_q"),
+            noise_blanker_enabled=pick("noise_blanker_enabled"),
+            noise_blanker_threshold=pick("noise_blanker_threshold"),
         )
 
     @classmethod

@@ -42,6 +42,7 @@ from ..config import Settings
 from ..dsp import AIDenoiser, AIDenoiserConfig, AudioChain, DSPParams, FftChain, IQPreprocessor
 from ..dsp.ai_denoise_rust import RustAIDenoiser
 from ..dsp.ai_denoise_rust import is_available as rust_denoiser_available
+from ..dsp.audio import effective_cuts, resolve_demod_mode
 from ..dsp.opus_codec import OpusEncoder
 from ..plugins.audio_stages import SupervisedStageAdapter
 from ..plugins.base import (
@@ -218,6 +219,10 @@ class ReceiverSession:
     _ai_denoiser: AIDenoiser | RustAIDenoiser | SupervisedStageAdapter | None = field(
         default=None, init=False
     )
+    # Slice-151: which engine _ai_denoiser actually is (echoed in
+    # metadata so the UI can show ground truth): "off" |
+    # "spectral-subtraction" | "deepfilternet3" | audio-stage name.
+    _denoiser_name: str = field(default="off", init=False, repr=False)
     _hub: IqHub | None = field(default=None, init=False)
     _decoders: dict[str, _DecoderAttachment] = field(default_factory=dict, init=False)
     # Serializes chain swaps (set_mode / set_dsp_mode / stop) against the
@@ -270,6 +275,14 @@ class ReceiverSession:
             min_db=self.min_db,
             max_db=self.max_db,
         )
+
+    def denoiser_name(self) -> str:
+        """Active AI denoiser engine for metadata echo (slice-151)."""
+        return self._denoiser_name if self._ai_denoiser is not None else "off"
+
+    def effective_dsp_cuts(self) -> tuple[float, float]:
+        """(low_hz, high_hz) the audio chain will actually use."""
+        return effective_cuts(self.mode, self.dsp_params)
 
     def calibration(self) -> dict[str, Any]:
         """Effective level-calibration profile for this session's source."""
@@ -402,7 +415,11 @@ class ReceiverSession:
         It's OFF for raw (no processing) and ai (denoiser only, no conditioning).
         """
         return AudioChain(
-            mode=self.mode,  # type: ignore[arg-type]
+            # Slice-151: alias SAM/NBFM/WBFM onto supported profiles;
+            # unresolvable labels (decoder protocols) fall back to
+            # USB here — set_mode rejects them before rebuild, so
+            # this only guards spawn-time defaults.
+            mode=resolve_demod_mode(self.mode) or "USB",  # type: ignore[arg-type]
             input_rate=self.sample_rate,
             output_rate=AUDIO_SAMPLE_RATE,
             channel_offset_hz=0.0,
@@ -845,19 +862,32 @@ class ReceiverSession:
             await set_remote_mode(mode)
             self.mode = mode
             return True
-        if mode != self.mode:
-            log.info(
-                "setMode",
+        # Slice-151: validate BEFORE mutating — previously an
+        # unsupported label (FT8, SAM, …) was stored and then the
+        # chain rebuild raised, leaving metadata claiming the new
+        # mode while the old demodulator kept running ("modes do
+        # nothing"). Reject honestly; the WS handler still reports
+        # same-mode re-clicks as applied (idempotent True below).
+        if resolve_demod_mode(mode) is None:
+            log.warning(
+                "setMode rejected: not a demodulator mode",
                 receiver_id=self.receiver_id,
-                old=self.mode,
-                new=mode,
+                mode=mode,
             )
-            self.mode = mode
-            # Rebuild the demodulator for the new mode (display sessions
-            # return above; only IQ sessions have a local chain).
-            await self._rebuild_audio_chain()
+            return False
+        if mode == self.mode:
             return True
-        return False
+        log.info(
+            "setMode",
+            receiver_id=self.receiver_id,
+            old=self.mode,
+            new=mode,
+        )
+        self.mode = mode
+        # Rebuild the demodulator for the new mode (display sessions
+        # return above; only IQ sessions have a local chain).
+        await self._rebuild_audio_chain()
+        return True
 
     # ------------------------------------------------------------------
     # Gain + DSP mode controls (slice-4.7 — de-stubbed setGain/setDSPMode)
@@ -942,6 +972,7 @@ class ReceiverSession:
                         try:
                             stage = audio_stage_registry.create(stage_name)
                             self._ai_denoiser = SupervisedStageAdapter(stage, self.receiver_id)
+                            self._denoiser_name = stage_name
                             log.info("ai denoiser: audio-stage plugin", stage=stage_name)
                         except Exception as exc:  # noqa: BLE001
                             log.warning(
@@ -960,6 +991,7 @@ class ReceiverSession:
                     elif rust_denoiser_available() and _deepfilternet_enabled():
                         try:
                             self._ai_denoiser = RustAIDenoiser(frame_size=480)
+                            self._denoiser_name = "deepfilternet3"
                             log.info("ai denoiser: rust DeepFilterNet3 (native)")
                         except Exception as exc:  # noqa: BLE001 — fall back, don't fail the mode switch
                             log.warning(
@@ -969,10 +1001,12 @@ class ReceiverSession:
                             self._ai_denoiser = AIDenoiser(
                                 config=AIDenoiserConfig(sample_rate=AUDIO_SAMPLE_RATE)
                             )
+                            self._denoiser_name = "spectral-subtraction"
                     else:
                         self._ai_denoiser = AIDenoiser(
                             config=AIDenoiserConfig(sample_rate=AUDIO_SAMPLE_RATE)
                         )
+                        self._denoiser_name = "spectral-subtraction"
                         log.info("ai denoiser: numpy (fallback)")
                 else:
                     self._ai_denoiser.reset()
@@ -985,6 +1019,7 @@ class ReceiverSession:
                     if callable(close):
                         close()  # supervisor detach accounting (slice-89)
                     self._ai_denoiser = None
+                    self._denoiser_name = "off"
             await self._rebuild_audio_chain()
             return True, ""
         return True, ""

@@ -373,6 +373,36 @@ class TestSessionDspMode:
         finally:
             await _drain_sessions("rx-mode-rebuild")
 
+    async def test_set_mode_aliases_and_rejects_protocols(self) -> None:
+        """Slice-151: SAM/NBFM/WBFM alias onto supported profiles;
+        protocol labels (FT8) are rejected WITHOUT mutating
+        session.mode (previously: label set, rebuild raised, old
+        demod kept running while UI claimed the new mode)."""
+        session = create_session(
+            receiver_id="rx-mode-alias",
+            source_type="simulated",
+            source_kwargs={"realtime": False},
+        )
+        try:
+            await session.start()
+            assert await session.set_mode("WBFM") is True
+            assert session.mode == "WBFM"
+            assert session._audio_chain is not None
+            assert session._audio_chain.mode == "WFM"
+            assert await session.set_mode("SAM") is True
+            assert session._audio_chain.mode == "AM"
+            # Re-clicking the same mode is an idempotent success.
+            assert await session.set_mode("SAM") is True
+            # Protocol label: rejected, mode + chain untouched.
+            assert await session.set_mode("FT8") is False
+            assert session.mode == "SAM"
+            assert session._audio_chain.mode == "AM"
+            # Effective cuts follow profile + manual overrides.
+            low, high = session.effective_dsp_cuts()
+            assert (low, high) == (-5000.0, 5000.0)
+        finally:
+            await _drain_sessions("rx-mode-alias")
+
 
 # ---------------------------------------------------------------------------
 # rtl_tcp runtime gain over the wire

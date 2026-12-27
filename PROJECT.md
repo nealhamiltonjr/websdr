@@ -413,6 +413,9 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
 - [x] Waterfall clarity pass 2026-12-26 (slice-132): float history
   + remap-through-range (seam eliminated), floor-anchored
   AutoRanger, row blending. Headless-verified vs reference look.
+- [x] DSP truthfulness fixes 2026-12-27 (slice-151): merge
+  explicit-clear, mode aliases + honest rejection, metadata
+  cuts/denoiser echoes.
 - [x] Left control panel (TRXdeck layout) 2026-12-27
   (slice-150): readout/steps/bands/modes/filter/AGC/
   interference/audio/bookmarks/share — all wired live.

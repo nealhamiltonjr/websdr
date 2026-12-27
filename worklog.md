@@ -2291,6 +2291,16 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 151
+Agent: Muse Spark (build mode)
+Task: DSP truthfulness — merge clears, mode aliases/rejection, metadata echoes.
+
+Work Log:
+- User report: filters/modes seem to do nothing, can't clean audio. Root causes found in code: (1) DSPParams.merge treated None as "unchanged" so Wide/clear/squelch-off could never unset a value (DSPParams is a slots dataclass — no model_fields_set; implemented explicit-key tracking in from_dict instead, legacy semantics for direct constructions); (2) symmetric filter presets are wrong for SSB (admit mirrored sideband) — UI fix follows in 152; (3) AudioChain supports only USB/LSB/CW/AM/NFM/WFM and set_mode stored the label before rebuild raised — metadata claimed FT8 while the old demod ran.
+- Fixes: merge honors explicit clears; MODE_ALIASES SAM→AM/NBFM→NFM/WBFM→WFM + resolve_demod_mode/effective_cuts helpers in dsp/audio.py; set_mode validates before mutating, returns False for protocol labels (WS handler now sends an honest error frame), idempotent True for same-mode; _build_audio_chain resolves aliases; denoiser engine tracked (_denoiser_name: off/spectral-subtraction/deepfilternet3/plugin) and echoed with effective cuts in metadata (shared-types + main.tsx plumbing + activeDspCuts/activeDenoiser signals).
+- Tests: merge explicit-clear, alias chain modes, FT8 rejection leaves mode/chain untouched, effective cuts. Ruff/mypy clean (import-order fix), targeted suites green.
+
+---
 Task ID: 150
 Agent: Muse Spark (build mode)
 Task: TRXdeck-style left control panel surfacing existing capabilities.

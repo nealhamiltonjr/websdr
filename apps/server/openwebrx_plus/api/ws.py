@@ -134,6 +134,13 @@ def register_websocket_routes(app: FastAPI) -> None:
                                     # the current state (vs. just the optimistic
                                     # local value).
                                     "dspParams": dsp_params,
+                                # Slice-151: effective filter cuts + active
+                                # denoiser engine (UI ground truth).
+                                "dspCuts": {
+                                    "low": session.effective_dsp_cuts()[0],
+                                    "high": session.effective_dsp_cuts()[1],
+                                },
+                                "denoiser": session.denoiser_name(),
                                 "fftSize": session.fft_size,
                                 "fftFps": session.fft_fps,
                                 "audioCodec": session.audio_codec,
@@ -177,7 +184,23 @@ def register_websocket_routes(app: FastAPI) -> None:
                     elif cmd == "setMode":
                         new_mode = str(data.get("value", ""))
                         if new_mode:
-                            await session.set_mode(new_mode)
+                            applied = await session.set_mode(new_mode)
+                            if not applied:
+                                # Slice-151: honest refusal (e.g. decoder
+                                # protocol labels) instead of silent no-op.
+                                await websocket.send_text(
+                                    json.dumps(
+                                        {
+                                            "type": "error",
+                                            "command": "setMode",
+                                            "receiverId": receiver_id,
+                                            "message": (
+                                                f"mode {new_mode!r} is not a demodulator mode; "
+                                                "use the decoder controls for protocol modes"
+                                            ),
+                                        }
+                                    )
+                                )
                     elif cmd == "setGain":
                         # "auto" (or null) → AGC / unit gain; a number → dB.
                         raw_gain = data.get("value")
