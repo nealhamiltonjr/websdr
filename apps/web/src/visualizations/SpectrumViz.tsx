@@ -126,6 +126,7 @@ function SpectrumViz(props: VizProps): import('solid-js').JSX.Element {
           : passbandAround(meta.mode, meta.frequency);
       },
       getTunedHz: () => session.getCurrentMetadata()?.frequency ?? null,
+      getMode: () => session.getCurrentMetadata()?.mode,
       onTune: (hz) => requestTune(props.receiverId, hz),
       onCuts: (lo, hi) => {
         const f = session.getCurrentMetadata()?.frequency;

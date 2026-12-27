@@ -257,6 +257,8 @@ function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
       getTunedHz: () =>
         receiverRegistry.getOrCreate(props.receiverId).getCurrentMetadata()
           ?.frequency ?? null,
+      getMode: () =>
+        receiverRegistry.getOrCreate(props.receiverId).getCurrentMetadata()?.mode,
       onTune: (hz) => requestTune(props.receiverId, hz),
       onCuts: (lo, hi) => {
         const f = receiverRegistry

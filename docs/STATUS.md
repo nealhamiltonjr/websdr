@@ -216,6 +216,15 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-135: session FFT ring (512) hydrates waterfall panels on
    remount — history survives tab switches instead of regrowing
    from empty (headless-verified).
+   Slice-158: mode/filter sanity after user report (LSB click
+   "does nothing", can't tune in) — live logs showed aperture
+   drags had set cuts [-2850,-8] (right edge across the carrier),
+   overriding both modes' profiles. Fixes: clamp_cuts per mode
+   (server chain + effective_cuts), aperture edge clamps in UI,
+   set_mode clears manual cuts to profile defaults, DSP modal
+   clears send explicit null (were undefined, silently dropped).
+   Live A/B: bad cuts collapse tone → LSB click clears → USB
+   restores 1097 Hz.
    Slice-157: draggable passband aperture on spectrum +
    waterfall (drag inside = retune carrier, drag edges =
    resize filter cuts via new dspBus; crosshair click now

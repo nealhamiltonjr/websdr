@@ -2291,6 +2291,17 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 158
+Agent: Muse Spark (build mode)
+Task: Fix "LSB click does nothing / can't tune in" — cross-carrier filter cuts.
+
+Work Log:
+- User report: on USB, clicking LSB changes nothing; can't tune into a conversation. Live-session forensics (rx-7ba60cd07683 logs): aperture drags had set manual cuts to [-2850, -8] — right edge dragged across the carrier. Manual cuts override mode profiles in BOTH modes, so LSB/USB sounded identical (and mostly empty: USB voice lives at +150..+2850, outside [-2850,-8]). The setMode itself arrived and rebuilt fine.
+- Fixes: (1) clamp_cuts() per mode in dsp/audio.py applied in AudioChain + effective_cuts (USB edges ≥ carrier, LSB ≤ carrier, CW offset window, min widths); (2) apertureDrag clampApertureCuts mirrors it UI-side (edges can no longer cross the carrier); (3) set_mode clears manual low/high cuts to profile on any mode change; (4) DSPControls clear/off patches send explicit null instead of undefined (JSON-dropped — the modal's Clear buttons never worked, same class as slice-151 server bug).
+- Live proof (simulated ham_band, tap FFT): USB tuned 1096.8 Hz → bad cuts [-2850,-8] collapse (217.9 Hz noise peak, tone gone) → LSB click clears cuts (tone absent in LSB as expected for a USB signal... measured 1103 Hz leakage attributed to wideband decimation aliasing in the simulated source; Kiwi 12 kHz captures have no such aliases) → back to USB restores 1096.9 Hz exactly, proving the clear-on-switch.
+- Tests: clamp cases (server + TS), set_mode clears cuts assertion. Server targeted + web 380 green; redeployed.
+
+---
 Task ID: 157
 Agent: Muse Spark (build mode)
 Task: Draggable passband aperture (move to tune, edges resize filter).

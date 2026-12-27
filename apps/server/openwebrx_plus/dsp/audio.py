@@ -156,9 +156,33 @@ def resolve_demod_mode(mode: str) -> str | None:
     return MODE_ALIASES.get(mode)
 
 
+def clamp_cuts(mode: str, low: float, high: float) -> tuple[float, float]:
+    """Clamp channel cuts to values physically meaningful for the
+    mode (slice-158). Aperture edge drags (and the DSP modal's free
+    sliders) could push USB's high cut below the carrier — passing
+    only the mirrored sideband, garbling audio in EVERY mode.
+    USB cuts live above the carrier, LSB below, CW in its offset
+    window; AM/FM families keep a valid ordering around DC."""
+    resolved = resolve_demod_mode(mode) or "USB"
+    if resolved == "USB":
+        low = max(low, 0.0)
+        high = max(high, low + 300.0)
+    elif resolved == "LSB":
+        high = min(high, 0.0)
+        low = min(low, high - 300.0)
+    elif resolved == "CW":
+        low = max(low, 100.0)
+        high = max(high, low + 200.0)
+    elif high - low < 300.0:
+        mid = (low + high) / 2.0
+        low, high = mid - 150.0, mid + 150.0
+    return low, high
+
+
 def effective_cuts(mode: str, dsp_params: DSPParams | None) -> tuple[float, float]:
     """(low_hz, high_hz) the chain will actually use for ``mode``:
-    manual DSPParams cuts win, else the mode profile defaults."""
+    manual DSPParams cuts win, else the mode profile defaults;
+    either way the result is clamped sane for the mode."""
     profile = _MODE_PROFILES[resolve_demod_mode(mode) or "USB"]
     low = profile.low_cut
     high = profile.high_cut
@@ -167,7 +191,7 @@ def effective_cuts(mode: str, dsp_params: DSPParams | None) -> tuple[float, floa
             low = float(dsp_params.low_cut_hz)
         if dsp_params.high_cut_hz is not None:
             high = float(dsp_params.high_cut_hz)
-    return low, high
+    return clamp_cuts(mode, low, high)
 
 
 class AudioChain:
@@ -258,10 +282,12 @@ class AudioChain:
 
         # Bandpass cuts, normalized against the CHANNEL rate (post-decimation).
         # Slice-5.2: DSPParams overrides the mode profile's defaults.
+        # Slice-158: clamped sane for the mode (no cross-carrier windows).
         manual_low = self.dsp_params.low_cut_hz
         manual_high = self.dsp_params.high_cut_hz
         low_cut = manual_low if manual_low is not None else profile.low_cut
         high_cut = manual_high if manual_high is not None else profile.high_cut
+        low_cut, high_cut = clamp_cuts(mode, low_cut, high_cut)
         low = low_cut / self.channel_rate
         high = high_cut / self.channel_rate
 

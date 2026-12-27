@@ -413,6 +413,9 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
 - [x] Waterfall clarity pass 2026-12-26 (slice-132): float history
   + remap-through-range (seam eliminated), floor-anchored
   AutoRanger, row blending. Headless-verified vs reference look.
+- [x] Mode/filter sanity clamps 2026-12-27 (slice-158):
+  cross-carrier cuts clamped per mode, mode-switch clears
+  manual cuts, DSP modal clears send null.
 - [x] Draggable passband aperture 2026-12-27 (slice-157):
   drag to tune, drag edges to resize filter; overlay quad
   offset bug fixed.

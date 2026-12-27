@@ -400,6 +400,23 @@ class TestSessionDspMode:
             # Effective cuts follow profile + manual overrides.
             low, high = session.effective_dsp_cuts()
             assert (low, high) == (-5000.0, 5000.0)
+            # Slice-158: poisoned manual cuts (right edge dragged
+            # across the carrier) clamp sane per mode, and a mode
+            # switch clears them back to the profile.
+            from openwebrx_plus.dsp.audio import effective_cuts as _eff
+            from openwebrx_plus.dsp.types import DSPParams as _P
+
+            assert _eff("USB", _P.from_dict({"low_cut_hz": -2850.0, "high_cut_hz": -8.0})) == (
+                0.0,
+                300.0,
+            )
+            await session.set_dsp_params(
+                _P.from_dict({"low_cut_hz": -2850.0, "high_cut_hz": -8.0})
+            )
+            assert await session.set_mode("LSB") is True
+            assert session.dsp_params.low_cut_hz is None
+            assert session.dsp_params.high_cut_hz is None
+            assert session.effective_dsp_cuts() == (-2850.0, -150.0)
         finally:
             await _drain_sessions("rx-mode-alias")
 

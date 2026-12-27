@@ -43,6 +43,36 @@ export function apertureHit(
   return null;
 }
 
+/** Clamp absolute edges to values meaningful for the mode
+ *  (slice-158): USB edges stay at/above the carrier, LSB at/below,
+ *  CW in its offset window; minimum width always enforced. Mirrors
+ *  the server-side clamp_cuts in dsp/audio.py. */
+export function clampApertureCuts(
+  mode: string | undefined | null,
+  tunedHz: number,
+  loHz: number,
+  hiHz: number,
+): readonly [number, number] {
+  const m = (mode ?? '').toUpperCase();
+  let lo = loHz;
+  let hi = hiHz;
+  if (m === 'USB') {
+    lo = Math.max(tunedHz, lo);
+    hi = Math.max(hi, lo + MIN_WIDTH_HZ);
+  } else if (m === 'LSB') {
+    hi = Math.min(tunedHz, hi);
+    lo = Math.min(lo, hi - MIN_WIDTH_HZ);
+  } else if (m === 'CW') {
+    lo = Math.max(tunedHz + 100, lo);
+    hi = Math.max(hi, lo + 200);
+  } else if (hi - lo < MIN_WIDTH_HZ) {
+    const mid = (lo + hi) / 2;
+    lo = mid - MIN_WIDTH_HZ / 2;
+    hi = mid + MIN_WIDTH_HZ / 2;
+  }
+  return [lo, hi] as const;
+}
+
 export interface ApertureHost {
   /** Visible axis (zoom-aware), or null before frames land. */
   getAxis: () => FreqAxis | null;
@@ -50,6 +80,8 @@ export interface ApertureHost {
   getPassband: () => readonly [number, number] | null;
   /** Currently tuned (carrier) frequency Hz, or null. */
   getTunedHz: () => number | null;
+  /** Demod mode label for edge clamping (slice-158). */
+  getMode?: () => string | undefined;
   onTune: (hz: number) => void;
   /** New absolute passband edges after an edge drag. */
   onCuts: (loHz: number, hiHz: number) => void;
@@ -125,19 +157,23 @@ export function attachApertureDrag(
     if (drag.kind === 'move') {
       host.onTune(Math.round(drag.startTuned + (hz - drag.startHz)));
     } else if (drag.kind === 'left') {
-      const lo = Math.max(
+      const rawLo = Math.max(
         drag.startTuned - MAX_EDGE_OFFSET_HZ,
         Math.min(hz, drag.hiHz - MIN_WIDTH_HZ),
       );
+      const [lo, hi] = clampApertureCuts(host.getMode?.(), drag.startTuned, rawLo, drag.hiHz);
       drag.loHz = lo;
-      host.onCuts(lo, drag.hiHz);
+      drag.hiHz = hi;
+      host.onCuts(lo, hi);
     } else {
-      const hi = Math.min(
+      const rawHi = Math.min(
         drag.startTuned + MAX_EDGE_OFFSET_HZ,
         Math.max(hz, drag.loHz + MIN_WIDTH_HZ),
       );
+      const [lo, hi] = clampApertureCuts(host.getMode?.(), drag.startTuned, drag.loHz, rawHi);
+      drag.loHz = lo;
       drag.hiHz = hi;
-      host.onCuts(drag.loHz, hi);
+      host.onCuts(lo, hi);
     }
   };
 
@@ -148,17 +184,19 @@ export function attachApertureDrag(
       if (drag.kind === 'move') {
         host.onTune(Math.round(drag.startTuned + (hz - drag.startHz)));
       } else if (drag.kind === 'left') {
-        const lo = Math.max(
+        const rawLo = Math.max(
           drag.startTuned - MAX_EDGE_OFFSET_HZ,
           Math.min(hz, drag.hiHz - MIN_WIDTH_HZ),
         );
-        host.onCuts(lo, drag.hiHz);
+        const [lo, hi] = clampApertureCuts(host.getMode?.(), drag.startTuned, rawLo, drag.hiHz);
+        host.onCuts(lo, hi);
       } else {
-        const hi = Math.min(
+        const rawHi = Math.min(
           drag.startTuned + MAX_EDGE_OFFSET_HZ,
           Math.max(hz, drag.loHz + MIN_WIDTH_HZ),
         );
-        host.onCuts(drag.loHz, hi);
+        const [lo, hi] = clampApertureCuts(host.getMode?.(), drag.startTuned, drag.loHz, rawHi);
+        host.onCuts(lo, hi);
       }
     }
     drag = null;

@@ -927,6 +927,15 @@ class ReceiverSession:
             new=mode,
         )
         self.mode = mode
+        # Slice-158: a mode switch restores the mode's profile filter
+        # — manual cuts are usually patched for the OLD sideband
+        # (e.g. USB aperture edges dragged across the carrier) and
+        # would otherwise override the new mode's cuts verbatim,
+        # making USB↔LSB clicks inaudible. Explicit-null merge
+        # clears them (slice-151 semantics).
+        self.dsp_params = self.dsp_params.merge(
+            DSPParams.from_dict({"low_cut_hz": None, "high_cut_hz": None})
+        )
         # Rebuild the demodulator for the new mode (display sessions
         # return above; only IQ sessions have a local chain).
         await self._rebuild_audio_chain()

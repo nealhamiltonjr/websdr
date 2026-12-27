@@ -107,13 +107,15 @@ export function DSPControls(props: DSPControlsProps): JSX.Element {
 
   // Patch senders — each one sends just the changed field(s) so the
   // backend's merge doesn't blow away other state.
+  // Slice-158: clears must send explicit null — undefined is dropped
+  // by JSON.stringify and the server merge keeps the old value.
   const patchLowCut = (v: number | null) => {
     setLowCutHz(v);
-    props.onPatch({ low_cut_hz: v ?? undefined });
+    props.onPatch({ low_cut_hz: v ?? null });
   };
   const patchHighCut = (v: number | null) => {
     setHighCutHz(v);
-    props.onPatch({ high_cut_hz: v ?? undefined });
+    props.onPatch({ high_cut_hz: v ?? null });
   };
   const patchAgc = (v: boolean) => {
     setAgcEnabled(v);
@@ -121,7 +123,7 @@ export function DSPControls(props: DSPControlsProps): JSX.Element {
   };
   const patchSquelch = (on: boolean) => {
     setSquelchOn(on);
-    props.onPatch({ squelch_db: on ? squelchDb() ?? -40 : undefined });
+    props.onPatch({ squelch_db: on ? squelchDb() ?? -40 : null });
   };
   const patchSquelchDb = (v: number) => {
     setSquelchDb(v);
@@ -137,7 +139,7 @@ export function DSPControls(props: DSPControlsProps): JSX.Element {
   };
   const patchManualGain = (on: boolean) => {
     setManualGainOn(on);
-    props.onPatch({ manual_gain_db: on ? manualGainDb() ?? 6 : undefined });
+    props.onPatch({ manual_gain_db: on ? manualGainDb() ?? 6 : null });
   };
   const patchManualGainDb = (v: number) => {
     setManualGainDb(v);
