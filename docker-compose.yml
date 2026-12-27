@@ -16,6 +16,9 @@ services:
       - OPENWEBRX_HOST=0.0.0.0
       - OPENWEBRX_PORT=8073
       - OPENWEBRX_TIER=prod
+      # Slice-153: promote DeepFilterNet3 over the numpy denoiser in
+      # ai/cascade DSP modes (measured better at low input SNR).
+      - OPENWEBRX_DSP__ENABLE_DEEPFILTERNET=1
       - OPENWEBRX_DEFAULT_SOURCE_TYPE=file
       # Slice-118: recordings_dir/database_url defaults are relative to
       # the /app/server workdir (container-local — wiped on recreate).

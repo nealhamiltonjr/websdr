@@ -413,6 +413,8 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
 - [x] Waterfall clarity pass 2026-12-26 (slice-132): float history
   + remap-through-range (seam eliminated), floor-anchored
   AutoRanger, row blending. Headless-verified vs reference look.
+- [x] AI visibility + DeepFilterNet3 on 2026-12-27 (slice-153):
+  compose promotion, RNNoise toggle, engine status from metadata.
 - [x] Mode-aware filter width 2026-12-27 (slice-152): anchored
   slider/presets, working Default, spectrum passband rect.
 - [x] DSP truthfulness fixes 2026-12-27 (slice-151): merge

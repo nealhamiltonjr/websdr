@@ -216,6 +216,12 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-135: session FFT ring (512) hydrates waterfall panels on
    remount — history survives tab switches instead of regrowing
    from empty (headless-verified).
+   Slice-153: AI made visible + DeepFilterNet3 enabled —
+   compose OPENWEBRX_DSP__ENABLE_DEEPFILTERNET=1 (ai/cascade now
+   run the Rust DFN3 instead of numpy spectral subtraction),
+   RNNoise browser toggle wired in the interference section
+   (API existed with no UI), active engine shown from metadata.
+   Live A/B: DFN engaged (log), tap RMS 2259→697 classic→cascade.
    Slice-152: mode-aware filter width — control-panel width
    slider + presets anchored per mode (USB 150…150+W etc.),
    working Default (explicit-null clear), spectrum passband

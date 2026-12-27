@@ -48,6 +48,10 @@ export interface ControlPanelProps {
   dspCuts?: { low: number; high: number };
   /** Active server denoiser engine name (slice-151 metadata echo). */
   denoiser?: string;
+  /** Browser RNNoise state + toggle (slice-153; resolves false when
+   *  the WASM module is unavailable in this browser/build). */
+  rnnoiseOn?: boolean;
+  onToggleRNNoise?: () => Promise<boolean>;
   connectionState: string | null;
   sourceLabel: string;
   sourceEndpoint: string | null;
@@ -96,6 +100,7 @@ export function ControlPanel(props: ControlPanelProps): JSX.Element {
   const [recordError, setRecordError] = createSignal('');
   const [bookmarks, setBookmarks] = createSignal<Bookmark[]>(loadBookmarks());
   const [copied, setCopied] = createSignal(false);
+  const [rnnoiseError, setRnnoiseError] = createSignal('');
 
   createEffect(() => {
     setFreqText(formatHz(props.frequency, 'mhz'));
@@ -423,6 +428,28 @@ export function ControlPanel(props: ControlPanelProps): JSX.Element {
               </For>
             </div>
           </div>
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-mono text-[10px] text-base-400">
+              Browser denoise (RNNoise)
+            </span>
+            <button
+              type="button"
+              class={props.rnnoiseOn ? btnActive : btn}
+              title="RNNoise in your browser (runs on the decoded audio, stacks with server AI modes)"
+              onClick={async () => {
+                setRnnoiseError('');
+                const ok = (await props.onToggleRNNoise?.()) ?? false;
+                if (!ok && !props.rnnoiseOn) {
+                  setRnnoiseError('RNNoise unavailable in this browser/build');
+                }
+              }}
+            >
+              {props.rnnoiseOn ? 'RNNoise on' : 'RNNoise off'}
+            </button>
+          </div>
+          <Show when={rnnoiseError()}>
+            <div class="font-mono text-[10px] text-rose-400">{rnnoiseError()}</div>
+          </Show>
           <label class="flex items-center gap-2 font-mono text-[11px] text-base-200">
             <input
               type="checkbox"

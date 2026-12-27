@@ -808,6 +808,14 @@ export function MainRoute() {
             dspParams={activeDspParams()}
             dspCuts={activeDspCuts()}
             denoiser={activeDenoiser()}
+            rnnoiseOn={audioPlayer.clientDenoiseEnabled()}
+            onToggleRNNoise={async () => {
+              if (audioPlayer.clientDenoiseEnabled()) {
+                audioPlayer.disableClientDenoise();
+                return true;
+              }
+              return audioPlayer.enableClientDenoise();
+            }}
             connectionState={
               receiverInfos().find((r) => r.receiver_id === tuning().activeId)?.connection
                 ?.state ?? null

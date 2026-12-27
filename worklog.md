@@ -2291,6 +2291,16 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 153
+Agent: Muse Spark (build mode)
+Task: AI visibility — DeepFilterNet3 promotion + RNNoise toggle.
+
+Work Log:
+- User couldn't find the AI/neural parts: NR1/NR2 mapped to numpy Stage-2a only (DFN gated off by default, no compose env), RNNoise browser API (AudioPlayer.enableClientDenoise) had no UI toggle anywhere, and no surface showed which engine was active.
+- Fixes: compose sets OPENWEBRX_DSP__ENABLE_DEEPFILTERNET=1 (ai/cascade now construct RustAIDenoiser; slice-151 metadata echoes the engine name); ControlPanel interference section gains an RNNoise toggle wired to the AudioPlayer API with unavailable-state error text; NR buttons keep honest titles.
+- Live A/B proof on rx-default via debug audio tap: classic tap RMS 2258.9 vs cascade (DFN3) 696.5 (−10.2 dB), server log "ai denoiser: rust DeepFilterNet3 (native)". (First A/B script hung on a wait-for-idle drain against the 10 fps frame flood — killed and fixed with a deadline drain.)
+
+---
 Task ID: 152
 Agent: Muse Spark (build mode)
 Task: Mode-aware filter width UI + spectrum passband from effective cuts.
