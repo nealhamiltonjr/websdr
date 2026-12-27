@@ -172,10 +172,15 @@ export class OverlayRenderer {
 
     // Upload + draw each quad sequentially (verts were packed in this order).
     // dstByteOffset is in BYTES: 2 floats (8 bytes) per vertex.
+    // Slice-157 fix: the attrib pointer must ALSO offset per quad —
+    // without it every quad drew the FIRST quad's vertices (the
+    // cursor line silently rode on the tuned marker for years; the
+    // new passband quad made it obvious as a solid amber block).
     let byteOffset = 0;
     for (const q of quads) {
       gl.uniform4fv(this.uColorLoc, q.color as Float32List);
       gl.bufferSubData(gl.ARRAY_BUFFER, byteOffset, this.verts, byteOffset / 4, q.n * 2);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, byteOffset);
       gl.drawArrays(gl.TRIANGLES, 0, q.n);
       byteOffset += q.n * 2 * 4;
     }

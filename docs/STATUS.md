@@ -216,6 +216,14 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-135: session FFT ring (512) hydrates waterfall panels on
    remount — history survives tab switches instead of regrowing
    from empty (headless-verified).
+   Slice-157: draggable passband aperture on spectrum +
+   waterfall (drag inside = retune carrier, drag edges =
+   resize filter cuts via new dspBus; crosshair click now
+   suppressed after drags). Includes latent OverlayRenderer
+   fix: per-quad attrib offset (cursor secretly rode the tuned
+   marker; passband rendered solid amber). Verified on
+   heppen.be: edge 2.7→4.5 kHz with freq untouched, centre
+   −1117 Hz exact for −50 px.
    Slice-156: off-frequency demod bug fix — legacy (file/
    simulated) tunes relabelled the centre but never rebuilt the
    audio chain or applied the Shift offset, so audio stayed at

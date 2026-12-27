@@ -114,9 +114,22 @@ export function attachCrosshair(opts: CrosshairOptions): () => void {
     apply(null);
   };
 
+  // Slice-157: a click that followed a drag (aperture drag, pan)
+  // must not also tune — the pointer already expressed intent.
+  let downPos: { x: number; y: number } | null = null;
+  const onMouseDown = (ev: MouseEvent) => {
+    downPos = { x: ev.offsetX, y: ev.offsetY };
+  };
+
   const onClick = (ev: MouseEvent) => {
     // Slice-138: modified clicks belong to view pan/zoom gestures.
     if (ev.shiftKey || ev.altKey || ev.metaKey) return;
+    if (
+      downPos &&
+      Math.hypot(ev.offsetX - downPos.x, ev.offsetY - downPos.y) > 4
+    ) {
+      return;
+    }
     const axis = renderer.getAxis();
     if (!axis) return;
     const frac = canvas.clientWidth > 0 ? ev.offsetX / canvas.clientWidth : 0.5;
@@ -124,6 +137,7 @@ export function attachCrosshair(opts: CrosshairOptions): () => void {
     requestTune(session.id, hz);
   };
 
+  canvas.addEventListener('mousedown', onMouseDown);
   canvas.addEventListener('mousemove', onMouseMove);
   canvas.addEventListener('mouseleave', onMouseLeave);
   canvas.addEventListener('click', onClick);
@@ -150,6 +164,7 @@ export function attachCrosshair(opts: CrosshairOptions): () => void {
 
   return () => {
     disposed = true;
+    canvas.removeEventListener('mousedown', onMouseDown);
     canvas.removeEventListener('mousemove', onMouseMove);
     canvas.removeEventListener('mouseleave', onMouseLeave);
     canvas.removeEventListener('click', onClick);

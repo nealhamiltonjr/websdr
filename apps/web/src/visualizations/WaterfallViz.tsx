@@ -21,6 +21,9 @@ import type { VizOverlays } from '../lib/webgl2/overlay';
 import { attachCrosshair } from './crosshair';
 import type { FreqAxis } from './freqAxis';
 import { getWheelStepHz } from '../lib/controlPanelModel';
+import { requestDSPPatch } from '../sessions/dspBus';
+import { attachApertureDrag } from './apertureDrag';
+import { passbandAround } from './freqAxis';
 import { requestTune } from '../sessions/tuneBus';
 import { BAND_SEGMENTS, placeSegments } from '../lib/bandplan';
 import {
@@ -234,6 +237,39 @@ function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
       },
     });
     onCleanup(() => detachView());
+    // Slice-157: draggable passband aperture (move = retune,
+    // edges = filter width), same host shape as the spectrum.
+    const detachAperture = attachApertureDrag(canvasRef, {
+      getAxis: () => {
+        const ax = axisSignal();
+        return ax ? visibleAxis(ax, viewSignal()) : null;
+      },
+      getPassband: () => {
+        if (!(userSettings()?.display.show_passband_overlay ?? true)) return null;
+        const meta = receiverRegistry
+          .getOrCreate(props.receiverId)
+          .getCurrentMetadata();
+        if (!meta) return null;
+        return meta.dspCuts
+          ? ([meta.frequency + meta.dspCuts.low, meta.frequency + meta.dspCuts.high] as const)
+          : passbandAround(meta.mode, meta.frequency);
+      },
+      getTunedHz: () =>
+        receiverRegistry.getOrCreate(props.receiverId).getCurrentMetadata()
+          ?.frequency ?? null,
+      onTune: (hz) => requestTune(props.receiverId, hz),
+      onCuts: (lo, hi) => {
+        const f = receiverRegistry
+          .getOrCreate(props.receiverId)
+          .getCurrentMetadata()?.frequency;
+        if (f == null) return;
+        requestDSPPatch(props.receiverId, {
+          low_cut_hz: Math.round(lo - f),
+          high_cut_hz: Math.round(hi - f),
+        });
+      },
+    });
+    onCleanup(() => detachAperture());
   });
 
   onCleanup(() => {
@@ -244,7 +280,7 @@ function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
   return (
     <div
       class="relative h-full w-full bg-base-950"
-      title="Wheel: fine-tune · Ctrl+wheel: zoom · Shift-drag: pan · Double-click: reset view · Click: tune"
+      title="Wheel: fine-tune · Ctrl+wheel: zoom · Shift-drag: pan · Drag passband: tune/resize filter · Double-click: reset view · Click: tune"
     >
       <canvas ref={canvasRef} class="viz-canvas" />
       <div

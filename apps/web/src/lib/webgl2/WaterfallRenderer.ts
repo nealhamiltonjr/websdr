@@ -601,8 +601,15 @@ export class WaterfallRenderer {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     // Crosshair / tuned-marker overlays (slice-4.6) — visible axis
-    // so markers track the zoom window (slice-138).
-    if (this.axis) this.overlay.draw(this.overlays, visibleAxis(this.axis, this.view));
+    // so markers track the zoom window (slice-138). Slice-157: the
+    // passband rectangle now draws here too (translucent, draggable
+    // aperture) — alpha is low enough to keep the waterfall readable.
+    if (this.axis) {
+      this.overlay.draw(
+        { ...this.overlays, showPassbandRect: true },
+        visibleAxis(this.axis, this.view),
+      );
+    }
   }
 
   dispose(): void {

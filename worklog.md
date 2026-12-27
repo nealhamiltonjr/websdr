@@ -2291,6 +2291,18 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 157
+Agent: Muse Spark (build mode)
+Task: Draggable passband aperture (move to tune, edges resize filter).
+
+Work Log:
+- User (TRXdeck screenshot): the aperture should live in the scope — drag it around to tune, drag its edges to narrow/widen for the mode. Built attachApertureDrag (pure apertureHit tested; tolerance-expanded hit region after a diag found exact-centre presses fall below the USB lower edge) wired into SpectrumViz + WaterfallViz, with move=retune (throttled + final flush on pointer-up) and edges=onCuts patches through a new dspBus (mirrors tuneBus; main registers setActive+sendSetDSPParams).
+- Crosshair click-tune now suppressed after >4px drags (mousedown tracking); aperture pointerdown must NOT preventDefault (it suppresses the compat mousedown the suppression relies on — caught live: trailing click retuned to the drop point).
+- Latent OverlayRenderer bug found via the new rect: draw loop never offset the attrib pointer per quad, so every quad drew quad #0's vertices — the cursor line had silently ridden the tuned marker; with passband first it rendered as a solid amber block. Fixed with per-quad vertexAttribPointer offset.
+- Passband rect now drawn on waterfall too (translucent cyan via showPassbandRect in both renderers), from effective server cuts (slice-151/152 metadata).
+- Verified: simulated centre-drag +164.6 kHz exact for +90px; heppen.be edge-drag 2.7→4.5 kHz with frequency untouched, centre-drag −1117 Hz exact for −50px. Test receivers deleted after.
+
+---
 Task ID: 156
 Agent: Muse Spark (build mode)
 Task: Fix off-frequency demod on legacy (non-retuning) sources.

@@ -24,6 +24,7 @@ import { DebugPanel } from '../components/DebugPanel';
 import { DSPControls } from '../components/DSPControls';
 import { receiverRegistry, parseFFTFrame, parseAudioFrame } from '../sessions/ReceiverSession';
 import { registerTuneHandler } from '../sessions/tuneBus';
+import { registerDSPHandler } from '../sessions/dspBus';
 import {
   initialTuningModel,
   applyMetadata,
@@ -428,6 +429,16 @@ function useSharedWorker() {
       setTuning((m) => setActive(applyControl(m, rxId, { frequency: hz }), rxId));
     });
     onCleanup(unregisterTune);
+
+    // Slice-157: aperture-drag DSP patches (filter edges) — make the
+    // patched receiver active (so sendSetDSPParams targets it), then
+    // forward the patch. sendSetDSPParams is defined below in this
+    // scope; by the time a patch arrives it is initialized.
+    const unregisterDSP = registerDSPHandler((rxId, patch) => {
+      setTuning((m) => setActive(m, rxId));
+      sendSetDSPParams(patch);
+    });
+    onCleanup(unregisterDSP);
   });
 
   // Control message senders — called by the TuningBar. Slice-4.5: they

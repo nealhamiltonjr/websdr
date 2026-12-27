@@ -16,6 +16,9 @@ import { FULL_VIEW, type ViewWindow } from '../lib/viewWindow';
 import { attachViewControl } from './viewControl';
 import { getWheelStepHz } from '../lib/controlPanelModel';
 import { requestTune } from '../sessions/tuneBus';
+import { requestDSPPatch } from '../sessions/dspBus';
+import { attachApertureDrag } from './apertureDrag';
+import { passbandAround } from './freqAxis';
 import { registerViz, type VizProps } from './registry';
 
 export interface SpectrumConfig {
@@ -110,10 +113,34 @@ function SpectrumViz(props: VizProps): import('solid-js').JSX.Element {
         requestTune(props.receiverId, Math.round(hz));
       },
     });
+    // Slice-157: draggable passband aperture (move = retune,
+    // edges = filter width).
+    const detachAperture = attachApertureDrag(canvasRef, {
+      getAxis: () => renderer?.getAxis() ?? null,
+      getPassband: () => {
+        if (!(userSettings()?.display.show_passband_overlay ?? true)) return null;
+        const meta = session.getCurrentMetadata();
+        if (!meta) return null;
+        return meta.dspCuts
+          ? ([meta.frequency + meta.dspCuts.low, meta.frequency + meta.dspCuts.high] as const)
+          : passbandAround(meta.mode, meta.frequency);
+      },
+      getTunedHz: () => session.getCurrentMetadata()?.frequency ?? null,
+      onTune: (hz) => requestTune(props.receiverId, hz),
+      onCuts: (lo, hi) => {
+        const f = session.getCurrentMetadata()?.frequency;
+        if (f == null) return;
+        requestDSPPatch(props.receiverId, {
+          low_cut_hz: Math.round(lo - f),
+          high_cut_hz: Math.round(hi - f),
+        });
+      },
+    });
     onCleanup(() => {
       unsub();
       detachCrosshair?.();
       detachView();
+      detachAperture();
     });
   });
 
@@ -125,7 +152,7 @@ function SpectrumViz(props: VizProps): import('solid-js').JSX.Element {
   return (
     <div
       class="relative h-full w-full bg-base-950"
-      title="Wheel: fine-tune · Ctrl+wheel: zoom · Shift-drag: pan · Double-click: reset view · Click: tune"
+      title="Wheel: fine-tune · Ctrl+wheel: zoom · Shift-drag: pan · Drag passband: tune/resize filter · Double-click: reset view · Click: tune"
     >
       <canvas ref={canvasRef} class="viz-canvas" />
       <div
