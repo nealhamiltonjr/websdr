@@ -366,6 +366,12 @@ export const api = {
     ),
 
   /** Detach a decoder from a receiver. */
+  /** IQ recording start/stop for a receiver (slice-150 panel Record). */
+  startRecording: (receiverId: string) =>
+    request<unknown>(`/api/recordings/${receiverId}`, { method: 'POST' }),
+  stopRecording: (receiverId: string) =>
+    request<unknown>(`/api/recordings/${receiverId}`, { method: 'DELETE' }),
+
   detachDecoder: (receiverId: string, name: string) =>
     request<void>(
       `/api/receivers/${encodeURIComponent(receiverId)}/decoders/${encodeURIComponent(name)}`,

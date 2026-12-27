@@ -17,6 +17,7 @@
 import { createEffect, createSignal, onMount, onCleanup, Show, For } from 'solid-js';
 import { WorkspaceManager } from '../components/WorkspaceManager';
 import { TuningBar } from '../components/TuningBar';
+import { ControlPanel } from '../components/ControlPanel';
 import { AddReceiverModal, type Section } from '../components/AddReceiverModal';
 import { SettingsPanel } from '../components/SettingsPanel';
 import { DebugPanel } from '../components/DebugPanel';
@@ -192,6 +193,37 @@ function useSharedWorker() {
           // are. Test receivers spawn fresh from the Test section.
           if (r.receiver_id === SLICE_1_RECEIVER_ID) continue;
           adoptSpawned(r.receiver_id);
+        }
+        // Slice-150: share links (?rx=&freq=&mode= from the control
+        // panel's Share button) adopt even the test default when
+        // explicitly linked, and land on the shared frequency/mode.
+        const params = new URLSearchParams(location.search);
+        const shareRx = params.get('rx');
+        if (shareRx && (list as ReceiverInfo[]).some((r) => r.receiver_id === shareRx)) {
+          adoptSpawned(shareRx);
+          const shareFreq = Number(params.get('freq'));
+          if (Number.isFinite(shareFreq) && shareFreq > 0) {
+            const hz = Math.round(shareFreq);
+            port?.postMessage({
+              type: 'control',
+              receiverId: shareRx,
+              command: 'setFrequency',
+              value: hz,
+            });
+            setTuning((m) => applyControl(m, shareRx, { frequency: hz }));
+          }
+          const shareMode = params.get('mode');
+          if (shareMode) {
+            port?.postMessage({
+              type: 'control',
+              receiverId: shareRx,
+              command: 'setMode',
+              value: shareMode,
+            });
+            setTuning((m) =>
+              applyControl(m, shareRx, { mode: shareMode as ReceiverMode }),
+            );
+          }
         }
       } catch (e) {
         console.warn('[main] failed to re-adopt receivers from the backend', e);
@@ -750,10 +782,52 @@ export function MainRoute() {
         </div>
       </Show>
 
-      {/* Main workspace */}
-      <main class="flex-1 overflow-hidden">
-        <WorkspaceManager receiverIds={receiverIds} onRemoveReceiver={removeReceiver} />
-      </main>
+      {/* Main workspace — slice-150: persistent control column (when a
+          receiver is open) beside the dockable workspace. */}
+      <div class="flex min-h-0 flex-1">
+        <Show when={receiverIds().length > 0}>
+          <ControlPanel
+            receiverId={tuning().activeId}
+            receiverIds={receiverIds()}
+            frequency={active().frequency}
+            mode={active().mode}
+            dspMode={active().dspMode}
+            dspParams={activeDspParams()}
+            connectionState={
+              receiverInfos().find((r) => r.receiver_id === tuning().activeId)?.connection
+                ?.state ?? null
+            }
+            sourceLabel={
+              receiverInfos().find((r) => r.receiver_id === tuning().activeId)?.source
+                .label ?? ''
+            }
+            sourceEndpoint={
+              receiverInfos().find((r) => r.receiver_id === tuning().activeId)?.source
+                .endpoint ?? null
+            }
+            sampleRate={
+              receiverInfos().find((r) => r.receiver_id === tuning().activeId)
+                ?.sample_rate ?? 250_000
+            }
+            sourceType={
+              receiverInfos().find((r) => r.receiver_id === tuning().activeId)?.source
+                .type ?? ''
+            }
+            volume={audioPlayer.volume()}
+            muted={audioPlayer.muted()}
+            onSetFrequency={sendSetFrequency}
+            onSetMode={sendSetMode}
+            onSetDSPMode={sendSetDSPMode}
+            onPatchDSP={sendSetDSPParams}
+            onSetVolume={(v) => audioPlayer.setVolume(v)}
+            onToggleMute={() => audioPlayer.toggleMute()}
+            onSelectReceiver={selectReceiver}
+          />
+        </Show>
+        <main class="min-w-0 flex-1 overflow-hidden">
+          <WorkspaceManager receiverIds={receiverIds} onRemoveReceiver={removeReceiver} />
+        </main>
+      </div>
 
       {/* Source picker — quick connect / catalog / remote directory / VFO */}
       <Show when={modal().open}>

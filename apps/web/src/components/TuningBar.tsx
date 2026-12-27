@@ -97,8 +97,9 @@ export const MODES: ReceiverMode[] = [
 /** ADR-002 DSP modes + gain formatting live in ./tuningControls.ts (pure,
  *  unit-testable). */
 
-// Common ham band presets for the dropdown.
-const BAND_PRESETS: { label: string; freqHz: number; mode: ReceiverMode }[] = [
+// Common ham band presets for the dropdown (also used by the
+// slice-150 control panel's band buttons).
+export const BAND_PRESETS: { label: string; freqHz: number; mode: ReceiverMode }[] = [
   { label: '160m', freqHz: 1_900_000, mode: 'LSB' },
   { label: '80m', freqHz: 3_800_000, mode: 'LSB' },
   { label: '60m', freqHz: 5_405_000, mode: 'USB' },

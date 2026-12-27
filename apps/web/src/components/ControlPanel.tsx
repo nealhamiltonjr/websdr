@@ -1,0 +1,514 @@
+/** ControlPanel — persistent left configuration column (slice-150).
+ *
+ *  TRXdeck-style always-visible controls for the ACTIVE receiver:
+ *  digit readout + step tune, band buttons, mode grid, filter
+ *  presets, AGC, interference (NB / NR / notch / squelch), audio
+ *  (volume, mute, IQ record), bookmarks and share links. Every
+ *  control is wired to the same APIs the TuningBar/DSP modal use
+ *  (setFrequency/setMode/setDSPMode/setDSPParams + recordings REST);
+ *  nothing here is decorative — AGC speed buttons beyond on/off
+ *  map to the boolean the server exposes today.
+ */
+
+import {
+  createEffect,
+  createSignal,
+  For,
+  Show,
+  type JSX,
+} from 'solid-js';
+import type { DSPMode, ReceiverMode } from '@openwebrx-plus/shared-types';
+import { api, type DSPParams } from '../lib/api';
+import { BAND_PRESETS, MODES, parseFreqHz } from './TuningBar';
+import { tuneSliderBounds } from './tuningControls';
+import {
+  FILTER_PRESETS,
+  WHEEL_STEP_OPTIONS,
+  addBookmark,
+  currentFilterWidth,
+  filterWidthToCuts,
+  formatFreqDigits,
+  getStoredWheelStepHz,
+  loadBookmarks,
+  saveBookmarks,
+  setStoredWheelStepHz,
+  type Bookmark,
+} from '../lib/controlPanelModel';
+import { formatHz } from '../lib/formatFreq';
+
+export interface ControlPanelProps {
+  receiverId: string;
+  receiverIds: readonly string[];
+  frequency: number;
+  mode: ReceiverMode;
+  dspMode: DSPMode;
+  dspParams: DSPParams | undefined;
+  connectionState: string | null;
+  sourceLabel: string;
+  sourceEndpoint: string | null;
+  sampleRate: number;
+  sourceType: string;
+  volume: number;
+  muted: boolean;
+  onSetFrequency: (hz: number) => void;
+  onSetMode: (m: ReceiverMode) => void;
+  onSetDSPMode: (m: DSPMode) => void;
+  onPatchDSP: (patch: Partial<DSPParams>) => void;
+  onSetVolume: (v: number) => void;
+  onToggleMute: () => void;
+  onSelectReceiver: (id: string) => void;
+}
+
+const btn =
+  'rounded bg-base-800 px-2 py-1.5 font-mono text-[11px] text-base-200 hover:bg-base-700';
+const btnActive =
+  'rounded bg-amber-450/25 px-2 py-1.5 font-mono text-[11px] text-amber-450 ring-1 ring-amber-450/60';
+
+function Section(props: {
+  title: string;
+  right?: string;
+  children: JSX.Element;
+}): JSX.Element {
+  return (
+    <details open class="border-b border-base-800 px-3 py-2">
+      <summary class="flex cursor-pointer items-center justify-between font-mono text-[10px] uppercase tracking-widest text-base-400">
+        <span>
+          <span class="text-amber-450">▾</span> {props.title}
+        </span>
+        <Show when={props.right}>
+          <span class="normal-case tracking-normal text-base-300">{props.right}</span>
+        </Show>
+      </summary>
+      <div class="mt-2 space-y-2">{props.children}</div>
+    </details>
+  );
+}
+
+export function ControlPanel(props: ControlPanelProps): JSX.Element {
+  const [freqText, setFreqText] = createSignal(formatHz(props.frequency, 'mhz'));
+  const [wheelStep, setWheelStep] = createSignal<number>(getStoredWheelStepHz() ?? 0);
+  const [recording, setRecording] = createSignal(false);
+  const [recordError, setRecordError] = createSignal('');
+  const [bookmarks, setBookmarks] = createSignal<Bookmark[]>(loadBookmarks());
+  const [copied, setCopied] = createSignal(false);
+
+  createEffect(() => {
+    setFreqText(formatHz(props.frequency, 'mhz'));
+  });
+
+  const applyFreqText = () => {
+    const hz = parseFreqHz(freqText());
+    if (hz != null && hz > 0) props.onSetFrequency(Math.round(hz));
+    else setFreqText(formatHz(props.frequency, 'mhz'));
+  };
+
+  const stepHz = () => wheelStep() || 25;
+  const nudge = (dir: number) =>
+    props.onSetFrequency(Math.max(0, Math.round(props.frequency + dir * stepHz())));
+
+  const bounds = () =>
+    tuneSliderBounds(props.frequency, props.sampleRate, props.sourceType);
+  const bands = () =>
+    BAND_PRESETS.filter((b) => b.freqHz >= bounds().min && b.freqHz <= bounds().max);
+
+  const filterWidth = () => currentFilterWidth(props.dspParams);
+  const applyFilter = (w: number) => props.onPatchDSP(filterWidthToCuts(w));
+
+  const agcOn = () => props.dspParams?.agc_enabled === true;
+
+  const nrValue = (): 'off' | 'nr1' | 'nr2' =>
+    props.dspMode === 'ai' ? 'nr1' : props.dspMode === 'cascade' ? 'nr2' : 'off';
+  const setNr = (v: 'off' | 'nr1' | 'nr2') =>
+    props.onSetDSPMode(v === 'off' ? 'classic' : v === 'nr1' ? 'ai' : 'cascade');
+
+  const squelch = () => props.dspParams?.squelch_db ?? null;
+
+  const toggleRecord = async () => {
+    setRecordError('');
+    try {
+      if (recording()) {
+        await api.stopRecording(props.receiverId);
+        setRecording(false);
+      } else {
+        await api.startRecording(props.receiverId);
+        setRecording(true);
+      }
+    } catch (e) {
+      setRecordError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const saveBookmark = () => {
+    const bm: Bookmark = {
+      receiverId: props.receiverId,
+      frequencyHz: Math.round(props.frequency),
+      mode: props.mode,
+      label: `${formatHz(props.frequency, 'mhz')} ${props.mode}`,
+      savedAt: Date.now(),
+    };
+    const next = addBookmark(bookmarks(), bm);
+    setBookmarks(next);
+    saveBookmarks(next);
+  };
+
+  const jumpBookmark = (bm: Bookmark) => {
+    if (!props.receiverIds.includes(bm.receiverId)) return;
+    props.onSelectReceiver(bm.receiverId);
+    props.onSetFrequency(bm.frequencyHz);
+    props.onSetMode(bm.mode as ReceiverMode);
+  };
+
+  const deleteBookmark = (bm: Bookmark) => {
+    const next = bookmarks().filter(
+      (b) =>
+        !(
+          b.receiverId === bm.receiverId &&
+          b.frequencyHz === bm.frequencyHz &&
+          b.mode === bm.mode
+        ),
+    );
+    setBookmarks(next);
+    saveBookmarks(next);
+  };
+
+  const share = async () => {
+    const url = `${location.origin}/app/?rx=${encodeURIComponent(props.receiverId)}&freq=${Math.round(props.frequency)}&mode=${encodeURIComponent(props.mode)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      /* clipboard unavailable — fall through to the copied hint anyway */
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const dotClass = () =>
+    props.connectionState === 'streaming'
+      ? 'bg-emerald-400'
+      : props.connectionState === 'connecting'
+        ? 'bg-amber-400'
+        : props.connectionState
+          ? 'bg-rose-500'
+          : 'bg-slate-500';
+
+  return (
+    <aside class="flex w-72 shrink-0 flex-col overflow-y-auto border-r border-base-800 bg-base-900">
+      {/* Frequency readout + step tuning */}
+      <div class="border-b border-base-800 px-3 py-3">
+        <div class="flex items-baseline justify-between">
+          <button
+            type="button"
+            class="rounded bg-base-800 px-2 py-1 font-mono text-sm text-base-200 hover:bg-base-700"
+            onClick={() => nudge(-1)}
+            title="Step down"
+          >
+            −
+          </button>
+          <span class="font-mono text-[26px] leading-none tracking-wide text-amber-450">
+            {formatFreqDigits(props.frequency)}
+          </span>
+          <button
+            type="button"
+            class="rounded bg-base-800 px-2 py-1 font-mono text-sm text-base-200 hover:bg-base-700"
+            onClick={() => nudge(1)}
+            title="Step up"
+          >
+            +
+          </button>
+        </div>
+        <div class="mt-2 flex gap-1.5">
+          <input
+            class="min-w-0 flex-1 rounded border border-base-700 bg-base-950 px-2 py-1 font-mono text-xs text-base-100 focus:border-cyan-450 focus:outline-none"
+            value={freqText()}
+            onInput={(e) => setFreqText(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') applyFreqText();
+            }}
+            onBlur={applyFreqText}
+            placeholder="kHz or MHz, e.g. 14.205"
+            title="Type a frequency (kHz/MHz/Hz) and press Enter"
+          />
+          <select
+            class="rounded border border-base-700 bg-base-950 px-1 py-1 font-mono text-[11px] text-base-100"
+            value={String(wheelStep())}
+            onChange={(e) => {
+              const v = Number(e.currentTarget.value);
+              setWheelStep(v);
+              setStoredWheelStepHz(v || null);
+            }}
+            title="Step size for +/− buttons and mouse-wheel fine-tuning (0 = auto by mode)"
+          >
+            <option value="0">Auto</option>
+            <For each={WHEEL_STEP_OPTIONS}>
+              {(s) => <option value={String(s)}>{s} Hz</option>}
+            </For>
+          </select>
+        </div>
+      </div>
+
+      <Section
+        title="Receiver"
+        right={props.connectionState ?? undefined}
+      >
+        <div class="flex items-center gap-2 font-mono text-[11px] text-base-300">
+          <span class={`h-2 w-2 rounded-full ${dotClass()}`} />
+          <span class="truncate">
+            {props.sourceLabel}
+            <Show when={props.sourceEndpoint}>
+              {' · '}
+              {props.sourceEndpoint}
+            </Show>
+          </span>
+        </div>
+        <div class="font-mono text-[10px] text-base-500">
+          {props.receiverId} · {formatHz(props.sampleRate, 'mhz')} span
+        </div>
+        <div class="flex flex-wrap gap-1">
+          <For each={bands()}>
+            {(b) => (
+              <button
+                type="button"
+                class={
+                  Math.abs(props.frequency - b.freqHz) <
+                  Math.max(50_000, props.sampleRate * 0.05)
+                    ? btnActive
+                    : btn
+                }
+                onClick={() => {
+                  props.onSetFrequency(b.freqHz);
+                  props.onSetMode(b.mode);
+                }}
+                title={`${b.label} — ${formatHz(b.freqHz, 'mhz')} ${b.mode}`}
+              >
+                {b.label}
+              </button>
+            )}
+          </For>
+        </div>
+      </Section>
+
+      <Section title="Mode">
+        <div class="flex flex-wrap gap-1">
+          <For each={MODES}>
+            {(m) => (
+              <button
+                type="button"
+                class={props.mode === m ? btnActive : btn}
+                onClick={() => props.onSetMode(m)}
+              >
+                {m}
+              </button>
+            )}
+          </For>
+        </div>
+      </Section>
+
+      <Section
+        title="Filter"
+        right={
+          filterWidth() != null ? `${((filterWidth() as number) / 1000).toFixed(1)} kHz` : 'wide'
+        }
+      >
+        <div class="grid grid-cols-3 gap-1">
+          <For each={FILTER_PRESETS}>
+            {(w) => (
+              <button
+                type="button"
+                class={filterWidth() === w ? btnActive : btn}
+                onClick={() => applyFilter(w)}
+              >
+                {(w / 1000).toFixed(1)} k
+              </button>
+            )}
+          </For>
+          <button
+            type="button"
+            class={filterWidth() == null ? btnActive : btn}
+            onClick={() => props.onPatchDSP({ low_cut_hz: undefined, high_cut_hz: undefined })}
+            title="Clear bandpass cuts (wide open)"
+          >
+            Wide
+          </button>
+        </div>
+      </Section>
+
+      <Section title="AGC" right={agcOn() ? 'On' : 'Off'}>
+        <div class="grid grid-cols-4 gap-1">
+          <button
+            type="button"
+            class={!agcOn() ? btnActive : btn}
+            onClick={() => props.onPatchDSP({ agc_enabled: false })}
+          >
+            Off
+          </button>
+          <For each={['Fast', 'Medium', 'Slow']}>
+            {(label) => (
+              <button
+                type="button"
+                class={label === 'Medium' && agcOn() ? btnActive : btn}
+                onClick={() => props.onPatchDSP({ agc_enabled: true })}
+                title="Server exposes AGC on/off today; speed presets arrive with a DSP param"
+              >
+                {label}
+              </button>
+            )}
+          </For>
+        </div>
+      </Section>
+
+      <details open class="border-b border-base-800 px-3 py-2">
+        <summary class="flex cursor-pointer items-center justify-between font-mono text-[10px] uppercase tracking-widest text-base-400">
+          <span>
+            <span class="text-amber-450">▾</span> Interference
+          </span>
+          <span class="normal-case tracking-normal text-base-300">
+            {nrValue() === 'off' ? 'NR off' : nrValue().toUpperCase()}
+          </span>
+        </summary>
+        <div class="mt-2 space-y-2.5">
+          <label class="flex items-center gap-2 font-mono text-[11px] text-base-200">
+            <input
+              type="checkbox"
+              class="h-3.5 w-3.5 accent-amber-450"
+              checked={props.dspParams?.noise_blanker_enabled === true}
+              onChange={(e) =>
+                props.onPatchDSP({ noise_blanker_enabled: e.currentTarget.checked })
+              }
+            />
+            Noise blanker <span class="text-base-500">(NB)</span>
+          </label>
+          <div>
+            <div class="mb-1 font-mono text-[10px] text-base-400">Noise reduction</div>
+            <div class="grid grid-cols-3 gap-1">
+              <For each={['off', 'nr1', 'nr2'] as const}>
+                {(v) => (
+                  <button
+                    type="button"
+                    class={nrValue() === v ? btnActive : btn}
+                    onClick={() => setNr(v)}
+                    title={
+                      v === 'off'
+                        ? 'Classic conditioning only'
+                        : v === 'nr1'
+                          ? 'Server AI denoise (spectral subtraction)'
+                          : 'Classic conditioning + server AI denoise'
+                    }
+                  >
+                    {v === 'off' ? 'Off' : v.toUpperCase()}
+                  </button>
+                )}
+              </For>
+            </div>
+          </div>
+          <label class="flex items-center gap-2 font-mono text-[11px] text-base-200">
+            <input
+              type="checkbox"
+              class="h-3.5 w-3.5 accent-amber-450"
+              checked={props.dspParams?.notch_enabled === true}
+              onChange={(e) =>
+                props.onPatchDSP({ notch_enabled: e.currentTarget.checked })
+              }
+            />
+            Notch
+            <span class="text-base-500">
+              ({props.dspParams?.notch_freq_hz ?? 1000} Hz — set in DSP panel)
+            </span>
+          </label>
+          <div>
+            <div class="mb-1 flex items-center justify-between font-mono text-[10px] text-base-400">
+              <span>Squelch</span>
+              <span>{squelch() != null ? `${squelch()} dB` : 'off'}</span>
+            </div>
+            <input
+              type="range"
+              min={-60}
+              max={0}
+              step={1}
+              value={squelch() ?? -60}
+              class="w-full accent-amber-450"
+              onInput={(e) => {
+                const v = Number(e.currentTarget.value);
+                props.onPatchDSP({ squelch_db: v <= -60 ? undefined : v });
+              }}
+            />
+          </div>
+        </div>
+      </details>
+
+      <Section title="Audio" right={`${Math.round(props.volume * 100)} %`}>
+        <input
+          type="range"
+          min={0}
+          max={1}
+          step={0.01}
+          value={props.volume}
+          class="w-full accent-amber-450"
+          onInput={(e) => props.onSetVolume(Number(e.currentTarget.value))}
+        />
+        <div class="grid grid-cols-2 gap-1">
+          <button
+            type="button"
+            class={props.muted ? btnActive : btn}
+            onClick={props.onToggleMute}
+          >
+            {props.muted ? 'Unmute' : 'Mute'}
+          </button>
+          <button
+            type="button"
+            class={recording() ? btnActive : btn}
+            onClick={() => void toggleRecord()}
+            title="Record raw IQ to the server recordings folder"
+          >
+            {recording() ? '■ Stop IQ rec' : '● Record IQ'}
+          </button>
+          <button type="button" class={btn} onClick={saveBookmark} title="Save this frequency/mode as a bookmark">
+            ★ Bookmark
+          </button>
+          <button type="button" class={btn} onClick={() => void share()} title="Copy a link that reopens this receiver at this frequency">
+            {copied() ? 'Link copied ✓' : 'Share'}
+          </button>
+        </div>
+        <Show when={recordError()}>
+          <div class="font-mono text-[10px] text-rose-400">{recordError()}</div>
+        </Show>
+        <Show when={bookmarks().length > 0}>
+          <div class="space-y-1">
+            <For each={bookmarks()}>
+              {(bm) => (
+                <div class="flex items-center gap-1">
+                  <button
+                    type="button"
+                    class="min-w-0 flex-1 truncate rounded bg-base-800 px-2 py-1 text-left font-mono text-[11px] text-base-200 hover:bg-base-700"
+                    disabled={!props.receiverIds.includes(bm.receiverId)}
+                    title={
+                      props.receiverIds.includes(bm.receiverId)
+                        ? 'Jump to bookmark'
+                        : 'Receiver no longer open'
+                    }
+                    onClick={() => jumpBookmark(bm)}
+                  >
+                    {bm.label}
+                    <span class="text-base-500"> · {bm.receiverId.slice(0, 12)}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded bg-base-800 px-1.5 py-1 font-mono text-[11px] text-rose-450 hover:bg-base-700"
+                    onClick={() => deleteBookmark(bm)}
+                    title="Delete bookmark"
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
+            </For>
+          </div>
+        </Show>
+      </Section>
+
+      <div class="mt-auto px-3 py-2 font-mono text-[10px] text-base-500">
+        <span class={`mr-1 inline-block h-1.5 w-1.5 rounded-full ${dotClass()}`} />
+        {props.connectionState ?? '—'} · {props.sourceLabel}
+      </div>
+    </aside>
+  );
+}

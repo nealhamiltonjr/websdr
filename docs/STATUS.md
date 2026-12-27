@@ -216,6 +216,14 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-135: session FFT ring (512) hydrates waterfall panels on
    remount — history survives tab switches instead of regrowing
    from empty (headless-verified).
+   Slice-150: TRXdeck-style left control column — big digit
+   readout with step buttons/select, band buttons (in-range),
+   mode grid, filter-width presets, AGC on/off, interference
+   section (NB toggle, NR Off/NR1/NR2 → classic/ai/cascade,
+   notch toggle, squelch slider), audio (volume/mute/IQ record/
+   bookmarks/share links with boot adoption ?rx=&freq=&mode=).
+   All wired to existing APIs; the 🌡 DSP modal remains for
+   advanced sliders. Headless-verified (panel + wheel digits).
    Slice-149: clean-slate startup + wheel fine-tuning — no
    auto-opened/default receiver on load (boot re-adoption skips
    the server-pre-created rx-default; TuningBar hides at zero

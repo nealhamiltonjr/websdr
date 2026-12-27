@@ -2291,6 +2291,20 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 150
+Agent: Muse Spark (build mode)
+Task: TRXdeck-style left control panel surfacing existing capabilities.
+
+Work Log:
+- User supplied TRXdeck screenshots: persistent left column (big readout, receiver card, mode grid, filter presets, AGC, interference incl. NB/NR/notch/squelch, audio incl. record/bookmarks/share) + band strips + right receivers list. Our capabilities existed (TuningBar, DSP modal, recordings REST) but had no persistent UI reference.
+- Built ControlPanel.tsx (w-72 collapsible sections) + lib/controlPanelModel.ts pure helpers (digit formatter, filter presets, wheel-step persistence, bookmarks storage; unit-tested incl. a padding-bug fix caught by the new test).
+- Wiring: readout −/+ step buttons + freq input (parseFreqHz) + step select (persisted; wheel-tune in waterfall/spectrum now reads getWheelStepHz); band chips filtered by tuneSliderBounds; mode grid (MODES); filter presets → symmetric low/high cuts (+Wide clears); AGC segmented (server exposes boolean — Fast/Medium/Slow all enable, labelled honestly); NB toggle, NR Off/NR1/NR2 → classic/ai/cascade, notch toggle, squelch slider → DSPParams patches; audio volume/mute (player), IQ Record (new api.start/stopRecording), bookmarks (localStorage, deduped, jump = select+tune), Share (copies ?rx=&freq=&mode= URL; boot re-adoption honours it even for rx-default).
+- Verified headless: panel renders all sections correctly; wheel moved readout 14.205.000→14.205.100; test receiver deleted after.
+
+Stage Summary:
+- Web: 372 passed (39 files), tsc clean. Redeployed; pushed to origin/websdr-v2. Right-side receivers/map dock (TRXdeck screenshot 1 right column) remains a follow-up candidate.
+
+---
 Task ID: 149
 Agent: Muse Spark (build mode)
 Task: Clean-slate startup (no auto-opened test radio) + mouse-wheel fine-tuning.

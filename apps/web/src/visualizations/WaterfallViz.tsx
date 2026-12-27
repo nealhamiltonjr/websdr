@@ -19,7 +19,8 @@ import { WaterfallRenderer } from '../lib/webgl2/WaterfallRenderer';
 import { reportClientEvent } from '../lib/debugBeacon';
 import type { VizOverlays } from '../lib/webgl2/overlay';
 import { attachCrosshair } from './crosshair';
-import { tuneStepHz, type FreqAxis } from './freqAxis';
+import type { FreqAxis } from './freqAxis';
+import { getWheelStepHz } from '../lib/controlPanelModel';
 import { requestTune } from '../sessions/tuneBus';
 import { BAND_SEGMENTS, placeSegments } from '../lib/bandplan';
 import {
@@ -228,7 +229,7 @@ function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
         const sess = receiverRegistry.getOrCreate(props.receiverId);
         const meta = sess.getCurrentMetadata();
         if (!meta) return;
-        const hz = Math.max(0, meta.frequency + steps * tuneStepHz(meta.mode));
+        const hz = Math.max(0, meta.frequency + steps * getWheelStepHz(meta.mode));
         requestTune(props.receiverId, Math.round(hz));
       },
     });

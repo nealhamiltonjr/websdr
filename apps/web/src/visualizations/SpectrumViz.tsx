@@ -14,7 +14,7 @@ import { SpectrumRenderer } from '../lib/webgl2/SpectrumRenderer';
 import { attachCrosshair } from './crosshair';
 import { FULL_VIEW, type ViewWindow } from '../lib/viewWindow';
 import { attachViewControl } from './viewControl';
-import { tuneStepHz } from './freqAxis';
+import { getWheelStepHz } from '../lib/controlPanelModel';
 import { requestTune } from '../sessions/tuneBus';
 import { registerViz, type VizProps } from './registry';
 
@@ -106,7 +106,7 @@ function SpectrumViz(props: VizProps): import('solid-js').JSX.Element {
       tune: (_frac, steps) => {
         const meta = session.getCurrentMetadata();
         if (!meta) return;
-        const hz = Math.max(0, meta.frequency + steps * tuneStepHz(meta.mode));
+        const hz = Math.max(0, meta.frequency + steps * getWheelStepHz(meta.mode));
         requestTune(props.receiverId, Math.round(hz));
       },
     });
