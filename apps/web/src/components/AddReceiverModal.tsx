@@ -63,6 +63,59 @@ const SECTIONS: { id: Section; label: string; hint: string }[] = [
 const inputCls =
   'w-full rounded border border-base-700 bg-base-950 px-2 py-1 font-mono text-xs text-base-100 placeholder:text-base-500 focus:border-cyan-450 focus:outline-none';
 
+// Slice-155: saved remotes — endpoint/label extraction + best-effort
+// persistence after any successful remote spawn (Quick Connect,
+// Remote Browser). Local/test sources are never saved.
+const LOCAL_SOURCE_TYPES = new Set([
+  'simulated', 'file', 'vfo', 'rtl_sdr', 'airspy', 'airspyhf', 'sdrplay', 'soapy',
+]);
+
+function remoteEndpointOf(kwargs: Record<string, unknown> | undefined): string {
+  if (!kwargs) return '';
+  for (const key of ['url', 'endpoint', 'address']) {
+    const v = kwargs[key];
+    if (typeof v === 'string' && v) return v;
+  }
+  const host = kwargs.host;
+  if (typeof host === 'string' && host) {
+    const port = kwargs.port;
+    return typeof port === 'number' ? `${host}:${port}` : host;
+  }
+  return '';
+}
+
+function remoteLabelOf(kwargs: Record<string, unknown> | undefined, endpoint: string): string {
+  for (const key of ['name', 'label']) {
+    const v = kwargs?.[key];
+    if (typeof v === 'string' && v) return v;
+  }
+  try {
+    return new URL(endpoint).hostname || endpoint;
+  } catch {
+    return endpoint;
+  }
+}
+
+function saveRemoteBestEffort(req: Parameters<typeof api.spawnReceiver>[0]): void {
+  const type = req.source_type ?? '';
+  if (!type || LOCAL_SOURCE_TYPES.has(type)) return;
+  const endpoint = remoteEndpointOf(req.source_kwargs);
+  if (!endpoint) return;
+  void api
+    .saveRemote({
+      label: remoteLabelOf(req.source_kwargs, endpoint),
+      source_type: type,
+      endpoint,
+      source_kwargs: req.source_kwargs ?? {},
+      center_freq: req.center_freq ?? null,
+      mode: req.mode ?? null,
+      sample_rate: req.sample_rate ?? null,
+    })
+    .catch(() => {
+      /* advisory — the receiver itself spawned fine */
+    });
+}
+
 export function AddReceiverModal(props: AddReceiverModalProps): JSX.Element {
   const [section, setSection] = createSignal<Section>(props.initialSection ?? 'quick');
   const [connecting, setConnecting] = createSignal(false);
@@ -73,6 +126,9 @@ export function AddReceiverModal(props: AddReceiverModalProps): JSX.Element {
     setError('');
     try {
       const res = await api.spawnReceiver(req);
+      // Slice-155: remember remote receivers so Quick Connect never
+      // needs retyping. Best-effort — a failed save never blocks.
+      saveRemoteBestEffort(req);
       props.onSpawned(res.receiver_id);
       props.onClose();
     } catch (e) {
@@ -171,6 +227,15 @@ function QuickConnect(props: {
 
   const parsed = () => parseRemoteUrl(url(), kind());
 
+  // Slice-155: saved remotes (server-persisted; no retyping).
+  const [saved, { refetch: refetchSaved }] = createResource(async () => {
+    try {
+      return (await api.listRemotes()).remotes;
+    } catch {
+      return [];
+    }
+  });
+
   const doSpawn = (p: ParsedRemoteUrl) => {
     const req: Parameters<typeof api.spawnReceiver>[0] = {
       source_type: p.sourceType,
@@ -224,6 +289,55 @@ function QuickConnect(props: {
 
   return (
     <div class="flex max-w-xl flex-col gap-3">
+      <Show when={(saved() ?? []).length > 0}>
+        <div class="space-y-1">
+          <div class="font-mono text-[10px] uppercase tracking-widest text-base-500">
+            Saved receivers
+          </div>
+          <For each={saved() ?? []}>
+            {(r) => (
+              <div class="flex items-center gap-1">
+                <button
+                  type="button"
+                  class="min-w-0 flex-1 truncate rounded border border-base-700 bg-base-950 px-2 py-1.5 text-left font-mono text-[11px] text-base-100 hover:border-cyan-450"
+                  title={`${r.source_type} · ${r.endpoint}`}
+                  onClick={() =>
+                    void props.onSpawn({
+                      source_type: r.source_type,
+                      source_kwargs: r.source_kwargs,
+                      ...(r.center_freq ? { center_freq: r.center_freq } : {}),
+                      ...(r.mode ? { mode: r.mode } : {}),
+                      ...(r.sample_rate ? { sample_rate: r.sample_rate } : {}),
+                    })
+                  }
+                >
+                  <span class="text-cyan-450">{r.label}</span>
+                  <span class="text-base-500">
+                    {' '}
+                    · {r.source_type} · {r.endpoint}
+                    {r.center_freq ? ` · ${formatHz(r.center_freq)}` : ''}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  class="rounded bg-base-800 px-1.5 py-1 font-mono text-[11px] text-rose-450 hover:bg-base-700"
+                  title="Forget this saved receiver"
+                  onClick={async () => {
+                    try {
+                      await api.deleteRemote(r.id);
+                    } catch {
+                      /* advisory */
+                    }
+                    void refetchSaved();
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            )}
+          </For>
+        </div>
+      </Show>
       <p class="font-mono text-[11px] leading-relaxed text-base-400">
         Paste any public receiver URL. OpenWebRX(+) deep links carry their
         tuning in the hash — <span class="text-cyan-450">#freq=…,mod=…,sql=…</span> —

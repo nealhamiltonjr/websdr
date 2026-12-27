@@ -196,3 +196,52 @@ def test_default_settings_path_falls_back_to_home(
     monkeypatch.setenv("HOME", str(tmp_path))
     path = _default_settings_path()
     assert path == tmp_path / ".config" / "openwebrx-plus" / "user-settings.toml"
+
+
+def test_saved_remotes_upsert_strips_passwords_and_persists(
+    settings_path: Path,
+) -> None:
+    """Slice-155: saved remotes dedupe on type+endpoint, password
+    kwargs never persist, entries survive a service reload."""
+    import asyncio
+
+    from openwebrx_plus.config.user_settings import SavedRemote
+
+    service = UserSettingsService(path=settings_path)
+    entry = SavedRemote(
+        label="Heppen",
+        source_type="kiwi",
+        endpoint="http://websdr.heppen.be:8073/",
+        source_kwargs={"password": "hunter2", "host": "websdr.heppen.be"},
+        center_freq=14_205_000,
+        mode="USB",
+    )
+    saved = asyncio.run(service.upsert_remote(entry))
+    assert saved.id
+    assert "password" not in saved.source_kwargs
+    assert saved.source_kwargs["host"] == "websdr.heppen.be"
+
+    # Same type+endpoint updates in place (no duplicate).
+    again = asyncio.run(
+        service.upsert_remote(
+            SavedRemote(
+                label="Heppen 2",
+                source_type="kiwi",
+                endpoint="http://websdr.heppen.be:8073/",
+                center_freq=7_100_000,
+            )
+        )
+    )
+    assert again.id == saved.id
+    assert again.center_freq == 7_100_000
+    assert len(service.list_remotes()) == 1
+
+    # Survives reload from the same TOML file.
+    reloaded = UserSettingsService(path=settings_path)
+    assert len(reloaded.list_remotes()) == 1
+    assert reloaded.list_remotes()[0].label == "Heppen 2"
+
+    # Delete works once, then reports missing.
+    assert asyncio.run(reloaded.delete_remote(saved.id)) is True
+    assert asyncio.run(reloaded.delete_remote(saved.id)) is False
+    assert reloaded.list_remotes() == []

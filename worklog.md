@@ -2291,6 +2291,16 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 155
+Agent: Muse Spark (build mode)
+Task: Saved remote receivers (persist, one-click reconnect).
+
+Work Log:
+- Server: SavedRemote/RemotesSettings in user_settings (TOML-persisted via existing service; upsert dedupes on type+endpoint, strips password-ish kwargs, stamps last_used; settings reset preserves entries). Endpoints GET/POST /api/remotes + DELETE /api/remotes/{id} in settings_debug.py. Unit tests cover strip/dedupe/persistence/delete.
+- Frontend: api.listRemotes/saveRemote/deleteRemote; modal spawn() auto-saves any successful remote spawn (endpoint/label extracted from kwargs; local/test types excluded); Quick Connect renders a Saved receivers list (click = spawn with saved kwargs/freq/mode, × = forget).
+- Verified live on heppen.be (single connection, receiver deleted after): auto-save appears in GET /api/remotes and in the Quick Connect list; UI × deletes server-side (list empty after). Full server suite: 890 passed/1 skipped.
+
+---
 Task ID: 154
 Agent: Muse Spark (build mode)
 Task: Decoder-mode buttons + Displays quick-add (3D scope discoverability).

@@ -19,7 +19,9 @@ from __future__ import annotations
 
 import asyncio
 import os
+import time
 import tomllib
+import uuid
 from pathlib import Path
 from typing import Any, Literal
 
@@ -115,6 +117,31 @@ class DebugSettings(BaseModel):
     capture_unhandled_exceptions: bool = True
 
 
+class SavedRemote(BaseModel):
+    """One remembered remote receiver (slice-155).
+
+    Persisted server-side so Quick Connect never needs retyping.
+    Password-ish kwargs are stripped on upsert — secrets are never
+    stored here (prompt at connect time instead).
+    """
+
+    id: str = ""
+    label: str = ""
+    source_type: str
+    endpoint: str = ""
+    source_kwargs: dict[str, Any] = Field(default_factory=dict)
+    center_freq: int | None = None
+    mode: str | None = None
+    sample_rate: int | None = None
+    last_used: float = 0.0
+
+
+class RemotesSettings(BaseModel):
+    """Saved remote receivers list."""
+
+    entries: list[SavedRemote] = Field(default_factory=list)
+
+
 class UserSettings(BaseModel):
     """Top-level user settings model.
 
@@ -130,6 +157,7 @@ class UserSettings(BaseModel):
     sources: SourcesSettings = Field(default_factory=SourcesSettings)
     decoders: DecoderSettings = Field(default_factory=DecoderSettings)
     debug: DebugSettings = Field(default_factory=DebugSettings)  # type: ignore[arg-type]
+    remotes: RemotesSettings = Field(default_factory=RemotesSettings)
 
 
 # ----------------------------------------------------------------------------
@@ -220,10 +248,72 @@ class UserSettingsService:
             self._save_sync()
             return self._settings
 
-    async def reset(self) -> UserSettings:
-        """Reset to defaults and persist."""
+    def list_remotes(self) -> list[SavedRemote]:
+        """Saved remote receivers, most-recently-used first."""
+        return sorted(
+            self._settings.remotes.entries, key=lambda e: e.last_used, reverse=True
+        )
+
+    async def upsert_remote(self, entry: SavedRemote) -> SavedRemote:
+        """Insert or update a saved remote (dedupe on type+endpoint).
+
+        Password-ish kwargs keys are stripped before persistence.
+        """
         async with self._lock:
+            kwargs = {
+                k: v
+                for k, v in entry.source_kwargs.items()
+                if "pass" not in k.lower()
+            }
+            now = time.time()
+            entries = self._settings.remotes.entries
+            if entry.endpoint:
+                for i, existing in enumerate(entries):
+                    if (
+                        existing.source_type == entry.source_type
+                        and existing.endpoint == entry.endpoint
+                    ):
+                        updated = existing.model_copy(
+                            update={
+                                "label": entry.label or existing.label,
+                                "source_kwargs": kwargs,
+                                "center_freq": entry.center_freq,
+                                "mode": entry.mode,
+                                "sample_rate": entry.sample_rate,
+                                "last_used": now,
+                            }
+                        )
+                        entries[i] = updated
+                        self._save_sync()
+                        return updated
+            fresh = entry.model_copy(
+                update={
+                    "id": uuid.uuid4().hex[:12],
+                    "source_kwargs": kwargs,
+                    "last_used": now,
+                }
+            )
+            entries.append(fresh)
+            self._save_sync()
+            return fresh
+
+    async def delete_remote(self, remote_id: str) -> bool:
+        """Remove a saved remote by id. Returns True if it existed."""
+        async with self._lock:
+            entries = self._settings.remotes.entries
+            kept = [e for e in entries if e.id != remote_id]
+            if len(kept) == len(entries):
+                return False
+            self._settings.remotes.entries = kept
+            self._save_sync()
+            return True
+
+    async def reset(self) -> UserSettings:
+        """Reset to defaults and persist (saved remotes survive)."""
+        async with self._lock:
+            entries = self._settings.remotes.entries
             self._settings = UserSettings()
+            self._settings.remotes.entries = entries
             self._save_sync()
             return self._settings
 

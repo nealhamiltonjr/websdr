@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field
 
 from ..config.calibration import get_calibration_service
 from ..config.user_settings import (
+    SavedRemote,
     get_user_settings_service,
 )
 from ..observability import get_debug_log_buffer
@@ -174,6 +175,30 @@ def register_settings_and_debug_routes(app: FastAPI) -> None:
         await service.reset()
         log.info("user settings reset to defaults")
         return service.snapshot()
+
+    # --- Saved remote receivers (slice-155) ----------------------------------
+
+    @app.get("/api/remotes")
+    async def list_remotes() -> dict[str, Any]:
+        """Saved remote receivers, most-recently-used first."""
+        service = get_user_settings_service()
+        return {
+            "remotes": [r.model_dump() for r in service.list_remotes()]
+        }
+
+    @app.post("/api/remotes")
+    async def save_remote(entry: SavedRemote) -> dict[str, Any]:
+        """Upsert a saved remote (dedupes on type+endpoint; password
+        kwargs are stripped server-side before persistence)."""
+        service = get_user_settings_service()
+        saved = await service.upsert_remote(entry)
+        return saved.model_dump()
+
+    @app.delete("/api/remotes/{remote_id}", status_code=204)
+    async def delete_remote(remote_id: str) -> None:
+        service = get_user_settings_service()
+        if not await service.delete_remote(remote_id):
+            raise HTTPException(status_code=404, detail="saved remote not found")
 
     # --- Calibration ----------------------------------------------------------
 

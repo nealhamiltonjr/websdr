@@ -179,6 +179,18 @@ export interface SpawnReceiverRequest {
   source_kwargs?: Record<string, unknown>;
 }
 
+export interface SavedRemote {
+  id: string;
+  label: string;
+  source_type: string;
+  endpoint: string;
+  source_kwargs: Record<string, unknown>;
+  center_freq: number | null;
+  mode: string | null;
+  sample_rate: number | null;
+  last_used: number;
+}
+
 export interface SpawnReceiverResponse {
   receiver_id: string;
   center_freq: number;
@@ -411,6 +423,17 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(req),
     }),
+
+  /** Saved remote receivers (slice-155; persisted server-side). */
+  listRemotes: () =>
+    request<{ remotes: SavedRemote[] }>('/api/remotes'),
+  saveRemote: (r: Omit<SavedRemote, 'id' | 'last_used'>) =>
+    request<SavedRemote>('/api/remotes', {
+      method: 'POST',
+      body: JSON.stringify(r),
+    }),
+  deleteRemote: (id: string) =>
+    request<void>(`/api/remotes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   destroyReceiver: (receiverId: string) =>
     request<void>(`/api/receivers/${encodeURIComponent(receiverId)}`, {

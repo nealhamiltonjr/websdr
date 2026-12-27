@@ -216,6 +216,12 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-135: session FFT ring (512) hydrates waterfall panels on
    remount — history survives tab switches instead of regrowing
    from empty (headless-verified).
+   Slice-155: saved remote receivers — server-persisted
+   (/api/remotes, user-settings TOML; password kwargs stripped,
+   dedupe on type+endpoint, settings-reset preserves them);
+   auto-saved on any successful remote spawn; Quick Connect
+   shows a Saved receivers list with one-click connect + forget.
+   Verified end-to-end on heppen.be (save → list → UI delete).
    Slice-154: modes that mean something + discoverable
    displays — control-panel mode grid splits Demodulator
    (USB…WBFM, setMode) vs Decoders (attach/detach the plugin +
