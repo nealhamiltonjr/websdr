@@ -19,7 +19,7 @@ import { registerViz, type VizProps } from './registry';
 export interface SpectrumConfig {
   minDb?: number;
   maxDb?: number;
-  colorMap?: 'viridis' | 'turbo' | 'grayscale' | 'jet';
+  colorMap?: 'radio' | 'viridis' | 'turbo' | 'grayscale' | 'jet';
   /** Show peak-hold trace in addition to instantaneous. */
   peakHold?: boolean;
   /** Decay rate of peak-hold trace (0-1, lower = faster decay). */

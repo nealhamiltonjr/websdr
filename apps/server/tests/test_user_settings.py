@@ -35,7 +35,7 @@ def test_defaults_returned_when_no_file(settings_path: Path) -> None:
     service = UserSettingsService(path=settings_path)
     snapshot = service.snapshot()
     assert snapshot["display"]["theme"] == "dark"
-    assert snapshot["display"]["waterfall_colormap"] == "viridis"
+    assert snapshot["display"]["waterfall_colormap"] == "radio"
     assert snapshot["audio"]["master_volume"] == 0.8
     assert snapshot["dsp"]["default_dsp_mode"] == "classic"
     assert snapshot["sources"]["default_source_type"] == "file"

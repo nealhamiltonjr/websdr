@@ -154,7 +154,7 @@ void main() {
 `;
 
 export interface TerrainRendererConfig {
-  colorMap: 'viridis' | 'turbo' | 'grayscale' | 'jet';
+  colorMap: 'radio' | 'viridis' | 'turbo' | 'grayscale' | 'jet';
 }
 
 export class TerrainRenderer {

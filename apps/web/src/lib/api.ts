@@ -190,7 +190,7 @@ export interface SpawnReceiverResponse {
 
 export interface DisplaySettings {
   theme: 'dark' | 'light' | 'system';
-  waterfall_colormap: 'viridis' | 'turbo' | 'jet' | 'grayscale';
+  waterfall_colormap: 'radio' | 'viridis' | 'turbo' | 'jet' | 'grayscale';
   spectrum_show_peak_hold: boolean;
   spectrum_averaging: 'none' | 'linear' | 'exponential';
   spectrum_decay_alpha: number;

@@ -15,7 +15,7 @@ import { createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { receiverRegistry } from '../sessions/ReceiverSession';
 import { registerViz, type VizProps } from './registry';
 import { inSpan, passbandAround, type FreqAxis } from './freqAxis';
-import { bandPowerDb, fullScaleRefDb } from '../lib/signalLevel';
+import { bandPowerDb, fullScaleRefDb, isDbmFrame } from '../lib/signalLevel';
 
 export interface SMeterConfig {
   /** Show analog needle style in addition to numeric. */
@@ -50,6 +50,7 @@ function levelToSUnits(level: number, calibrated: boolean): number {
 
 function SMeterViz(props: VizProps): import('solid-js').JSX.Element {
   const [signal, setSignal] = createSignal<number>(0); // S-units, 0–9 + dB above
+  const [isDbm, setIsDbm] = createSignal(false);
   const [rms, setRms] = createSignal<number>(-100); // dBm (calibrated) or dBFS
   const [source, setSource] = createSignal<'tuned' | 'cursor'>('tuned');
   const [cal, setCal] = createSignal<{ offsetDb: number; measured: boolean } | null>(null);
@@ -66,17 +67,19 @@ function SMeterViz(props: VizProps): import('solid-js').JSX.Element {
     applyCal(session.getCurrentMetadata());
     const unsubMeta = session.metadataStream.subscribe(applyCal);
     let lastCursor: number | null = null;
-    let lastFrame: { axis: FreqAxis; bins: Float32Array } | null = null;
+    let lastFrame: { axis: FreqAxis; bins: Float32Array; dbm: boolean } | null = null;
 
     const recompute = () => {
       if (lastFrame === null) return;
       const meta = session.getCurrentMetadata();
       const c = cal();
-      const offset = c?.measured ? c.offsetDb : 0;
+      const offset = c?.measured && !lastFrame.dbm ? c.offsetDb : 0;
       const { axis, bins } = lastFrame;
+      const dbm = lastFrame.dbm;
+      setIsDbm(dbm);
       // Remote display frames are already scaled by the upstream server.
       const ref =
-        String(meta?.source.type) === 'openwebrx_remote' ? 0 : fullScaleRefDb(bins.length);
+        dbm || String(meta?.source.type) === 'openwebrx_remote' ? 0 : fullScaleRefDb(bins.length);
       // Power in the mode's passband, at the cursor if there is one,
       // otherwise at the tuned frequency.
       const read = (hz: number): number | null => {
@@ -89,7 +92,7 @@ function SMeterViz(props: VizProps): import('solid-js').JSX.Element {
       if (v === null) return;
       const level = v - ref + offset;
       setRms(level);
-      setSignal(levelToSUnits(level, c?.measured ?? false));
+      setSignal(levelToSUnits(level, dbm || (c?.measured ?? false)));
       setSource(atCursor !== null ? 'cursor' : 'tuned');
     };
 
@@ -98,7 +101,7 @@ function SMeterViz(props: VizProps): import('solid-js').JSX.Element {
         centerHz: frame.centerFreq,
         sampleRateHz: frame.sampleRate,
       };
-      lastFrame = { axis, bins: frame.bins };
+      lastFrame = { axis, bins: frame.bins, dbm: isDbmFrame(frame.minDb, frame.maxDb) };
       recompute();
     });
 
@@ -136,7 +139,7 @@ function SMeterViz(props: VizProps): import('solid-js').JSX.Element {
         S{signal().toFixed(1)}
       </div>
       <div class="font-mono text-xs text-base-400">
-        {rms().toFixed(1)} {cal()?.measured ? 'dBm (cal)' : 'dBFS'}
+        {rms().toFixed(1)} {isDbm() ? 'dBm' : cal()?.measured ? 'dBm (cal)' : 'dBFS'}
       </div>
       {cfg.analog && (
         <div class="mt-2 h-2 w-full overflow-hidden rounded bg-base-800">

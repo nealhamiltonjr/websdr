@@ -77,6 +77,9 @@ FFT_HEADER_SIZE_BYTES = 56
 
 # <IIIQQQQffI: magic version rxIdHash centerHz(u64) sampleRate(u64) seq(u64)
 #              sampleIndex(u64) minDb maxDb binCount  → 12+32+8+4 = 56 bytes
+# Range stamped on dBm spectrum frames (see web lib/signalLevel.ts).
+DBM_MIN_DB = -137.0
+DBM_MAX_DB = -13.0
 _HEADER_PACK_FMT = "<IIIQQQQffI"
 
 # Slice-22: secondary FFT wire format. Same v2 layout as the primary FFT,
@@ -590,6 +593,7 @@ class ReceiverSession:
         at a lower rate than the FFT chain produces frames.
         """
         frame_interval = 1.0 / max(1, self.fft_fps)
+        wf_seen = float("-inf")  # last source-supplied spectrum row
         last_bcast = 0.0
         hub = self._hub
         assert hub is not None  # set in start()
@@ -618,6 +622,20 @@ class ReceiverSession:
                 # set_mode/set_dsp_mode rebuild can't interleave with a
                 # half-fed old chain (the swap waits for this cycle).
                 async with self._chain_lock:
+                    # A source with its own spectrum feed (Kiwi W/F) drives
+                    # the scopes; the local FFT is the fallback if it stops.
+                    take = getattr(self.source, "take_spectrum", None)
+                    row = take() if callable(take) else None
+                    if row is not None:
+                        wf_seen = now
+                        bins, center, span = row
+                        await self._broadcast(
+                            self._pack_fft_frame(
+                                bins, self._fft_seq, self._fft_sample_next, (center, span)
+                            )
+                        )
+                        self._fft_seq += 1
+                        self._fft_sample_next += len(bins)
                     if self._fft_chain is not None:
                         self._fft_chain.feed(iq_bytes)
                         for frame in self._fft_chain.drain():
@@ -626,7 +644,7 @@ class ReceiverSession:
                             seq, sidx = self._fft_seq, self._fft_sample_next
                             self._fft_seq += 1
                             self._fft_sample_next += self.fft_size
-                            if now - last_bcast >= frame_interval:
+                            if now - wf_seen > 3.0 and now - last_bcast >= frame_interval:
                                 await self._broadcast(
                                     self._pack_fft_frame(frame.bins, seq, sidx)
                                 )
@@ -1133,7 +1151,11 @@ class ReceiverSession:
         return scaled.tobytes()
 
     def _pack_fft_frame(
-        self, bins: memoryview | np.ndarray, seq: int, sample_index: int
+        self,
+        bins: memoryview | np.ndarray,
+        seq: int,
+        sample_index: int,
+        view: tuple[int, int] | None = None,
     ) -> bytes:
         """Pack one FFT frame (protocol v2 header + int16 centi-dB bins).
 
@@ -1153,12 +1175,13 @@ class ReceiverSession:
             FFT_HEADER_MAGIC,
             FFT_HEADER_VERSION,
             self._receiver_id_hash,
-            int(self.center_freq),
-            int(self.sample_rate),
+            int(view[0] if view else self.center_freq),
+            int(view[1] if view else self.sample_rate),
             int(seq),
             int(sample_index),
-            float(self.min_db),
-            float(self.max_db),
+            # A source-supplied view is in dBm; this range marks it.
+            float(DBM_MIN_DB if view else self.min_db),
+            float(DBM_MAX_DB if view else self.max_db),
             self.fft_size,
         )
         return header + self._quantize_bins(arr)

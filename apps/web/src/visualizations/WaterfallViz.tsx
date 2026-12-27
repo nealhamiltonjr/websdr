@@ -32,7 +32,7 @@ import { registerViz, type VizProps } from './registry';
 export interface WaterfallConfig {
   minDb?: number;
   maxDb?: number;
-  colorMap?: 'viridis' | 'turbo' | 'grayscale' | 'jet';
+  colorMap?: 'radio' | 'viridis' | 'turbo' | 'grayscale' | 'jet';
   historyRows?: number; // height of the scrolling history texture
   /** Slice-131: auto-scale the dB window to recent frame levels. */
   autoRange?: boolean;
@@ -41,7 +41,7 @@ export interface WaterfallConfig {
 const DEFAULTS: Required<WaterfallConfig> = {
   minDb: -100,
   maxDb: -20,
-  colorMap: 'viridis',
+  colorMap: 'radio',
   historyRows: 1024,
   autoRange: true,
 };

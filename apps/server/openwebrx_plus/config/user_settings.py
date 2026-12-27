@@ -34,7 +34,7 @@ class DisplaySettings(BaseModel):
     """Display preferences — visual rendering choices."""
 
     theme: Literal["dark", "light", "system"] = "dark"
-    waterfall_colormap: Literal["viridis", "turbo", "jet", "grayscale"] = "viridis"
+    waterfall_colormap: Literal["radio", "viridis", "turbo", "jet", "grayscale"] = "radio"
     spectrum_show_peak_hold: bool = True
     spectrum_averaging: Literal["none", "linear", "exponential"] = "linear"
     spectrum_decay_alpha: float = Field(0.95, ge=0.0, le=1.0)

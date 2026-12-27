@@ -33,7 +33,7 @@ export type HistoryRow = Pick<FFTFrame, 'bins' | 'centerFreq' | 'sampleRate'>;
 export interface WaterfallRendererConfig {
   minDb: number;
   maxDb: number;
-  colorMap: 'viridis' | 'turbo' | 'grayscale' | 'jet';
+  colorMap: 'radio' | 'viridis' | 'turbo' | 'grayscale' | 'jet';
   historyRows: number;
   /** Slice-131: glide the displayed range toward recent frame levels. */
   autoRange?: boolean;
@@ -160,6 +160,24 @@ export function colormapLut(name: WaterfallRendererConfig['colorMap']): Uint8Arr
       return lutViridis();
     case 'turbo':
       return lutTurbo();
+    case 'radio': {
+      // Near-black floor, so only signals carry colour.
+      const stops = [
+        [0, 2, 5, 14], [0.22, 6, 18, 44], [0.42, 12, 66, 110], [0.6, 22, 160, 160],
+        [0.76, 120, 215, 140], [0.88, 250, 215, 70], [1, 255, 252, 235],
+      ];
+      const lut = new Uint8Array(256 * 4);
+      for (let i = 0; i < 256; i++) {
+        const t = i / 255;
+        const k = Math.max(1, stops.findIndex((s) => s[0] >= t));
+        const a = stops[k - 1];
+        const b = stops[k];
+        const f = (t - a[0]) / (b[0] - a[0]);
+        for (let c = 0; c < 3; c++) lut[i * 4 + c] = Math.round(a[c + 1] + f * (b[c + 1] - a[c + 1]));
+        lut[i * 4 + 3] = 255;
+      }
+      return lut;
+    }
     case 'grayscale':
       return lutGrayscale();
     case 'jet':

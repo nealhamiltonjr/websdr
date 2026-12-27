@@ -23,7 +23,7 @@ import {
 export interface SpectrumRendererConfig {
   minDb: number;
   maxDb: number;
-  colorMap: 'viridis' | 'turbo' | 'grayscale' | 'jet'; // unused for slice-1
+  colorMap: 'radio' | 'viridis' | 'turbo' | 'grayscale' | 'jet'; // unused for slice-1
   peakHold: boolean;
   peakDecay: number;
   /** Slice-131: glide displayed range toward recent frame levels. */

@@ -77,6 +77,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import struct
 import time
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
@@ -244,6 +245,31 @@ def _fft_resample(x: np.ndarray, ratio: float) -> np.ndarray:
     return (np.fft.ifft(out_spec) * (n / x.size)).astype(np.complex64)
 
 
+# W/F frame: "W/F", 1 pad byte, three uint32 LE (start bin at max zoom,
+# flags|zoom, sequence), then 1024 uncompressed bytes. From kiwiclient.
+_WF_MAX_KHZ = 30_000.0
+_WF_BINS = 1024
+_WF_MAX_ZOOM = 14
+_WF_CAL_DB = -13.0
+
+
+def parse_wf_frame(
+    message: bytes, max_khz: float = _WF_MAX_KHZ
+) -> tuple[np.ndarray, int, int] | None:
+    """Decode one W/F message into (dBm bins, center Hz, span Hz)."""
+    if len(message) != 16 + _WF_BINS or message[:3] != b"W/F":
+        return None
+    x_bin, flags_zoom = struct.unpack_from("<II", message, 4)
+    zoom = flags_zoom & 0xFFFF
+    if zoom > _WF_MAX_ZOOM:
+        return None
+    start_khz = x_bin * max_khz / (_WF_BINS << _WF_MAX_ZOOM)
+    span_khz = max_khz / 2**zoom
+    bins = np.frombuffer(message, dtype=np.uint8, offset=16).astype(np.float32)
+    bins += _WF_CAL_DB - 255.0
+    return bins, round((start_khz + span_khz / 2) * 1000), round(span_khz * 1000)
+
+
 @dataclass
 class KiwiSdrSource:
     """A remote KiwiSDR receiver as a Source (ADR-006).
@@ -281,6 +307,10 @@ class KiwiSdrSource:
     # not missing WF. Default off (less load on volunteer receivers);
     # opt in per-receiver via source_kwargs if a server ever needs it.
     wf_companion: bool = False
+    # Draw scopes from the server's own W/F waterfall (stock dialect
+    # only). Zoom z spans 30 MHz / 2**z: 10 is about 29 kHz.
+    wf_enabled: bool = True
+    wf_zoom: int = 10
     # Slice-123: opt-in transparent reconnect with backoff on transient
     # failure (policy refusals never retry). Default off: sessions
     # surface errors instead (slice-99 design).
@@ -643,7 +673,9 @@ class KiwiSdrSource:
             # closed by stock servers at ~11 s in live probes. Fork
             # servers survived 75-95 s without WF (and a WF open
             # preceded an SND death there), so fork stays SND-only.
-            if not self._fork and self.wf_companion:
+            self._wf_target_hz = center_freq
+            self._wf_row: tuple[np.ndarray, int, int] | None = None
+            if not self._fork and (self.wf_enabled or self.wf_companion):
                 wf_uri = f"{scheme}://{host}:{port}{prefix}/kiwi/{conn_ts}/W/F"
                 wf_task = asyncio.create_task(
                     self._wf_companion_loop(wf_uri, pwd)
@@ -924,6 +956,11 @@ class KiwiSdrSource:
         except Exception:  # noqa: BLE001 — closed/cancelled sockets end the loop
             return
 
+    def take_spectrum(self) -> tuple[np.ndarray, int, int] | None:
+        """Newest unread W/F row as (dBm bins, center Hz, span Hz)."""
+        row, self._wf_row = getattr(self, "_wf_row", None), None
+        return row
+
     async def _wf_companion_loop(self, wf_uri: str, pwd: str) -> None:
         """Stock-dialect W/F companion socket (slice-120).
 
@@ -938,13 +975,24 @@ class KiwiSdrSource:
                 wf_uri, open_timeout=self.connect_timeout, ping_interval=None
             ) as wf:
                 await wf.send(_AUTH_FMT.format(pwd=pwd))
-                for msg in (
+                zoom = max(0, min(14, int(self.wf_zoom))) if self.wf_enabled else 0
+                max_khz = _WF_MAX_KHZ
+
+                def view(hz: int) -> str:
+                    half = max_khz / 2**zoom / 2
+                    khz = max(half, min(max_khz - half, hz / 1000.0)) if zoom else 0.0
+                    return f"SET zoom={zoom} cf={khz:.6f}"
+
+                viewed = getattr(self, "_wf_target_hz", 0)
+                setup = [
                     "SERVER DE CLIENT openwebrx.js W/F",
                     "SET send_dB=1",
-                    "SET zoom=0 cf=0.000000",
+                    view(viewed),
                     "SET maxdb=0 mindb=-100",
-                    "SET wf_speed=1",
-                ):
+                    f"SET wf_speed={3 if self.wf_enabled else 1}",
+                    "SET wf_comp=0",
+                ]
+                for msg in setup:
                     await wf.send(msg)
                 log.info("kiwisdr WF companion open", endpoint=endpoint)
                 # Independent keepalive task: tying it to recv timeout
@@ -954,7 +1002,27 @@ class KiwiSdrSource:
                 ka = asyncio.create_task(self._keepalive_loop(wf))
                 try:
                     while True:
-                        await wf.recv()  # drain; content unused
+                        message = await wf.recv()
+                        text = self._msg_text(message)
+                        if text is not None:
+                            for token in text.split():
+                                if token.startswith("bandwidth="):
+                                    with contextlib.suppress(ValueError):
+                                        max_khz = float(token[10:]) / 1000.0
+                                elif token == "wf_setup":
+                                    # Official client configures on this.
+                                    for msg in setup[1:]:
+                                        await wf.send(msg)
+                        elif self.wf_enabled:
+                            assert not isinstance(message, str)
+                            row = parse_wf_frame(bytes(message), max_khz)
+                            if row is not None:
+                                self._wf_row = row
+                        # Follow tuning once it nears the edge of the view.
+                        target = getattr(self, "_wf_target_hz", viewed)
+                        if zoom and abs(target - viewed) > max_khz * 1000 / 2**zoom * 0.4:
+                            viewed = target
+                            await wf.send(view(viewed))
                 finally:
                     ka.cancel()
         except asyncio.CancelledError:
@@ -986,6 +1054,7 @@ class KiwiSdrSource:
         with contextlib.suppress(asyncio.QueueEmpty):
             self._freq_q.get_nowait()
         self._freq_q.put_nowait(int(hz))
+        self._wf_target_hz = int(hz)
         return True
 
     def set_runtime_gain(self, gain_db: float | None) -> bool:

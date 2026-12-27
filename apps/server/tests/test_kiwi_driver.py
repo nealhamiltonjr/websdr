@@ -411,7 +411,7 @@ class TestKiwiSdrSource:
         try:
             src = KiwiSdrSource(
                 host="127.0.0.1", port=server.port, chunk_size=512,
-                wf_companion=False,
+                wf_companion=False, wf_enabled=False,
             )
             gen = src.spawn(center_freq=7_100_000, sample_rate=12_000)
             await asyncio.wait_for(gen.__anext__(), timeout=5.0)

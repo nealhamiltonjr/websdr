@@ -5,6 +5,11 @@
  *  Hamming window plus add_db=-10).
  */
 
+/** True for frames whose bins are already dBm (a server waterfall feed). */
+export function isDbmFrame(minDb: number, maxDb: number): boolean {
+  return minDb === -137 && maxDb === -13;
+}
+
 export function fullScaleRefDb(fftSize: number): number {
   return 20 * Math.log10(fftSize) - 14;
 }

@@ -67,6 +67,7 @@ const COLORMAPS: UserSettings['display']['waterfall_colormap'][] = [
   'turbo',
   'jet',
   'grayscale',
+  'radio',
 ];
 const AVERAGING: UserSettings['display']['spectrum_averaging'][] = [
   'none',
