@@ -413,6 +413,9 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
 - [x] Waterfall clarity pass 2026-12-26 (slice-132): float history
   + remap-through-range (seam eliminated), floor-anchored
   AutoRanger, row blending. Headless-verified vs reference look.
+- [x] 3D scope waterfall transition 2026-12-27 (slice-160):
+  surface flattens to a waterfall plane at the back, stronger
+  height contrast.
 - [x] Scope smoothness (W/F retry + drain-all) 2026-12-27
   (slice-159): companion reconnects with backoff; burst rows
   no longer dropped.

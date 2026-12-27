@@ -16,6 +16,7 @@ uniform highp sampler2D u_hist;
 uniform int u_row;      // texture row to draw
 uniform float u_depth;  // 0 front .. 1 back
 uniform int u_line;     // 0 = curtain, 1 = crest
+uniform float u_trans;  // slice-160: depth where surface flattens to waterfall
 out float v_level;
 out float v_top;
 void main() {
@@ -24,8 +25,12 @@ void main() {
   float level = texelFetch(u_hist, ivec2(col, u_row), 0).r;
   float frac = float(col) / float(${COLS - 1});
   float x = (frac * 2.0 - 1.0) * (1.0 - ${VIEW.back} * u_depth) * ${VIEW.side};
+  // Slice-160 (sdroxide look): beyond u_trans the surface lies flat
+  // and shades like waterfall pixels — 3D scope in front, waterfall
+  // continuing behind it, one continuous surface.
+  float flatMix = smoothstep(u_trans - 0.08, u_trans + 0.18, u_depth);
   float y = ${VIEW.base.toFixed(2)} + ${VIEW.rise.toFixed(2)} * u_depth
-          + level * top * ${VIEW.height} * (1.0 - ${VIEW.shrink} * u_depth);
+          + level * top * ${VIEW.height} * (1.0 - ${VIEW.shrink} * u_depth) * (1.0 - flatMix);
   v_level = level;
   v_top = top;
   gl_Position = vec4(x, y, 0.0, 1.0);
@@ -36,6 +41,7 @@ precision highp float;
 precision highp int;
 uniform float u_depth;
 uniform int u_line;
+uniform float u_trans;
 in float v_level;
 in float v_top;
 out vec4 color;
@@ -47,9 +53,12 @@ vec3 ramp(float t) {
 void main() {
   float fade = 1.0 - 0.6 * u_depth;
   vec3 floorColor = vec3(0.012, 0.022, 0.05);
-  vec3 c = u_line == 1
+  vec3 curtain = u_line == 1
     ? ramp(v_level) * fade
     : mix(floorColor, ramp(v_level) * 0.55 * fade, v_top * smoothstep(0.02, 0.5, v_level));
+  // Slice-160: flat zone shades as full-brightness waterfall pixels.
+  vec3 flatCol = ramp(v_level);
+  vec3 c = mix(curtain, flatCol, smoothstep(u_trans, u_trans + 0.2, u_depth));
   color = vec4(c, 1.0);
 }`;
 
@@ -63,8 +72,11 @@ export class Spectrum3DRenderer {
   private axis: { centerHz: number; sampleRateHz: number } | null = null;
   private pending = 0;
 
-  /** dB from the noise floor to the top of the scale. */
-  spanDb = 45;
+  /** dB from the noise floor to the top of the scale. Slice-160:
+   *  30 (was 45) so signals tower over a dark floor. */
+  spanDb = 30;
+  /** Depth where the surface flattens into the waterfall plane. */
+  transDepth = 0.62;
 
   constructor(private canvas: HTMLCanvasElement) {
     const gl = canvas.getContext('webgl2', { antialias: true });
@@ -150,6 +162,8 @@ export class Spectrum3DRenderer {
     const uRow = loc('u_row');
     const uDepth = loc('u_depth');
     const uLine = loc('u_line');
+    const uTrans = loc('u_trans');
+    gl.uniform1f(uTrans, this.transDepth);
     for (let age = this.filled - 1; age >= 0; age--) {
       gl.uniform1i(uRow, (this.head - age + ROWS) % ROWS);
       gl.uniform1f(uDepth, age / (ROWS - 1));

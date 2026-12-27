@@ -2291,6 +2291,17 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 160
+Agent: Muse Spark (build mode)
+Task: 3D RF Scope sdroxide look — waterfall transition + contrast.
+
+Work Log:
+- User: sdroxide's 3D scope has a normal floor at the front then turns into a waterfall at the back — best of both. Ours was a flat noisy plateau (spanDb 45, floor median−3).
+- Shader: u_trans uniform (0.62); vertex height falls off via smoothstep past the transition so back rows lie flat; fragment mixes curtain shading to full-brightness ramp (waterfall pixels) across the same zone. prepareRow floor median−1.5, default spanDb 30 → dark floor, towering peaks.
+- First live render failed shader compile ('flat' is a GLSL reserved word) — renamed flatMix; the catch-all error panel earned its keep.
+- Verified headless on simulated: front curtains with tall bright carrier spikes flattening into the banded waterfall plane at the back. Test receiver deleted after.
+
+---
 Task ID: 159
 Agent: Muse Spark (build mode)
 Task: Scope smoothness — W/F companion retry + drain-all rows.

@@ -216,6 +216,11 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-135: session FFT ring (512) hydrates waterfall panels on
    remount — history survives tab switches instead of regrowing
    from empty (headless-verified).
+   Slice-160: 3D RF Scope sdroxide look — surface flattens into
+   a waterfall plane past depth 0.62 (shader smoothstep on
+   height + full-brightness ramp shading), floor median−1.5 +
+   spanDb 30 for dark-floor/towering-peaks contrast. Includes
+   GLSL `flat` reserved-word fix caught by live render.
    Slice-159: scope smoothness — Kiwi W/F companion retries
    forever with backoff (was one-shot: a single drop silently
    demoted the session to slow local FFT for life), session

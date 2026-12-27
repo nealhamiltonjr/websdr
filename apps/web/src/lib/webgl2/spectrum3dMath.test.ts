@@ -5,7 +5,8 @@ describe('prepareRow', () => {
   const bins = [-100, -100, -100, -55, -100, -100, -100, -100];
 
   it('keeps a one-bin signal when decimating', () => {
-    const row = prepareRow(bins, 4, 48);
+    // Floor = median-1.5 (slice-160): peak (46.5 dB over floor) saturates at span 45.
+    const row = prepareRow(bins, 4, 45);
     expect(row[1]).toBe(255);
     expect(row[0]).toBeLessThan(20);
   });
