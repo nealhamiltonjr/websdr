@@ -2291,6 +2291,17 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 156
+Agent: Muse Spark (build mode)
+Task: Fix off-frequency demod on legacy (non-retuning) sources.
+
+Work Log:
+- User: everything sounds off-frequency with correct LSB/USB selected. Proof script (simulated ham_band, USB, tune centre+25 kHz, debug audio tap + FFT): pre-fix peak exactly 750.0 Hz (the spawn-centre carrier) instead of 1100 Hz.
+- Root cause: _build_audio_chain hard-coded channel_offset_hz=0.0 and the legacy set_frequency path never rebuilt the chain — session centre relabelled, demod stayed at spawn centre. Kiwi/runtime-retune and VFO-tap paths were unaffected (capture physically recentres / DDC centres).
+- Fix: _capture_center_hz() (hub spawn centre for legacy parents, session centre otherwise); chain Shift offset = tuned − capture; legacy set_frequency rebuilds the chain; _fft_view() stamps capture centre/rate on local FFT frames so the axis stays honest while the tuned marker moves.
+- Post-fix proof: peak 1096.9 Hz. Regression test asserts offset rebuild + capture view. (Tap "clicks" counter spikes once per rebuild — the swap transient, expected.)
+
+---
 Task ID: 155
 Agent: Muse Spark (build mode)
 Task: Saved remote receivers (persist, one-click reconnect).

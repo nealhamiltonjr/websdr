@@ -216,6 +216,13 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-135: session FFT ring (512) hydrates waterfall panels on
    remount — history survives tab switches instead of regrowing
    from empty (headless-verified).
+   Slice-156: off-frequency demod bug fix — legacy (file/
+   simulated) tunes relabelled the centre but never rebuilt the
+   audio chain or applied the Shift offset, so audio stayed at
+   the spawn centre while UI claimed the clicked frequency
+   (proof: tapped SSB tone measured 750 Hz stale vs 1100 Hz
+   expected; after fix 1096.9 Hz). Chain now rebuilds with
+   offset = tuned − capture; FFT frames stamp the capture view.
    Slice-155: saved remote receivers — server-persisted
    (/api/remotes, user-settings TOML; password kwargs stripped,
    dedupe on type+endpoint, settings-reset preserves them);

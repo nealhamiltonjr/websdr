@@ -403,6 +403,29 @@ class TestSessionDspMode:
         finally:
             await _drain_sessions("rx-mode-alias")
 
+    async def test_legacy_tune_rebuilds_chain_with_offset(self) -> None:
+        """Slice-156 regression: legacy (non-retuning) hub parents
+        demodulated the spawn centre forever (offset hard-coded 0,
+        no rebuild on tune) — everything sounded off-frequency.
+        The chain must rebuild with offset = tuned − capture, and
+        FFT frames keep the capture view."""
+        session = create_session(
+            receiver_id="rx-legacy-tune",
+            source_type="simulated",
+            source_kwargs={"realtime": False},
+        )
+        try:
+            await session.start()
+            assert session._audio_chain is not None
+            assert session._audio_chain.channel_offset_hz == 0.0
+            applied = await session.set_frequency(14_205_000 + 25_000)
+            assert applied is True
+            assert session.center_freq == 14_230_000
+            assert session._audio_chain.channel_offset_hz == 25_000.0
+            assert session._fft_view() == (14_205_000, 2_400_000)
+        finally:
+            await _drain_sessions("rx-legacy-tune")
+
 
 # ---------------------------------------------------------------------------
 # rtl_tcp runtime gain over the wire

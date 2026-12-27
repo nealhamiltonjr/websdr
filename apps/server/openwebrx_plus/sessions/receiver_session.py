@@ -406,6 +406,39 @@ class ReceiverSession:
         await self._hub.start()
         self._stream_task = asyncio.create_task(self._run())
 
+    def _capture_center_hz(self) -> int:
+        """Actual IQ capture centre for this session's stream.
+
+        Hub-parent sources WITHOUT runtime retune (file/simulated)
+        keep the hub's spawn centre forever — the session centre is
+        only the tuned channel within that capture. Runtime-retune
+        sources (Kiwi/SpyServer/rtl_tcp/USB) physically recentre,
+        so capture centre == session centre. VFO taps DDC-shift
+        their channel to DC, so capture centre == session centre.
+        """
+        hub = self._hub
+        if (
+            hub is not None
+            and getattr(hub, "source", None) is self.source
+            and not callable(getattr(self.source, "set_runtime_frequency", None))
+        ):
+            return int(hub.center_freq)
+        return int(self.center_freq)
+
+    def _fft_view(self) -> tuple[int, int]:
+        """(centre, rate) stamped on local FFT frames: the capture
+        view for legacy hub parents (axis stays on the capture span
+        while the tuned marker moves inside it), else the session's
+        own centre/rate."""
+        hub = self._hub
+        if (
+            hub is not None
+            and getattr(hub, "source", None) is self.source
+            and not callable(getattr(self.source, "set_runtime_frequency", None))
+        ):
+            return int(hub.center_freq), int(hub.sample_rate)
+        return int(self.center_freq), int(self.sample_rate)
+
     def _build_audio_chain(self) -> AudioChain:
         """Construct an AudioChain for the CURRENT mode + dsp_mode + dsp_params.
 
@@ -413,6 +446,11 @@ class ReceiverSession:
           - classic: the standard analog-audio path (ADR-002 mode matrix).
           - cascade: classic + AI — the WDSP stages run, then AI denoises.
         It's OFF for raw (no processing) and ai (denoiser only, no conditioning).
+
+        Slice-156: the Shift offset is tuned-centre minus capture
+        centre. It was hard-coded 0.0, so legacy (non-retuning)
+        sources demodulated the SPAWN centre forever while the UI
+        claimed the tuned frequency — everything sounded off-note.
         """
         return AudioChain(
             # Slice-151: alias SAM/NBFM/WBFM onto supported profiles;
@@ -422,7 +460,7 @@ class ReceiverSession:
             mode=resolve_demod_mode(self.mode) or "USB",  # type: ignore[arg-type]
             input_rate=self.sample_rate,
             output_rate=AUDIO_SAMPLE_RATE,
-            channel_offset_hz=0.0,
+            channel_offset_hz=float(self.center_freq - self._capture_center_hz()),
             conditioning=(self.dsp_mode in ("classic", "cascade")),
             dsp_params=self.dsp_params,
         )
@@ -783,6 +821,11 @@ class ReceiverSession:
                 new=freq,
             )
             self.center_freq = freq
+            # Slice-156: the demodulator must FOLLOW the tune — the
+            # chain's Shift offset is tuned-minus-capture (see
+            # _build_audio_chain). Without this rebuild the label
+            # moved but the audio stayed at the spawn centre.
+            await self._rebuild_audio_chain()
             return True
         return False
 
@@ -1205,13 +1248,16 @@ class ReceiverSession:
             if isinstance(bins, memoryview)
             else np.asarray(bins, dtype=np.float32)
         )
+        # Slice-156: legacy hub parents stamp the CAPTURE view (the
+        # bins span the capture, not the tuned channel).
+        fft_center, fft_rate = self._fft_view()
         header = struct.pack(
             _HEADER_PACK_FMT,
             FFT_HEADER_MAGIC,
             FFT_HEADER_VERSION,
             self._receiver_id_hash,
-            int(view[0] if view else self.center_freq),
-            int(view[1] if view else self.sample_rate),
+            int(view[0] if view else fft_center),
+            int(view[1] if view else fft_rate),
             int(seq),
             int(sample_index),
             # A source-supplied view is in dBm; this range marks it.

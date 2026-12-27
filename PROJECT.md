@@ -413,6 +413,9 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
 - [x] Waterfall clarity pass 2026-12-26 (slice-132): float history
   + remap-through-range (seam eliminated), floor-anchored
   AutoRanger, row blending. Headless-verified vs reference look.
+- [x] Off-frequency demod fix 2026-12-27 (slice-156): legacy
+  tunes rebuild the chain with tuned−capture Shift offset
+  (measured 750→1097 Hz on a known SSB tone).
 - [x] Saved remote receivers 2026-12-27 (slice-155): persisted
   server-side, one-click reconnect from Quick Connect.
 - [x] Decoder-mode buttons + Displays quick-add 2026-12-27
