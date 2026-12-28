@@ -413,6 +413,8 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
 - [x] Waterfall clarity pass 2026-12-26 (slice-132): float history
   + remap-through-range (seam eliminated), floor-anchored
   AutoRanger, row blending. Headless-verified vs reference look.
+- [x] 3D scope styles (fall/tail/classic) 2026-12-28
+  (slice-162): sdroxide fall-through geometry + on-panel switch.
 - [x] Honest connection states 2026-12-28 (slice-161): stage
   telemetry + retry countdown in status API/UI; Kiwi
   auto-reconnect default on.

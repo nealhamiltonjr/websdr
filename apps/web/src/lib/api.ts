@@ -215,6 +215,7 @@ export interface DisplaySettings {
   freq_display_unit: 'hz' | 'khz' | 'mhz';
   show_passband_overlay: boolean;
   speak_announcements: boolean;
+  scope3d_style: 'fall' | 'tail' | 'classic';
 }
 
 export interface StationCheckItem {

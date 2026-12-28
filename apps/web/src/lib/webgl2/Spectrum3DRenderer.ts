@@ -16,23 +16,52 @@ uniform highp sampler2D u_hist;
 uniform int u_row;      // texture row to draw
 uniform float u_depth;  // 0 front .. 1 back
 uniform int u_line;     // 0 = curtain, 1 = crest
-uniform float u_trans;  // slice-160: depth where surface flattens to waterfall
+uniform float u_trans;  // depth where the surface transitions (styles 1/2)
+uniform int u_style;    // 0 classic curtains, 1 same-plane tail, 2 fall-through
 out float v_level;
 out float v_top;
+out float v_flat;
 void main() {
   int col = u_line == 1 ? gl_VertexID : gl_VertexID / 2;
   float top = u_line == 1 ? 1.0 : float(gl_VertexID & 1);
   float level = texelFetch(u_hist, ivec2(col, u_row), 0).r;
   float frac = float(col) / float(${COLS - 1});
-  float x = (frac * 2.0 - 1.0) * (1.0 - ${VIEW.back} * u_depth) * ${VIEW.side};
-  // Slice-160 (sdroxide look): beyond u_trans the surface lies flat
-  // and shades like waterfall pixels — 3D scope in front, waterfall
-  // continuing behind it, one continuous surface.
-  float flatMix = smoothstep(u_trans - 0.08, u_trans + 0.18, u_depth);
-  float y = ${VIEW.base.toFixed(2)} + ${VIEW.rise.toFixed(2)} * u_depth
+  float shrinkF = 1.0 - ${VIEW.back} * u_depth;
+  float yBase = ${VIEW.base.toFixed(2)} + ${VIEW.rise.toFixed(2)} * u_depth;
+  float flatMix = 0.0;
+  if (u_style == 1) {
+    // Slice-160 same-plane tail: beyond u_trans the surface lies
+    // flat and shades like waterfall pixels, continuing behind.
+    flatMix = smoothstep(u_trans - 0.08, u_trans + 0.18, u_depth);
+  } else if (u_style == 2) {
+    // Slice-162 fall-through (sdroxide): the screen splits at a seam
+    // (y=-0.30). NEWEST rows (depth < u_trans) hang BELOW it as a
+    // vertical waterfall (newest at the seam, older downward, full
+    // width); older rows continue ABOVE the seam as the 3D surface
+    // receding to the back. Age flows: waterfall bottom → seam →
+    // scope front → scope back. Rows are drawn independently, so
+    // the seam discontinuity is just the fold between panels.
+    if (u_depth < u_trans) {
+      yBase = -0.30 - (u_depth / u_trans) * 0.70;
+      shrinkF = 1.0;
+      flatMix = 1.0;
+    } else {
+      float sd = (u_depth - u_trans) / (1.0 - u_trans);
+      shrinkF = 1.0 - ${VIEW.back} * sd;
+      yBase = -0.30 + sd * ${(VIEW.base + VIEW.rise + 0.30).toFixed(2)};
+      flatMix = 0.0;
+    }
+  }
+  float x = (frac * 2.0 - 1.0) * shrinkF * ${VIEW.side};
+  float y = yBase
           + level * top * ${VIEW.height} * (1.0 - ${VIEW.shrink} * u_depth) * (1.0 - flatMix);
+  // Flat/fallen rows are degenerate lines otherwise — extend the
+  // top verts one row-step DOWN so each row tiles as a filled
+  // waterfall strip (slice-162 fall zone was rendering black).
+  y -= top * 0.024 * flatMix * step(0.5, float(u_style));
   v_level = level;
   v_top = top;
+  v_flat = flatMix;
   gl_Position = vec4(x, y, 0.0, 1.0);
 }`;
 
@@ -41,9 +70,9 @@ precision highp float;
 precision highp int;
 uniform float u_depth;
 uniform int u_line;
-uniform float u_trans;
 in float v_level;
 in float v_top;
+in float v_flat;
 out vec4 color;
 vec3 ramp(float t) {
   vec3 c = mix(vec3(0.05, 0.16, 0.38), vec3(0.0, 0.66, 0.78), smoothstep(0.05, 0.4, t));
@@ -56,11 +85,25 @@ void main() {
   vec3 curtain = u_line == 1
     ? ramp(v_level) * fade
     : mix(floorColor, ramp(v_level) * 0.55 * fade, v_top * smoothstep(0.02, 0.5, v_level));
-  // Slice-160: flat zone shades as full-brightness waterfall pixels.
+  // Flat/fallen zone shades as full-brightness waterfall pixels.
   vec3 flatCol = ramp(v_level);
-  vec3 c = mix(curtain, flatCol, smoothstep(u_trans, u_trans + 0.2, u_depth));
+  vec3 c = mix(curtain, flatCol, v_flat);
   color = vec4(c, 1.0);
 }`;
+
+/** Scope look (slice-162): 'fall' = sdroxide fall-through waterfall,
+ *  'tail' = slice-160 same-plane flattening, 'classic' = pre-160
+ *  full-depth curtains. */
+export type Spectrum3DStyle = 'fall' | 'tail' | 'classic';
+
+const STYLE_PRESETS: Record<
+  Spectrum3DStyle,
+  { code: number; spanDb: number; floorOffsetDb: number; transDepth: number }
+> = {
+  fall: { code: 2, spanDb: 30, floorOffsetDb: 1.5, transDepth: 0.35 },
+  tail: { code: 1, spanDb: 30, floorOffsetDb: 1.5, transDepth: 0.62 },
+  classic: { code: 0, spanDb: 45, floorOffsetDb: 3.0, transDepth: 0.62 },
+};
 
 export class Spectrum3DRenderer {
   private gl: WebGL2RenderingContext;
@@ -72,11 +115,26 @@ export class Spectrum3DRenderer {
   private axis: { centerHz: number; sampleRateHz: number } | null = null;
   private pending = 0;
 
-  /** dB from the noise floor to the top of the scale. Slice-160:
-   *  30 (was 45) so signals tower over a dark floor. */
+  /** dB from the noise floor to the top of the scale. */
   spanDb = 30;
-  /** Depth where the surface flattens into the waterfall plane. */
+  /** Depth where styles tail/fall transition to the waterfall. */
   transDepth = 0.62;
+  /** Active look (slice-162). */
+  style: Spectrum3DStyle = 'fall';
+  private styleCode = 2;
+  private floorOffsetDb = 1.5;
+
+  /** Apply a style preset (geometry code + contrast parameters).
+   *  Wheel gain adjustments to spanDb afterwards still work. */
+  setStyle(style: Spectrum3DStyle): void {
+    const p = STYLE_PRESETS[style];
+    this.style = style;
+    this.styleCode = p.code;
+    this.spanDb = p.spanDb;
+    this.floorOffsetDb = p.floorOffsetDb;
+    this.transDepth = p.transDepth;
+    this.schedule();
+  }
 
   constructor(private canvas: HTMLCanvasElement) {
     const gl = canvas.getContext('webgl2', { antialias: true });
@@ -113,7 +171,7 @@ export class Spectrum3DRenderer {
     }
     this.head = (this.head + 1) % ROWS;
     this.filled = Math.min(ROWS, this.filled + 1);
-    const row = prepareRow(bins, COLS, this.spanDb);
+    const row = prepareRow(bins, COLS, this.spanDb, this.floorOffsetDb);
     this.history.set(row, this.head * COLS);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, this.head, COLS, 1, gl.RED, gl.UNSIGNED_BYTE, row);
     this.schedule();
@@ -164,6 +222,7 @@ export class Spectrum3DRenderer {
     const uLine = loc('u_line');
     const uTrans = loc('u_trans');
     gl.uniform1f(uTrans, this.transDepth);
+    gl.uniform1i(loc('u_style'), this.styleCode);
     for (let age = this.filled - 1; age >= 0; age--) {
       gl.uniform1i(uRow, (this.head - age + ROWS) % ROWS);
       gl.uniform1f(uDepth, age / (ROWS - 1));

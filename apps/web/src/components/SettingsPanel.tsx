@@ -69,6 +69,11 @@ const COLORMAPS: UserSettings['display']['waterfall_colormap'][] = [
   'grayscale',
   'radio',
 ];
+const SCOPE3D_STYLES: UserSettings['display']['scope3d_style'][] = [
+  'fall',
+  'tail',
+  'classic',
+];
 const AVERAGING: UserSettings['display']['spectrum_averaging'][] = [
   'none',
   'linear',
@@ -418,6 +423,13 @@ function DisplaySection(
         <Toggle
           checked={props.display.speak_announcements}
           onChange={(v) => props.onChange('speak_announcements', v)}
+        />
+      </Field>
+      <Field label="3D RF Scope style">
+        <Select
+          value={props.display.scope3d_style}
+          options={SCOPE3D_STYLES}
+          onChange={(v) => props.onChange('scope3d_style', v)}
         />
       </Field>
     </div>

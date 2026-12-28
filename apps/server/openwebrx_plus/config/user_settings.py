@@ -45,6 +45,10 @@ class DisplaySettings(BaseModel):
     # Slice-136 (sdroxide borrow): spoken frequency announcements
     # via browser SpeechSynthesis (local, no service). Default off.
     speak_announcements: bool = False
+    # Slice-162: 3D RF Scope look — "fall" (sdroxide fall-through
+    # waterfall), "tail" (same-plane flattening), "classic"
+    # (full-depth curtains). Per-panel buttons override.
+    scope3d_style: Literal["fall", "tail", "classic"] = "fall"
 
 
 class AudioSettings(BaseModel):

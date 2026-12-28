@@ -2291,6 +2291,17 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 162
+Agent: Muse Spark (build mode)
+Task: Three selectable 3D scope styles incl. sdroxide fall-through.
+
+Work Log:
+- User: slice-160's same-plane flattening isn't the sdroxide look — there the waterfall hangs DOWN below the scope (newest rows at the seam, older downward), the 3D surface behind/above it. Keep all three as options.
+- Spectrum3DRenderer gains u_style: 0 classic (full-depth curtains), 1 tail (slice-160 flatten), 2 fall (newest 35% of rows hang below the seam as filled waterfall strips at full width; older rows rise behind as the 3D surface — geometry iterates once: first attempt bent the wrong end and rendered black, corrected to fold-at-front). Flat-zone rows get strip height via top-vertex extension so they tile instead of degenerating to lines. Style presets carry contrast params (classic: spanDb 45/floor−3; fall/tail: 30/−1.5).
+- UI: on-panel Fall-through/Tail/Classic buttons (top-right of the 3D panel), per-panel config override, persisted user default (Settings → Display → 3D RF Scope style, server+web plumbing). Passband overlay now uses effective cuts and only shades the 3D zone in fall/tail.
+- Verified headless on simulated: all three styles render distinctly; fall shows surface-over-waterfall with aligned carrier streaks across the seam. Test receiver deleted after.
+
+---
 Task ID: 161
 Agent: Muse Spark (build mode)
 Task: Honest connection states — explain stale instead of hiding it.

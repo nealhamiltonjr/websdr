@@ -9,11 +9,16 @@ export const VIEW = { back: 0.38, side: 0.96, base: -0.92, rise: 1.3, height: 0.
  *  Slice-160: floor at median−1.5 (was −3) so the noise carpet sits
  *  LOW — with spanDb≈30 the surface reads as dark floor + peaks
  *  (sdroxide look) instead of a uniform noisy plateau. */
-export function prepareRow(bins: ArrayLike<number>, cols: number, spanDb: number): Uint8Array {
+export function prepareRow(
+  bins: ArrayLike<number>,
+  cols: number,
+  spanDb: number,
+  floorOffsetDb = 1.5,
+): Uint8Array {
   const n = bins.length;
   const out = new Uint8Array(cols);
   if (n === 0) return out;
-  const floor = Float32Array.from(bins).sort()[n >> 1] - 1.5;
+  const floor = Float32Array.from(bins).sort()[n >> 1] - floorOffsetDb;
   for (let x = 0; x < cols; x++) {
     const a = Math.floor((x * n) / cols);
     const b = Math.max(a + 1, Math.floor(((x + 1) * n) / cols));

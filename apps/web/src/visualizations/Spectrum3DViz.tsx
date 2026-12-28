@@ -1,24 +1,51 @@
 /** 3D RF spectrum scope, in the style of a transceiver's 3D band scope.
  *  Uses the same FFT frames as the 2D spectrum, so it works with any source. */
 
-import { createSignal, onCleanup, onMount, Show } from 'solid-js';
+import { createSignal, onCleanup, onMount, For, Show } from 'solid-js';
 import { receiverRegistry } from '../sessions/ReceiverSession';
 import { requestTune } from '../sessions/tuneBus';
-import { Spectrum3DRenderer } from '../lib/webgl2/Spectrum3DRenderer';
+import {
+  Spectrum3DRenderer,
+  type Spectrum3DStyle,
+} from '../lib/webgl2/Spectrum3DRenderer';
+import { userSettings } from '../lib/userSettingsStore';
 import { fracAt, project } from '../lib/webgl2/spectrum3dMath';
 import { fractionAtFreq, freqAtFraction, inSpan, passbandAround, type FreqAxis } from './freqAxis';
 import { registerViz, type VizProps } from './registry';
 
+export interface Spectrum3DConfig {
+  /** Per-panel style override (slice-162); default: user setting. */
+  style?: Spectrum3DStyle;
+}
+
+const STYLE_LABELS: Record<Spectrum3DStyle, string> = {
+  fall: 'Fall-through',
+  tail: 'Tail',
+  classic: 'Classic',
+};
+
 function Spectrum3DViz(props: VizProps): import('solid-js').JSX.Element {
   let glCanvas: HTMLCanvasElement | undefined;
   let overlay: HTMLCanvasElement | undefined;
+  let rendererRef: Spectrum3DRenderer | undefined;
   const [failed, setFailed] = createSignal('');
+  // Slice-162: style = panel config > user setting > 'fall'.
+  const panelCfg = (props.config ?? {}) as Spectrum3DConfig;
+  const [styleSignal, setStyleSignal] = createSignal<Spectrum3DStyle>(
+    panelCfg.style ?? userSettings()?.display.scope3d_style ?? 'fall',
+  );
+  const applyStyle = (s: Spectrum3DStyle) => {
+    setStyleSignal(s);
+    rendererRef?.setStyle(s);
+  };
 
   onMount(() => {
     if (!glCanvas || !overlay) return;
     let renderer: Spectrum3DRenderer;
     try {
       renderer = new Spectrum3DRenderer(glCanvas);
+      renderer.setStyle(styleSignal());
+      rendererRef = renderer;
     } catch (e) {
       console.warn('[Spectrum3DViz]', e);
       setFailed(String(e));
@@ -44,19 +71,24 @@ function Spectrum3DViz(props: VizProps): import('solid-js').JSX.Element {
       const meta = session.getCurrentMetadata();
       const tuned = meta?.frequency;
       if (tuned !== undefined && inSpan(axis, tuned)) {
-        const [lo, hi] = passbandAround(meta?.mode, tuned);
+        const [lo, hi] = meta?.dspCuts
+          ? ([tuned + meta.dspCuts.low, tuned + meta.dspCuts.high] as const)
+          : passbandAround(meta?.mode, tuned);
         const l = fractionAtFreq(axis, lo);
         const r = fractionAtFreq(axis, hi);
+        // Slice-162: passband shading covers only the 3D part in
+        // tail/fall styles (beyond the fold the projection differs).
+        const dFar = styleSignal() === 'classic' ? 1 : 0.62;
         ctx.beginPath();
         ctx.moveTo(...at(l, 0));
-        ctx.lineTo(...at(l, 1));
-        ctx.lineTo(...at(r, 1));
+        ctx.lineTo(...at(l, dFar));
+        ctx.lineTo(...at(r, dFar));
         ctx.lineTo(...at(r, 0));
         ctx.fillStyle = 'rgba(255,170,40,0.14)';
         ctx.fill();
         ctx.beginPath();
         ctx.moveTo(...at(fractionAtFreq(axis, tuned), 0));
-        ctx.lineTo(...at(fractionAtFreq(axis, tuned), 1));
+        ctx.lineTo(...at(fractionAtFreq(axis, tuned), dFar));
         ctx.strokeStyle = 'rgba(255,170,40,0.85)';
         ctx.stroke();
       }
@@ -119,6 +151,25 @@ function Spectrum3DViz(props: VizProps): import('solid-js').JSX.Element {
         class="absolute inset-0 h-full w-full cursor-crosshair"
         title="Click: tune · Wheel: gain"
       />
+      {/* Slice-162: style quick-switch (fall-through / tail / classic). */}
+      <div class="absolute right-1.5 top-1.5 z-10 flex gap-0.5">
+        <For each={Object.entries(STYLE_LABELS) as [Spectrum3DStyle, string][]}>
+          {([value, label]) => (
+            <button
+              type="button"
+              class={`rounded px-1.5 py-0.5 font-mono text-[9px] ${
+                styleSignal() === value
+                  ? 'bg-amber-450/30 text-amber-450 ring-1 ring-amber-450/60'
+                  : 'bg-base-800/80 text-base-300 hover:bg-base-700'
+              }`}
+              title={`3D scope style: ${label}`}
+              onClick={() => applyStyle(value)}
+            >
+              {label}
+            </button>
+          )}
+        </For>
+      </div>
       <Show when={failed()}>
         <div class="absolute inset-0 flex items-center justify-center p-2 font-mono text-xs text-rose-300">
           3D scope unavailable: {failed()}

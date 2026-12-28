@@ -216,6 +216,12 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-135: session FFT ring (512) hydrates waterfall panels on
    remount — history survives tab switches instead of regrowing
    from empty (headless-verified).
+   Slice-162: 3D scope styles — Fall-through (sdroxide: newest
+   rows hang below the seam as a vertical waterfall, 3D surface
+   behind/above), Tail (slice-160 same-plane flattening), and
+   Classic (pre-160 full-depth curtains), selectable on the
+   panel (Fall-through/Tail/Classic buttons) and as a persisted
+   user default (Settings → Display → 3D RF Scope style).
    Slice-161: honest connection states — Kiwi stage telemetry
    (connecting/auth/handshake/streaming/refused/waiting-retry
    with last error + attempt countdown) flows into
