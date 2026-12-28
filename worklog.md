@@ -2291,6 +2291,16 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 163
+Agent: Muse Spark (build mode)
+Task: Aperture drag overhaul (offsets corrupted mid-drag).
+
+Work Log:
+- User: aperture doesn't drag easily and screws up offsets when it does. Root cause: deltas were computed as freqAtFraction(liveAxis) − freqAtFraction(pressAxis) — on retuning sources (Kiwi) the axis recentres as tune commands land, double-counting movement. Rect also lagged server echo under the cursor.
+- Fix: all drag math in fraction space anchored at press (deltaHz = Δfrac × press-time span); edges anchored at press-time absolute edges. Optimistic local passband override in both vizs (onLocalCuts during drag, cleared 800 ms after pointer-up for the echo). Grab tolerance scales 10–26 px with canvas width.
+- Verified: simulated centre-drag +90 px → +164,634 Hz exact (2.4 MHz span/1312 px); Heppen edge/centre drags from slice-157 still behave (same code paths, clamps unit-tested). Web 382 passed.
+
+---
 Task ID: 162
 Agent: Muse Spark (build mode)
 Task: Three selectable 3D scope styles incl. sdroxide fall-through.

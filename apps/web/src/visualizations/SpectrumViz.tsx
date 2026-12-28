@@ -114,10 +114,18 @@ function SpectrumViz(props: VizProps): import('solid-js').JSX.Element {
       },
     });
     // Slice-157: draggable passband aperture (move = retune,
-    // edges = filter width).
+    // edges = filter width). Slice-163: optimistic local rect
+    // while dragging (server echo lags), cleared shortly after.
+    const [apertureOverride, setApertureOverride] = createSignal<{
+      lo: number;
+      hi: number;
+    } | null>(null);
+    let overrideTimer: ReturnType<typeof setTimeout> | undefined;
     const detachAperture = attachApertureDrag(canvasRef, {
       getAxis: () => renderer?.getAxis() ?? null,
       getPassband: () => {
+        const ov = apertureOverride();
+        if (ov) return [ov.lo, ov.hi] as const;
         if (!(userSettings()?.display.show_passband_overlay ?? true)) return null;
         const meta = session.getCurrentMetadata();
         if (!meta) return null;
@@ -136,12 +144,18 @@ function SpectrumViz(props: VizProps): import('solid-js').JSX.Element {
           high_cut_hz: Math.round(hi - f),
         });
       },
+      onLocalCuts: (lo, hi) => setApertureOverride({ lo, hi }),
+      onDragEnd: () => {
+        clearTimeout(overrideTimer);
+        overrideTimer = setTimeout(() => setApertureOverride(null), 800);
+      },
     });
     onCleanup(() => {
       unsub();
       detachCrosshair?.();
       detachView();
       detachAperture();
+      clearTimeout(overrideTimer);
     });
   });
 

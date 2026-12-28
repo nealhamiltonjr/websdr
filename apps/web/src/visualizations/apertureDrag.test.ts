@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
-import { apertureHit, clampApertureCuts } from './apertureDrag';
+import { apertureHit, clampApertureCuts, deltaHzForDrag } from './apertureDrag';
 
 describe('apertureHit (slice-157)', () => {
   // Passband 0.4..0.6 of a 1000px canvas.
@@ -30,6 +30,14 @@ describe('apertureHit (slice-157)', () => {
     // USB: carrier at frac 0.5, band starts at 0.50006 (150 Hz up).
     expect(apertureHit(0.5, 0.50006, 0.50119, 1312)).toBe('move');
     expect(apertureHit(0.45, 0.50006, 0.50119, 1312)).toBeNull();
+  });
+});
+
+describe('deltaHzForDrag (slice-163)', () => {
+  it('is pure fraction movement × press-time span (axis-independent)', () => {
+    expect(deltaHzForDrag(0.6, 0.5, 29297)).toBeCloseTo(2929.7, 6);
+    expect(deltaHzForDrag(0.45, 0.5, 29297)).toBeCloseTo(-1464.85, 6);
+    expect(deltaHzForDrag(0.5, 0.5, 29297)).toBe(0);
   });
 });
 

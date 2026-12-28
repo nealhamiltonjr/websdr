@@ -216,6 +216,11 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-135: session FFT ring (512) hydrates waterfall panels on
    remount — history survives tab switches instead of regrowing
    from empty (headless-verified).
+   Slice-163: aperture drag overhaul — fraction-space deltas
+   anchored at press (immune to mid-drag axis recentring, the
+   "screws up offsets" bug), optimistic local passband rect
+   during drags, adaptive grab tolerance (10–26 px). Verified
+   exact: +90 px = +164,634 Hz on simulated spectrum.
    Slice-162: 3D scope styles — Fall-through (sdroxide: newest
    rows hang below the seam as a vertical waterfall, 3D surface
    behind/above), Tail (slice-160 same-plane flattening), and

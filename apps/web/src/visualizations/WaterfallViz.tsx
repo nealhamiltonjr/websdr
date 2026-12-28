@@ -239,12 +239,20 @@ function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
     onCleanup(() => detachView());
     // Slice-157: draggable passband aperture (move = retune,
     // edges = filter width), same host shape as the spectrum.
+    // Slice-163: optimistic local rect while dragging.
+    const [apertureOverride, setApertureOverride] = createSignal<{
+      lo: number;
+      hi: number;
+    } | null>(null);
+    let overrideTimer: ReturnType<typeof setTimeout> | undefined;
     const detachAperture = attachApertureDrag(canvasRef, {
       getAxis: () => {
         const ax = axisSignal();
         return ax ? visibleAxis(ax, viewSignal()) : null;
       },
       getPassband: () => {
+        const ov = apertureOverride();
+        if (ov) return [ov.lo, ov.hi] as const;
         if (!(userSettings()?.display.show_passband_overlay ?? true)) return null;
         const meta = receiverRegistry
           .getOrCreate(props.receiverId)
@@ -270,8 +278,16 @@ function WaterfallViz(props: VizProps): import('solid-js').JSX.Element {
           high_cut_hz: Math.round(hi - f),
         });
       },
+      onLocalCuts: (lo, hi) => setApertureOverride({ lo, hi }),
+      onDragEnd: () => {
+        clearTimeout(overrideTimer);
+        overrideTimer = setTimeout(() => setApertureOverride(null), 800);
+      },
     });
-    onCleanup(() => detachAperture());
+    onCleanup(() => {
+      detachAperture();
+      clearTimeout(overrideTimer);
+    });
   });
 
   onCleanup(() => {

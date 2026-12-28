@@ -8,39 +8,45 @@
  *  the pointer wiring is a thin DOM layer over it.
  */
 
-import {
-  fractionAtFreq,
-  freqAtFraction,
-  type FreqAxis,
-} from './freqAxis';
+import { fractionAtFreq, type FreqAxis } from './freqAxis';
 
 export type ApertureHit = 'left' | 'right' | 'move';
 
-const EDGE_TOL_PX = 10;
 const MIN_WIDTH_PX = 24;
 const MIN_WIDTH_HZ = 300;
 const MAX_EDGE_OFFSET_HZ = 6000;
 
 /** Classify a pointer position (axis fraction) against the passband
- *  [loFrac, hiFrac] on a canvas of `widthPx` pixels. */
+ *  [loFrac, hiFrac] on a canvas of `widthPx` pixels.
+ *  Slice-163: tolerance scales with canvas width (10–26 px) so
+ *  narrow-span apertures stay grabbable. */
 export function apertureHit(
   frac: number,
   loFrac: number,
   hiFrac: number,
   widthPx: number,
 ): ApertureHit | null {
+  const tol = Math.max(10, Math.min(26, widthPx * 0.015));
   const x = frac * widthPx;
   const loX = loFrac * widthPx;
   const hiX = hiFrac * widthPx;
   if (hiX - loX > MIN_WIDTH_PX) {
-    if (Math.abs(x - loX) <= EDGE_TOL_PX) return 'left';
-    if (Math.abs(x - hiX) <= EDGE_TOL_PX) return 'right';
+    if (Math.abs(x - loX) <= tol) return 'left';
+    if (Math.abs(x - hiX) <= tol) return 'right';
   }
   // Inside, or within tolerance of an edge: the carrier itself sits
   // just BELOW the USB aperture (low cut = carrier+150 Hz), and a
   // press there must still grab the aperture (slice-157 diag).
-  if (x >= loX - EDGE_TOL_PX && x <= hiX + EDGE_TOL_PX) return 'move';
+  if (x >= loX - tol && x <= hiX + tol) return 'move';
   return null;
+}
+
+/** Drag delta in Hz from axis-fraction movement (slice-163).
+ *  Deltas are computed from the axis captured at press — never from
+ *  the live axis, which recentres mid-drag on retuning sources
+ *  (that double-counting was the "screws up the offsets" bug). */
+export function deltaHzForDrag(fracNow: number, fracStart: number, spanHz: number): number {
+  return (fracNow - fracStart) * spanHz;
 }
 
 /** Clamp absolute edges to values meaningful for the mode
@@ -85,20 +91,34 @@ export interface ApertureHost {
   onTune: (hz: number) => void;
   /** New absolute passband edges after an edge drag. */
   onCuts: (loHz: number, hiHz: number) => void;
+  /** Slice-163: optimistic local edges during a drag (display only,
+   *  no server patch) so the rectangle tracks the pointer instead
+   *  of lagging the metadata echo. */
+  onLocalCuts?: (loHz: number, hiHz: number) => void;
+  /** Slice-163: drag ended — host clears its optimistic override
+   *  once the server echo has had time to land. */
+  onDragEnd?: () => void;
 }
 
 export function attachApertureDrag(
   canvas: HTMLCanvasElement,
   host: ApertureHost,
 ): () => void {
+  // Slice-163: all drag math is fraction-space anchored at press —
+  // the live axis may recentre mid-drag (Kiwi retunes), and mixing
+  // axes corrupted deltas ("screws up the offsets", user report).
   let drag: {
     kind: ApertureHit;
-    startHz: number;
+    startFrac: number;
+    startSpanHz: number;
     startTuned: number;
+    startLoHz: number;
+    startHiHz: number;
     loHz: number;
     hiHz: number;
+    appliedTuned: number;
+    lastDeltaHz: number;
     lastSent: number;
-    lastHz: number;
   } | null = null;
 
   const fracAt = (ev: PointerEvent): number =>
@@ -116,6 +136,37 @@ export function attachApertureDrag(
     );
   };
 
+  const applyDelta = (d: (typeof drag) & object, deltaHz: number) => {
+    if (d.kind === 'move') {
+      const newTuned = d.startTuned + deltaHz;
+      const applied = newTuned - d.appliedTuned;
+      d.appliedTuned = newTuned;
+      d.loHz += applied;
+      d.hiHz += applied;
+      host.onTune(Math.round(newTuned));
+      host.onLocalCuts?.(d.loHz, d.hiHz);
+    } else if (d.kind === 'left') {
+      const rawLo = Math.max(
+        d.startTuned - MAX_EDGE_OFFSET_HZ,
+        Math.min(d.startLoHz + deltaHz, d.hiHz - MIN_WIDTH_HZ),
+      );
+      const [lo, hi] = clampApertureCuts(host.getMode?.(), d.startTuned, rawLo, d.hiHz);
+      d.loHz = lo;
+      d.hiHz = hi;
+      host.onCuts(lo, hi);
+      host.onLocalCuts?.(lo, hi);
+    } else {
+      const rawHi = Math.min(
+        d.startTuned + MAX_EDGE_OFFSET_HZ,
+        Math.max(d.startHiHz + deltaHz, d.loHz + MIN_WIDTH_HZ),
+      );
+      const [lo, hi] = clampApertureCuts(host.getMode?.(), d.startTuned, d.loHz, rawHi);
+      d.loHz = lo;
+      d.hiHz = hi;
+      host.onCuts(lo, hi);
+    }
+  };
+
   const onDown = (ev: PointerEvent) => {
     if (ev.button !== 0) return;
     const hit = region(ev);
@@ -125,12 +176,16 @@ export function attachApertureDrag(
     if (!hit || !axis || !pb || tuned == null) return;
     drag = {
       kind: hit,
-      startHz: freqAtFraction(axis, fracAt(ev)),
+      startFrac: fracAt(ev),
+      startSpanHz: axis.sampleRateHz,
       startTuned: tuned,
+      startLoHz: pb[0],
+      startHiHz: pb[1],
       loHz: pb[0],
       hiHz: pb[1],
+      appliedTuned: tuned,
+      lastDeltaHz: 0,
       lastSent: 0,
-      lastHz: freqAtFraction(axis, fracAt(ev)),
     };
     canvas.setPointerCapture?.(ev.pointerId);
     canvas.style.cursor = hit === 'move' ? 'grabbing' : 'ew-resize';
@@ -143,61 +198,20 @@ export function attachApertureDrag(
   const onMove = (ev: PointerEvent) => {
     if (!drag) {
       const hit = region(ev);
-      canvas.style.cursor =
-        hit === 'move' ? 'grab' : hit ? 'ew-resize' : '';
+      canvas.style.cursor = hit === 'move' ? 'grab' : hit ? 'ew-resize' : '';
       return;
     }
-    const axis = host.getAxis();
-    if (!axis) return;
-    const hz = freqAtFraction(axis, fracAt(ev));
-    drag.lastHz = hz;
+    drag.lastDeltaHz = deltaHzForDrag(fracAt(ev), drag.startFrac, drag.startSpanHz);
     const now = performance.now();
     if (now - drag.lastSent < 80) return;
     drag.lastSent = now;
-    if (drag.kind === 'move') {
-      host.onTune(Math.round(drag.startTuned + (hz - drag.startHz)));
-    } else if (drag.kind === 'left') {
-      const rawLo = Math.max(
-        drag.startTuned - MAX_EDGE_OFFSET_HZ,
-        Math.min(hz, drag.hiHz - MIN_WIDTH_HZ),
-      );
-      const [lo, hi] = clampApertureCuts(host.getMode?.(), drag.startTuned, rawLo, drag.hiHz);
-      drag.loHz = lo;
-      drag.hiHz = hi;
-      host.onCuts(lo, hi);
-    } else {
-      const rawHi = Math.min(
-        drag.startTuned + MAX_EDGE_OFFSET_HZ,
-        Math.max(hz, drag.loHz + MIN_WIDTH_HZ),
-      );
-      const [lo, hi] = clampApertureCuts(host.getMode?.(), drag.startTuned, drag.loHz, rawHi);
-      drag.loHz = lo;
-      drag.hiHz = hi;
-      host.onCuts(lo, hi);
-    }
+    applyDelta(drag, drag.lastDeltaHz);
   };
 
   const onUp = () => {
-    // Flush the final position so fast drags land exactly.
     if (drag) {
-      const hz = drag.lastHz;
-      if (drag.kind === 'move') {
-        host.onTune(Math.round(drag.startTuned + (hz - drag.startHz)));
-      } else if (drag.kind === 'left') {
-        const rawLo = Math.max(
-          drag.startTuned - MAX_EDGE_OFFSET_HZ,
-          Math.min(hz, drag.hiHz - MIN_WIDTH_HZ),
-        );
-        const [lo, hi] = clampApertureCuts(host.getMode?.(), drag.startTuned, rawLo, drag.hiHz);
-        host.onCuts(lo, hi);
-      } else {
-        const rawHi = Math.min(
-          drag.startTuned + MAX_EDGE_OFFSET_HZ,
-          Math.max(hz, drag.loHz + MIN_WIDTH_HZ),
-        );
-        const [lo, hi] = clampApertureCuts(host.getMode?.(), drag.startTuned, drag.loHz, rawHi);
-        host.onCuts(lo, hi);
-      }
+      applyDelta(drag, drag.lastDeltaHz);
+      host.onDragEnd?.();
     }
     drag = null;
     canvas.style.cursor = '';
