@@ -2291,6 +2291,17 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 164
+Agent: Muse Spark (build mode)
+Task: Fall-through direction fix (back-to-front, then fall).
+
+Work Log:
+- User: in Fall-through the flat/waterfall part "runs from front" — it should run back-to-front then fall through. Slice-162's fall had newest at the seam splitting two ways (down the waterfall AND back/up the scope) — age discontinuous.
+- Fix: style-2 shader remapped — depth<FALL_TRANS(0.4) is the scope zone with newest at BACK (top, narrow) flowing to front/seam (full width, peaks growing), depth>=TRANS falls below the seam as waterfall strips (newest at seam, aging downward). One continuous age stream.
+- Overlay/click: projectFall/fracAtFall pure helpers (round-trip tested) used for passband quad (stations back→seam→bottom), tuned line, seam labels, and click-to-tune in fall style. Tail/Classic unchanged.
+- Verified headless on simulated: carrier spikes born at back edge, streaks continuous across seam into waterfall below. Web 384 passed.
+
+---
 Task ID: 163
 Agent: Muse Spark (build mode)
 Task: Aperture drag overhaul (offsets corrupted mid-drag).

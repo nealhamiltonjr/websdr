@@ -9,7 +9,13 @@ import {
   type Spectrum3DStyle,
 } from '../lib/webgl2/Spectrum3DRenderer';
 import { userSettings } from '../lib/userSettingsStore';
-import { fracAt, project } from '../lib/webgl2/spectrum3dMath';
+import {
+  FALL_TRANS,
+  fracAt,
+  fracAtFall,
+  project,
+  projectFall,
+} from '../lib/webgl2/spectrum3dMath';
 import { fractionAtFreq, freqAtFraction, inSpan, passbandAround, type FreqAxis } from './freqAxis';
 import { registerViz, type VizProps } from './registry';
 
@@ -64,39 +70,43 @@ function Spectrum3DViz(props: VizProps): import('solid-js').JSX.Element {
       overlay!.width = Math.floor(w * dpr);
       overlay!.height = Math.floor(h * dpr);
       ctx.scale(dpr, dpr);
+      // Slice-164: fall style uses its own projection (back→front→fall).
+      const sty = styleSignal();
+      const proj = sty === 'fall' ? projectFall : project;
       const at = (frac: number, depth: number) => {
-        const p = project(frac, depth);
+        const p = proj(frac, depth);
         return [((p.x + 1) / 2) * w, ((1 - p.y) / 2) * h] as const;
       };
       const meta = session.getCurrentMetadata();
       const tuned = meta?.frequency;
+      const stations =
+        sty === 'fall' ? [0, FALL_TRANS, 1] : sty === 'classic' ? [0, 1] : [0, 0.62];
       if (tuned !== undefined && inSpan(axis, tuned)) {
         const [lo, hi] = meta?.dspCuts
           ? ([tuned + meta.dspCuts.low, tuned + meta.dspCuts.high] as const)
           : passbandAround(meta?.mode, tuned);
         const l = fractionAtFreq(axis, lo);
         const r = fractionAtFreq(axis, hi);
-        // Slice-162: passband shading covers only the 3D part in
-        // tail/fall styles (beyond the fold the projection differs).
-        const dFar = styleSignal() === 'classic' ? 1 : 0.62;
         ctx.beginPath();
-        ctx.moveTo(...at(l, 0));
-        ctx.lineTo(...at(l, dFar));
-        ctx.lineTo(...at(r, dFar));
-        ctx.lineTo(...at(r, 0));
+        ctx.moveTo(...at(l, stations[0]));
+        for (const d of stations) ctx.lineTo(...at(l, d));
+        for (const d of [...stations].reverse()) ctx.lineTo(...at(r, d));
+        ctx.closePath();
         ctx.fillStyle = 'rgba(255,170,40,0.14)';
         ctx.fill();
+        const tf = fractionAtFreq(axis, tuned);
         ctx.beginPath();
-        ctx.moveTo(...at(fractionAtFreq(axis, tuned), 0));
-        ctx.lineTo(...at(fractionAtFreq(axis, tuned), dFar));
+        ctx.moveTo(...at(tf, stations[0]));
+        for (const d of stations) ctx.lineTo(...at(tf, d));
         ctx.strokeStyle = 'rgba(255,170,40,0.85)';
         ctx.stroke();
       }
       ctx.fillStyle = '#8fa3bf';
       ctx.font = '10px monospace';
       ctx.textAlign = 'center';
+      const labelDepth = sty === 'fall' ? FALL_TRANS : 0;
       for (const frac of [0.1, 0.3, 0.5, 0.7, 0.9]) {
-        const [x, y] = at(frac, 0);
+        const [x, y] = at(frac, labelDepth);
         ctx.fillText((freqAtFraction(axis, frac) / 1e6).toFixed(4), x, Math.min(h - 2, y + 11));
       }
     };
@@ -115,10 +125,10 @@ function Spectrum3DViz(props: VizProps): import('solid-js').JSX.Element {
     const onClick = (e: MouseEvent) => {
       if (!axis) return;
       const box = overlay!.getBoundingClientRect();
-      const frac = fracAt(
-        ((e.clientX - box.left) / box.width) * 2 - 1,
-        1 - ((e.clientY - box.top) / box.height) * 2,
-      );
+      const nx = ((e.clientX - box.left) / box.width) * 2 - 1;
+      const ny = 1 - ((e.clientY - box.top) / box.height) * 2;
+      const frac =
+        styleSignal() === 'fall' ? fracAtFall(nx, ny) : fracAt(nx, ny);
       if (frac !== null) requestTune(props.receiverId, Math.round(freqAtFraction(axis, frac)));
     };
     const onWheel = (e: WheelEvent) => {

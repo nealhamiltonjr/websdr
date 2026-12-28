@@ -28,33 +28,35 @@ void main() {
   float frac = float(col) / float(${COLS - 1});
   float shrinkF = 1.0 - ${VIEW.back} * u_depth;
   float yBase = ${VIEW.base.toFixed(2)} + ${VIEW.rise.toFixed(2)} * u_depth;
+  float heightScale = 1.0 - ${VIEW.shrink} * u_depth;
   float flatMix = 0.0;
   if (u_style == 1) {
     // Slice-160 same-plane tail: beyond u_trans the surface lies
     // flat and shades like waterfall pixels, continuing behind.
     flatMix = smoothstep(u_trans - 0.08, u_trans + 0.18, u_depth);
   } else if (u_style == 2) {
-    // Slice-162 fall-through (sdroxide): the screen splits at a seam
-    // (y=-0.30). NEWEST rows (depth < u_trans) hang BELOW it as a
-    // vertical waterfall (newest at the seam, older downward, full
-    // width); older rows continue ABOVE the seam as the 3D surface
-    // receding to the back. Age flows: waterfall bottom → seam →
-    // scope front → scope back. Rows are drawn independently, so
-    // the seam discontinuity is just the fold between panels.
+    // Slice-164 fall-through corrected (sdroxide flow): ONE continuous
+    // age stream — newest rows are born at the BACK (top, narrow),
+    // flow FORWARD to the front edge, then FALL through the seam
+    // into the waterfall below (newest at the seam, aging downward).
+    // depth < u_trans: 3D scope zone (back → front).
+    // depth >= u_trans: waterfall zone (seam → bottom).
     if (u_depth < u_trans) {
-      yBase = -0.30 - (u_depth / u_trans) * 0.70;
+      float sd = u_depth / u_trans; // 0 back/newest .. 1 front/seam
+      shrinkF = (1.0 - ${VIEW.back}) + ${VIEW.back} * sd;
+      yBase = mix(${(VIEW.base + VIEW.rise).toFixed(2)}, -0.30, sd);
+      heightScale = 0.6 + 0.4 * sd; // peaks grow as they approach
+      flatMix = 0.0;
+    } else {
+      float wf = (u_depth - u_trans) / (1.0 - u_trans);
+      yBase = -0.30 - wf * 0.70;
       shrinkF = 1.0;
       flatMix = 1.0;
-    } else {
-      float sd = (u_depth - u_trans) / (1.0 - u_trans);
-      shrinkF = 1.0 - ${VIEW.back} * sd;
-      yBase = -0.30 + sd * ${(VIEW.base + VIEW.rise + 0.30).toFixed(2)};
-      flatMix = 0.0;
     }
   }
   float x = (frac * 2.0 - 1.0) * shrinkF * ${VIEW.side};
   float y = yBase
-          + level * top * ${VIEW.height} * (1.0 - ${VIEW.shrink} * u_depth) * (1.0 - flatMix);
+          + level * top * ${VIEW.height} * heightScale * (1.0 - flatMix);
   // Flat/fallen rows are degenerate lines otherwise — extend the
   // top verts one row-step DOWN so each row tiles as a filled
   // waterfall strip (slice-162 fall zone was rendering black).
@@ -100,7 +102,7 @@ const STYLE_PRESETS: Record<
   Spectrum3DStyle,
   { code: number; spanDb: number; floorOffsetDb: number; transDepth: number }
 > = {
-  fall: { code: 2, spanDb: 30, floorOffsetDb: 1.5, transDepth: 0.35 },
+  fall: { code: 2, spanDb: 30, floorOffsetDb: 1.5, transDepth: 0.4 },
   tail: { code: 1, spanDb: 30, floorOffsetDb: 1.5, transDepth: 0.62 },
   classic: { code: 0, spanDb: 45, floorOffsetDb: 3.0, transDepth: 0.62 },
 };

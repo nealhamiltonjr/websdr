@@ -43,3 +43,45 @@ export function fracAt(x: number, y: number): number | null {
   const frac = (x / ((1 - VIEW.back * depth) * VIEW.side) + 1) / 2;
   return frac >= 0 && frac <= 1 ? frac : null;
 }
+
+// --- Fall-through projection (slice-164) ---------------------------------
+// Mirrors the u_style==2 shader branch: depth<FALL_TRANS is the 3D
+// scope zone (newest at BACK depth=0 → front/seam at depth=TRANS);
+// beyond it rows have fallen into the waterfall below the seam.
+
+export const FALL_TRANS = 0.4;
+export const FALL_SEAM_Y = -0.3;
+export const FALL_BACK_Y = VIEW.base + VIEW.rise; // 0.38
+
+export function projectFall(frac: number, depth: number, level = 0): { x: number; y: number } {
+  const d = Math.max(0, Math.min(1, depth));
+  if (d < FALL_TRANS) {
+    const sd = d / FALL_TRANS;
+    const shrinkF = 1 - VIEW.back + VIEW.back * sd;
+    return {
+      x: (frac * 2 - 1) * shrinkF * VIEW.side,
+      y:
+        FALL_BACK_Y +
+        (FALL_SEAM_Y - FALL_BACK_Y) * sd +
+        level * VIEW.height * (0.6 + 0.4 * sd),
+    };
+  }
+  const wf = (d - FALL_TRANS) / (1 - FALL_TRANS);
+  return {
+    x: (frac * 2 - 1) * VIEW.side,
+    y: FALL_SEAM_Y - wf * (FALL_SEAM_Y + 1),
+  };
+}
+
+/** Inverse of `projectFall` for click-to-tune in fall style. */
+export function fracAtFall(x: number, y: number): number | null {
+  let frac: number;
+  if (y >= FALL_SEAM_Y) {
+    const sd = Math.max(0, Math.min(1, (FALL_BACK_Y - y) / (FALL_BACK_Y - FALL_SEAM_Y)));
+    const shrinkF = 1 - VIEW.back + VIEW.back * sd;
+    frac = (x / (shrinkF * VIEW.side) + 1) / 2;
+  } else {
+    frac = (x / VIEW.side + 1) / 2;
+  }
+  return frac >= 0 && frac <= 1 ? frac : null;
+}

@@ -413,6 +413,8 @@ the manually restored pycsdr venv; test via `scripts/run-server-tests.sh`).
 - [x] Waterfall clarity pass 2026-12-26 (slice-132): float history
   + remap-through-range (seam eliminated), floor-anchored
   AutoRanger, row blending. Headless-verified vs reference look.
+- [x] Fall-through flow direction fix 2026-12-28 (slice-164):
+  back→front→fall continuous age stream + fall projection.
 - [x] Aperture drag overhaul 2026-12-28 (slice-163):
   axis-anchored deltas, optimistic rect, adaptive grab zones.
 - [x] 3D scope styles (fall/tail/classic) 2026-12-28
