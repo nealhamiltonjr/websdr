@@ -216,6 +216,11 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-135: session FFT ring (512) hydrates waterfall panels on
    remount — history survives tab switches instead of regrowing
    from empty (headless-verified).
+   Slice-165: 3D Cascade Scope (new panel type, cloned from
+   Tail) — depth-compensated emphasis keeps strong signals
+   strong to the back edge, rows then fall UP into a standing
+   spectrum wall showing final-strength profiles. Original
+   3D RF Scope styles untouched; Cascade also selectable there.
    Slice-164: Fall-through direction corrected — newest rows
    are born at the BACK of the scope, flow back→front, then
    fall through the seam into the waterfall below (one

@@ -2291,6 +2291,17 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 165
+Agent: Muse Spark (build mode)
+Task: 3D Cascade Scope — Tail clone with depth emphasis + fall-up wall.
+
+Work Log:
+- User: clone the Tail scope and add (1) contrast/emphasis that grows along the route so signals starting strong remain strong to the back, (2) at the back edge a "fall up" into a standing spectrum wall (same style) so a signal's start→end strength is visible across the plane. Explicitly an extra scope, not a replacement.
+- Renderer: style code 3 (cascade) in Spectrum3DRenderer — scope zone (depth<0.72) with lvlE = level×(1+1.2·sd) emphasis on height+color; beyond, rows rise into a stacked-strip wall at 2.2× emphasis (strip extension flips sign so wall rows tile upward). Perspective matches classic project() under depth rescale so overlay/click stay exact.
+- New viz type spectrum-3d-cascade (SpectrumCascadeViz, cloned from Spectrum3DViz with fixed cascade style, rescaled overlay projection); registered builtin + pin updated; Displays section gains "+ 3D Cascade". Original 3D RF Scope also gained the Cascade style button.
+- Verified headless on simulated: front curtains with towering carriers, emphasis holding to the back edge, speckled fall-up wall at top-back. Web 384 passed.
+
+---
 Task ID: 164
 Agent: Muse Spark (build mode)
 Task: Fall-through direction fix (back-to-front, then fall).

@@ -30,10 +30,29 @@ void main() {
   float yBase = ${VIEW.base.toFixed(2)} + ${VIEW.rise.toFixed(2)} * u_depth;
   float heightScale = 1.0 - ${VIEW.shrink} * u_depth;
   float flatMix = 0.0;
+  float lvlE = level;
   if (u_style == 1) {
     // Slice-160 same-plane tail: beyond u_trans the surface lies
     // flat and shades like waterfall pixels, continuing behind.
     flatMix = smoothstep(u_trans - 0.08, u_trans + 0.18, u_depth);
+  } else if (u_style == 3) {
+    // Slice-165 cascade (cloned tail flow, front→back): depth-
+    // compensated emphasis so strong signals stay strong to the
+    // back edge; beyond u_trans rows FALL UP into a standing
+    // spectrum wall (final-strength profile, stacked strips).
+    if (u_depth < u_trans) {
+      float sd = u_depth / u_trans;
+      yBase = ${VIEW.base.toFixed(2)} + ${VIEW.rise.toFixed(2)} * sd;
+      shrinkF = 1.0 - ${VIEW.back} * sd;
+      lvlE = clamp(level * (1.0 + 1.2 * sd), 0.0, 1.0);
+      flatMix = 0.0;
+    } else {
+      float fu = (u_depth - u_trans) / (1.0 - u_trans);
+      yBase = (${VIEW.base.toFixed(2)} + ${VIEW.rise.toFixed(2)}) + fu * 0.55;
+      shrinkF = 1.0 - ${VIEW.back} * u_depth;
+      lvlE = clamp(level * 2.2, 0.0, 1.0);
+      flatMix = 1.0;
+    }
   } else if (u_style == 2) {
     // Slice-164 fall-through corrected (sdroxide flow): ONE continuous
     // age stream — newest rows are born at the BACK (top, narrow),
@@ -56,12 +75,13 @@ void main() {
   }
   float x = (frac * 2.0 - 1.0) * shrinkF * ${VIEW.side};
   float y = yBase
-          + level * top * ${VIEW.height} * heightScale * (1.0 - flatMix);
+          + lvlE * top * ${VIEW.height} * heightScale * (1.0 - flatMix);
   // Flat/fallen rows are degenerate lines otherwise — extend the
-  // top verts one row-step DOWN so each row tiles as a filled
-  // waterfall strip (slice-162 fall zone was rendering black).
-  y -= top * 0.024 * flatMix * step(0.5, float(u_style));
-  v_level = level;
+  // top verts one row-step so each row tiles as a filled strip:
+  // DOWN for tail/fall zones, UP for the cascade fall-up wall.
+  float ext = (u_style == 3) ? 0.021 : -0.024;
+  y += top * ext * flatMix * step(0.5, float(u_style));
+  v_level = lvlE;
   v_top = top;
   v_flat = flatMix;
   gl_Position = vec4(x, y, 0.0, 1.0);
@@ -96,13 +116,14 @@ void main() {
 /** Scope look (slice-162): 'fall' = sdroxide fall-through waterfall,
  *  'tail' = slice-160 same-plane flattening, 'classic' = pre-160
  *  full-depth curtains. */
-export type Spectrum3DStyle = 'fall' | 'tail' | 'classic';
+export type Spectrum3DStyle = 'fall' | 'tail' | 'classic' | 'cascade';
 
 const STYLE_PRESETS: Record<
   Spectrum3DStyle,
   { code: number; spanDb: number; floorOffsetDb: number; transDepth: number }
 > = {
   fall: { code: 2, spanDb: 30, floorOffsetDb: 1.5, transDepth: 0.4 },
+  cascade: { code: 3, spanDb: 30, floorOffsetDb: 1.5, transDepth: 0.72 },
   tail: { code: 1, spanDb: 30, floorOffsetDb: 1.5, transDepth: 0.62 },
   classic: { code: 0, spanDb: 45, floorOffsetDb: 3.0, transDepth: 0.62 },
 };

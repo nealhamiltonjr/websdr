@@ -32,5 +32,6 @@ import './PacketListViz';
 import './DabServiceListViz';
 import './PropagationMapViz';
 import './Spectrum3DViz';
+import './SpectrumCascadeViz';
 
 export { getViz, listViz, listVizMetadata, unregisterViz } from './registry';

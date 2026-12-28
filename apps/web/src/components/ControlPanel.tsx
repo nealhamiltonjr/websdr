@@ -407,6 +407,7 @@ export function ControlPanel(props: ControlPanelProps): JSX.Element {
               { type: 'waterfall', label: 'Waterfall 2D' },
               { type: 'spectrum', label: 'Spectrum 2D' },
               { type: 'spectrum-3d', label: '3D RF Scope' },
+              { type: 'spectrum-3d-cascade', label: '3D Cascade' },
               { type: 'audio-terrain-3d', label: 'Audio Terrain 3D' },
               { type: 'propagation-map', label: 'Propagation Map' },
             ]}

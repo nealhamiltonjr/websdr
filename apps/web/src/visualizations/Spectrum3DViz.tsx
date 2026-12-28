@@ -28,6 +28,7 @@ const STYLE_LABELS: Record<Spectrum3DStyle, string> = {
   fall: 'Fall-through',
   tail: 'Tail',
   classic: 'Classic',
+  cascade: 'Cascade',
 };
 
 function Spectrum3DViz(props: VizProps): import('solid-js').JSX.Element {
