@@ -100,6 +100,12 @@ export interface ConnectionStatusInfo {
   last_frame_age_s: number | null;
   fft_frames: number;
   audio_frames: number;
+  /** Slice-161: human explanation of the current state. */
+  detail?: string;
+  stage?: string | null;
+  stage_since_s?: number | null;
+  last_error?: string | null;
+  reconnect?: { attempt: number; next_in_s: number } | null;
 }
 
 export interface ReceiverInfo {

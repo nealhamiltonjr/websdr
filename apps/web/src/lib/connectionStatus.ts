@@ -27,11 +27,42 @@ export function connectionLabel(state: string | null | undefined): string {
     case 'live':
       return 'Live';
     case 'stale':
-      return 'Stale — no frames recently';
+      return 'Stale';
     case 'error':
       return 'Connection error';
     default:
       return 'Idle';
+  }
+}
+
+export interface ConnectionLike {
+  state?: string | null;
+  detail?: string | null;
+  error?: string | null;
+  last_error?: string | null;
+  reconnect?: { attempt: number; next_in_s: number } | null;
+}
+
+/** Slice-161: the "exactly what's going on" line for a connection —
+ *  server detail first, then error/last_error, then legacy text. */
+export function connectionDetail(conn: ConnectionLike | null | undefined): string {
+  if (!conn) return '';
+  const base = conn.detail?.trim() || conn.error?.trim() || conn.last_error?.trim() || '';
+  const retry = conn.reconnect
+    ? `Reconnecting — attempt ${conn.reconnect.attempt} in ${Math.ceil(conn.reconnect.next_in_s)}s`
+    : '';
+  if (base && retry) return `${base} · ${retry}`;
+  if (retry) return retry;
+  if (base) return base;
+  switch (connectionDot(conn.state)) {
+    case 'stale':
+      return 'No frames recently — source may have stalled';
+    case 'error':
+      return 'Stream ended with an error (see Debug panel logs)';
+    case 'live':
+      return '';
+    default:
+      return 'Not started';
   }
 }
 

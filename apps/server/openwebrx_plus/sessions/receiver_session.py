@@ -311,13 +311,54 @@ class ReceiverSession:
             state = "stale"
         else:
             state = "idle"
-        return {
+        # Slice-161: explain WHY — hub pump error, source stage
+        # telemetry (Kiwi handshake/retry), or plain silence.
+        stage_info: dict[str, Any] = {}
+        getter = getattr(self.source, "connect_stage_info", None)
+        if callable(getter):
+            try:
+                stage_info = getter() or {}
+            except Exception:  # noqa: BLE001 — status is advisory
+                stage_info = {}
+        pump_error = getattr(self._hub, "pump_error", None) if self._hub else None
+        err_text = self._stream_error or pump_error or stage_info.get("last_error") or ""
+        stage = stage_info.get("stage")
+        since_s = stage_info.get("stage_since_s")
+        if state == "streaming":
+            detail = ""
+        elif err_text and state == "error":
+            detail = str(err_text)
+        elif age is None:
+            bits = [f"waiting for first frames — stage: {stage}"]
+            if since_s is not None:
+                bits.append(f"for {since_s}s")
+            if stage_info.get("detail"):
+                bits.append(f"({stage_info['detail']})")
+            detail = " ".join(bits)
+        elif state == "stale":
+            bits = [f"no frames for {age}s"]
+            if err_text:
+                bits.append(f"last error: {err_text}")
+            elif stage and stage != "streaming":
+                bits.append(f"source stage: {stage}" + (f" ({since_s}s)" if since_s is not None else ""))
+            detail = " — ".join(bits)
+        else:
+            detail = str(err_text) if err_text else ""
+        out: dict[str, Any] = {
             "state": state,
             "error": self._stream_error or None,
             "last_frame_age_s": age,
             "fft_frames": self._fft_seq,
             "audio_frames": self._audio_seq,
+            "detail": detail,
+            "stage": stage,
+            "stage_since_s": since_s,
         }
+        if stage_info.get("reconnect"):
+            out["reconnect"] = stage_info["reconnect"]
+        if stage_info.get("last_error"):
+            out["last_error"] = stage_info["last_error"]
+        return out
 
     async def set_fft_params(
         self, fft_size: int | None = None, fft_fps: int | None = None

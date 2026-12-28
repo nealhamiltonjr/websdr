@@ -216,6 +216,15 @@ appliance packaging (slice-88), Rust-core decision ADR-008 (slice-87).
    Slice-135: session FFT ring (512) hydrates waterfall panels on
    remount — history survives tab switches instead of regrowing
    from empty (headless-verified).
+   Slice-161: honest connection states — Kiwi stage telemetry
+   (connecting/auth/handshake/streaming/refused/waiting-retry
+   with last error + attempt countdown) flows into
+   connection_status.detail; TuningBar chip, control panel and
+   Debug strip show *why* (was bare "Stale — no frames recently"
+   with error=None). Kiwi auto-reconnect now default ON
+   (policy refusals still never retry). Verified live against
+   an unreachable Kiwi: detail names the refused connection
+   and the retry countdown.
    Slice-160: 3D RF Scope sdroxide look — surface flattens into
    a waterfall plane past depth 0.62 (shader smoothstep on
    height + full-brightness ramp shading), floor median−1.5 +

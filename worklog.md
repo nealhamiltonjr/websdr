@@ -2291,6 +2291,18 @@ Stage Summary:
 - Test receivers cleaned up after verification (Heppen channel freed).
 
 ---
+Task ID: 161
+Agent: Muse Spark (build mode)
+Task: Honest connection states — explain stale instead of hiding it.
+
+Work Log:
+- User: frequent "Stale — no frames recently" with no understanding of why. Live session showed state=stale, error=None, fft_frames=0, last_frame_age=None: connected/handshaking but the server never sent audio (busy/password/silent hold class), with zero telemetry to distinguish it from a drop.
+- Server: KiwiSource tracks stage (connecting→auth→handshake→streaming, refused/failed/waiting-retry/ended) + stage detail + last_error + reconnect attempt/next-at; connection_status() composes detail from pump_error/stream_error/stage telemetry ("waiting for first frames — stage: X for Ys (detail)", "no frames for Zs — last error: …") and adds stage/stage_since_s/last_error/reconnect fields.
+- Kiwi auto_reconnect default ON (slice-123 had it opt-in): transient drops now self-heal with visible attempts; _KiwiPolicyError refusals still never retry. Two existing tests pinned explicit auto_reconnect=False.
+- UI: connectionDetail() helper; TuningBar chip shows detail inline (truncated, full in title), ControlPanel RECEIVER section shows detail + "Reconnecting… attempt N (next try in Xs)", DebugPanel connections strip shows detail instead of only the raw error.
+- Verified live: unreachable-Kiwi spawn → API detail "waiting for first frames — stage: waiting-retry for 3.0s (cannot reach … Connection refused)" with reconnect attempt 2/next 7s; headless screenshot shows chip + panel lines rendering. Test receiver deleted after.
+
+---
 Task ID: 160
 Agent: Muse Spark (build mode)
 Task: 3D RF Scope sdroxide look — waterfall transition + contrast.

@@ -25,7 +25,7 @@ import {
   tuneSliderBounds,
 } from './tuningControls';
 import type { ConnectionStatusInfo } from '../lib/api';
-import { connectionDotClass, connectionLabel } from '../lib/connectionStatus';
+import { connectionDetail, connectionDotClass, connectionLabel } from '../lib/connectionStatus';
 import { formatHz } from '../lib/formatFreq';
 import { userSettings } from '../lib/userSettingsStore';
 
@@ -204,11 +204,16 @@ export function TuningBar(props: TuningBarProps) {
         <Show when={props.connection}>
           {(conn) => (
             <span
-              class="flex items-center gap-1.5 font-mono text-[11px] text-base-300"
-              title={conn().error ?? conn().state}
+              class="flex min-w-0 items-center gap-1.5 font-mono text-[11px] text-base-300"
+              title={connectionDetail(conn()) || conn().state}
             >
-              <span class={`inline-block h-2 w-2 rounded-full ${connectionDotClass(conn().state)}`} />
+              <span class={`inline-block h-2 w-2 shrink-0 rounded-full ${connectionDotClass(conn().state)}`} />
               {connectionLabel(conn().state)}
+              <Show when={connectionDetail(conn()) && conn().state !== 'streaming'}>
+                <span class="max-w-72 truncate text-amber-450/90">
+                  · {connectionDetail(conn())}
+                </span>
+              </Show>
             </span>
           )}
         </Show>

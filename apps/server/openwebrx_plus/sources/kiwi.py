@@ -311,10 +311,12 @@ class KiwiSdrSource:
     # only). Zoom z spans 30 MHz / 2**z: 10 is about 29 kHz.
     wf_enabled: bool = True
     wf_zoom: int = 10
-    # Slice-123: opt-in transparent reconnect with backoff on transient
-    # failure (policy refusals never retry). Default off: sessions
-    # surface errors instead (slice-99 design).
-    auto_reconnect: bool = False
+    # Slice-123: transparent reconnect with backoff on transient
+    # failure (policy refusals never retry). Slice-161: default ON —
+    # drops are routine on public Kiwi servers; a permanently stale
+    # session with no explanation was worse than a visible retry
+    # (attempt + countdown ride in connection_status).
+    auto_reconnect: bool = True
     max_reconnect_attempts: int = 5
     info: SourceInfo = field(default_factory=lambda: SourceInfo(
         type="kiwi",
@@ -350,6 +352,14 @@ class KiwiSdrSource:
         # Fork-dialect state (slice-113; set from /VER maj at spawn).
         self._fork: bool = False
         self._snd_rate: int = 0
+        # Slice-161: connection stage telemetry for honest stale/error
+        # messaging (session.connection_status reads connect_stage_info).
+        self._stage: str = "idle"
+        self._stage_since: float = 0.0
+        self._stage_detail: str = ""
+        self._last_error: str = ""
+        self._reconnect_attempt: int = 0
+        self._reconnect_next_at: float = 0.0
         self._resampler: _StreamResampler | None = None
         self._snd_iq_warned: bool = False
         if self.max_reconnect_attempts < 0:
@@ -439,6 +449,7 @@ class KiwiSdrSource:
         attempts = 0
         delay = 5.0
         while True:
+            self._set_stage("connecting", f"attempt {attempts + 1}")
             gen = self._spawn_stream(center_freq, sample_rate, gain, scheme, host, port)
             try:
                 async for chunk in gen:
@@ -459,12 +470,19 @@ class KiwiSdrSource:
                 scheme, host, port = redir.scheme, redir.host, redir.port
                 await asyncio.sleep(2.0)
                 continue
-            except _KiwiPolicyError:
+            except _KiwiPolicyError as exc:
+                self._last_error = str(exc)
+                self._set_stage("refused", str(exc))
                 raise
             except (RuntimeError, OSError, ConnectionClosed) as exc:
+                self._last_error = str(exc)
                 if not self.auto_reconnect or attempts >= self.max_reconnect_attempts:
+                    self._set_stage("failed", str(exc))
                     raise
                 attempts += 1
+                self._reconnect_attempt = attempts
+                self._reconnect_next_at = time.monotonic() + delay
+                self._set_stage("waiting-retry", str(exc))
                 log.warning(
                     "kiwisdr reconnecting",
                     endpoint=self._endpoint(),
@@ -477,10 +495,15 @@ class KiwiSdrSource:
                 continue
             finally:
                 await gen.aclose()
-            # Clean end of stream (server closed): reconnect only if opted in.
+            # Clean end of stream (server closed): reconnect if enabled.
             if not self.auto_reconnect or attempts >= self.max_reconnect_attempts:
+                self._set_stage("ended", "server closed the stream")
                 return
             attempts += 1
+            self._last_error = "server closed the stream"
+            self._reconnect_attempt = attempts
+            self._reconnect_next_at = time.monotonic() + delay
+            self._set_stage("waiting-retry", "server closed the stream")
             log.warning(
                 "kiwisdr stream ended; reconnecting",
                 endpoint=self._endpoint(),
@@ -605,6 +628,7 @@ class KiwiSdrSource:
             # Slice-6.5: stash the connection so set_runtime_gain() can
             # send 'SET agc=.. manGain=..' text messages on the live ws.
             self._connection = connection
+            self._set_stage("auth", "websocket open")
             log.info(
                 "kiwisdr websocket open",
                 endpoint=self._endpoint(),
@@ -665,6 +689,7 @@ class KiwiSdrSource:
             ]
             stage = "handshake"
             await self._wait_for_auth(connection, setup_messages)
+            self._set_stage("handshake", "auth done, waiting for audio frames")
             stage = "streaming"
             keepalive = asyncio.create_task(self._keepalive_loop(connection))
             # WF companion socket (slice-120, stock dialect only):
@@ -728,6 +753,8 @@ class KiwiSdrSource:
                 bytes_seen += len(message)
                 if not first_frame_logged:
                     first_frame_logged = True
+                    self._set_stage("streaming")
+                    self._reconnect_attempt = 0
                     log.info(
                         "kiwisdr first audio frame",
                         endpoint=self._endpoint(),
@@ -958,6 +985,27 @@ class KiwiSdrSource:
                 await connection.send("SET keepalive")
         except Exception:  # noqa: BLE001 — closed/cancelled sockets end the loop
             return
+
+    def _set_stage(self, stage: str, detail: str = "") -> None:
+        self._stage = stage
+        self._stage_since = time.monotonic()
+        self._stage_detail = detail
+
+    def connect_stage_info(self) -> dict[str, Any]:
+        """Stage telemetry for session.connection_status (slice-161)."""
+        now = time.monotonic()
+        info: dict[str, Any] = {
+            "stage": self._stage,
+            "stage_since_s": round(now - self._stage_since, 1) if self._stage_since else None,
+            "detail": self._stage_detail,
+            "last_error": self._last_error,
+        }
+        if self._reconnect_attempt:
+            info["reconnect"] = {
+                "attempt": self._reconnect_attempt,
+                "next_in_s": max(0.0, round(self._reconnect_next_at - now, 1)),
+            }
+        return info
 
     def take_spectrum(self) -> tuple[np.ndarray, int, int] | None:
         """Newest unread W/F row as (dBm bins, center Hz, span Hz)."""

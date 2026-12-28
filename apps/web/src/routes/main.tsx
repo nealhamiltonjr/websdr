@@ -831,6 +831,14 @@ export function MainRoute() {
               receiverInfos().find((r) => r.receiver_id === tuning().activeId)?.connection
                 ?.state ?? null
             }
+            connectionDetail={
+              receiverInfos().find((r) => r.receiver_id === tuning().activeId)?.connection
+                ?.detail ?? null
+            }
+            reconnect={
+              receiverInfos().find((r) => r.receiver_id === tuning().activeId)?.connection
+                ?.reconnect ?? null
+            }
             sourceLabel={
               receiverInfos().find((r) => r.receiver_id === tuning().activeId)?.source
                 .label ?? ''

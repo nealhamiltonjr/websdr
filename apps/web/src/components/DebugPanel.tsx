@@ -29,7 +29,7 @@ import {
   type LogEntry,
   type DebugLogStats,
 } from '../lib/api';
-import { connectionDotClass, connectionLabel } from '../lib/connectionStatus';
+import { connectionDetail, connectionDotClass, connectionLabel } from '../lib/connectionStatus';
 import { formatLogTime } from '../lib/debugBeacon';
 
 export interface DebugPanelProps {
@@ -280,9 +280,12 @@ export function DebugPanel(props: DebugPanelProps): JSX.Element {
                       <span class="text-slate-500">
                         fft {r.connection.fft_frames} · audio {r.connection.audio_frames}
                       </span>
-                      <Show when={r.connection.error}>
-                        <span class="text-rose-400" title={r.connection.error ?? undefined}>
-                          {r.connection.error}
+                      <Show when={connectionDetail(r.connection)}>
+                        <span
+                          class="max-w-[420px] truncate text-amber-450"
+                          title={connectionDetail(r.connection)}
+                        >
+                          {connectionDetail(r.connection)}
                         </span>
                       </Show>
                     </div>

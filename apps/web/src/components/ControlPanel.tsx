@@ -57,6 +57,9 @@ export interface ControlPanelProps {
   rnnoiseOn?: boolean;
   onToggleRNNoise?: () => Promise<boolean>;
   connectionState: string | null;
+  /** Slice-161: server-composed explanation (stage/retry/errors). */
+  connectionDetail?: string | null;
+  reconnect?: { attempt: number; next_in_s: number } | null;
   sourceLabel: string;
   sourceEndpoint: string | null;
   sampleRate: number;
@@ -319,6 +322,19 @@ export function ControlPanel(props: ControlPanelProps): JSX.Element {
         <div class="font-mono text-[10px] text-base-500">
           {props.receiverId} · {formatHz(props.sampleRate, 'mhz')} span
         </div>
+        <Show when={props.connectionDetail}>
+          <div class="break-words font-mono text-[10px] leading-snug text-amber-450/90">
+            {props.connectionDetail}
+          </div>
+        </Show>
+        <Show when={props.reconnect}>
+          {(rc) => (
+            <div class="font-mono text-[10px] text-base-400">
+              Reconnecting… attempt {rc().attempt} (next try in{' '}
+              {Math.ceil(rc().next_in_s)}s)
+            </div>
+          )}
+        </Show>
         <div class="flex flex-wrap gap-1">
           <For each={bands()}>
             {(b) => (

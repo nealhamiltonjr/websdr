@@ -503,7 +503,9 @@ class TestKiwiSdrSource:
         server = FakeKiwiServer(frame_samples=256)
         await server.start()
         try:
-            src = KiwiSdrSource(host="127.0.0.1", port=server.port, chunk_size=256)
+            src = KiwiSdrSource(
+                host="127.0.0.1", port=server.port, chunk_size=256, auto_reconnect=False
+            )
             gen = src.spawn(center_freq=7_100_000, sample_rate=12_000)
             try:
                 chunk = await asyncio.wait_for(gen.__anext__(), timeout=5.0)
@@ -518,7 +520,9 @@ class TestKiwiSdrSource:
 
     async def test_unreachable_server_raises(self) -> None:
         port = _free_port()  # nothing listening — connection refused
-        src = KiwiSdrSource(host="127.0.0.1", port=port, connect_timeout=2.0)
+        src = KiwiSdrSource(
+            host="127.0.0.1", port=port, connect_timeout=2.0, auto_reconnect=False
+        )
         gen = src.spawn(14_207_000, 12_000)
         with pytest.raises(RuntimeError, match="cannot reach KiwiSDR"):
             await asyncio.wait_for(gen.__anext__(), timeout=6.0)
@@ -675,3 +679,15 @@ class TestKiwiRegistry:
         assert isinstance(src, KiwiSdrSource)
         assert src.info.type == "kiwi"
         assert src.user == "test-client"
+
+    def test_connect_stage_info_defaults_and_transitions(self) -> None:
+        """Slice-161: stage telemetry starts idle and tracks _set_stage."""
+        src = KiwiSdrSource(host="rx.example.com", port=8073)
+        info = src.connect_stage_info()
+        assert info["stage"] == "idle"
+        assert src.auto_reconnect is True  # slice-161: default-on
+        src._set_stage("auth", "websocket open")
+        info = src.connect_stage_info()
+        assert info["stage"] == "auth"
+        assert info["detail"] == "websocket open"
+        assert info["stage_since_s"] is not None and info["stage_since_s"] >= 0

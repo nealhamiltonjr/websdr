@@ -160,6 +160,38 @@ class TestIqHub:
         assert len(frame) == 56 + 1024 * 2
         assert seq == 3 and sidx == 3072
 
+    async def test_connection_status_detail_when_never_framed(self) -> None:
+        """Slice-161: a running session with no frames yet reports
+        stale + the source's stage/retry telemetry as detail (was:
+        bare 'stale', error=None — the reported mystery state)."""
+        from openwebrx_plus.sources.base import SourceInfo
+
+        class _StubSource:
+            info = SourceInfo(type="kiwi", label="KiwiSDR (remote)", sample_rate=12_000)
+
+            def connect_stage_info(self) -> dict:
+                return {
+                    "stage": "handshake",
+                    "stage_since_s": 12.0,
+                    "detail": "auth done, waiting for audio",
+                    "last_error": "connection reset by peer",
+                    "reconnect": {"attempt": 2, "next_in_s": 7.0},
+                }
+
+        sess = ReceiverSession(receiver_id="rx-stub-stage", source=_StubSource())  # type: ignore[arg-type]
+        task = asyncio.create_task(asyncio.sleep(60))
+        sess._stream_task = task  # type: ignore[arg-type]
+        try:
+            st = sess.connection_status()
+            assert st["state"] == "stale"
+            assert st["stage"] == "handshake"
+            assert "waiting for first frames" in st["detail"]
+            assert "handshake" in st["detail"]
+            assert st["reconnect"] == {"attempt": 2, "next_in_s": 7.0}
+            assert st["last_error"] == "connection reset by peer"
+        finally:
+            task.cancel()
+
     async def test_pump_error_is_captured_for_sessions(self) -> None:
         """Slice-120: source spawn failures land in hub.pump_error so
         sessions surface the real message (e.g. ext_api=0 refusal)
